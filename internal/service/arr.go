@@ -5,10 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -327,18 +329,166 @@ func (s *ArrService) clearArrID(ctx context.Context, titleID int64, app string) 
 	})
 }
 
+var (
+	// ErrArrEntryNotFound indicates the title could not be found in Radarr or Sonarr.
+	ErrArrEntryNotFound = errors.New("title not found in arr")
+	// ErrArrSeasonNotFound indicates the requested season does not exist in Sonarr.
+	ErrArrSeasonNotFound = errors.New("season not found in sonarr")
+)
+
+// ArrSeasonDetails contains live monitoring and episode statistics for a single Sonarr season.
+type ArrSeasonDetails struct {
+	SeasonNumber      int   `json:"season_number"`
+	Monitored         bool  `json:"monitored"`
+	EpisodeFileCount  int   `json:"episode_file_count"`
+	TotalEpisodeCount int   `json:"total_episode_count"`
+	SizeOnDisk        int64 `json:"size_on_disk"`
+}
+
 // ArrTitleDetails contains live status and options of a title in Radarr or Sonarr.
 type ArrTitleDetails struct {
-	App              string `json:"app"`
-	Exists           bool   `json:"exists"`
-	ArrID            int64  `json:"arr_id,omitempty"`
-	TitleSlug        string `json:"title_slug,omitempty"`
-	WebURL           string `json:"web_url,omitempty"`
-	Monitored        bool   `json:"monitored"`
-	QualityProfileID int    `json:"quality_profile_id"`
-	RootFolderPath   string `json:"root_folder_path"`
-	HasFile          bool   `json:"has_file"`
-	SizeOnDisk       int64  `json:"size_on_disk,omitempty"`
+	App               string             `json:"app"`
+	Exists            bool               `json:"exists"`
+	ArrID             int64              `json:"arr_id,omitempty"`
+	TitleSlug         string             `json:"title_slug,omitempty"`
+	WebURL            string             `json:"web_url,omitempty"`
+	Status            string             `json:"status,omitempty"`
+	Monitored         bool               `json:"monitored"`
+	QualityProfileID  int                `json:"quality_profile_id"`
+	RootFolderPath    string             `json:"root_folder_path"`
+	HasFile           bool               `json:"has_file"`
+	SizeOnDisk        int64              `json:"size_on_disk,omitempty"`
+	EpisodeFileCount  int                `json:"episode_file_count,omitempty"`
+	TotalEpisodeCount int                `json:"total_episode_count,omitempty"`
+	Seasons           []ArrSeasonDetails `json:"seasons,omitempty"`
+}
+
+func jsonInt(v interface{}) int {
+	if f, ok := v.(float64); ok {
+		return int(f)
+	}
+	return 0
+}
+
+func jsonInt64(v interface{}) int64 {
+	if f, ok := v.(float64); ok {
+		return int64(f)
+	}
+	return 0
+}
+
+func extractTotalEpisodeCount(stats map[string]interface{}) int {
+	total := jsonInt(stats["totalEpisodeCount"])
+	if total == 0 {
+		if epCount := jsonInt(stats["episodeCount"]); epCount > 0 {
+			total = epCount
+		}
+	}
+	return total
+}
+
+func parseArrSeasons(raw interface{}) []ArrSeasonDetails {
+	rawSeasons, ok := raw.([]interface{})
+	if !ok {
+		return nil
+	}
+	seasons := make([]ArrSeasonDetails, 0, len(rawSeasons))
+	for _, item := range rawSeasons {
+		sm, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		snF, hasSN := sm["seasonNumber"].(float64)
+		if !hasSN {
+			continue
+		}
+		mon, _ := sm["monitored"].(bool)
+		var epFiles, epTotal int
+		var seasonSize int64
+		if sStats, ok := sm["statistics"].(map[string]interface{}); ok {
+			epFiles = jsonInt(sStats["episodeFileCount"])
+			epTotal = extractTotalEpisodeCount(sStats)
+			seasonSize = jsonInt64(sStats["sizeOnDisk"])
+		}
+		seasons = append(seasons, ArrSeasonDetails{
+			SeasonNumber:      int(snF),
+			Monitored:         mon,
+			EpisodeFileCount:  epFiles,
+			TotalEpisodeCount: epTotal,
+			SizeOnDisk:        seasonSize,
+		})
+	}
+	sort.Slice(seasons, func(i, j int) bool {
+		return seasons[i].SeasonNumber < seasons[j].SeasonNumber
+	})
+	return seasons
+}
+
+func (s *ArrService) buildArrTitleDetails(app string, title *model.Title, arrID int64, arrData map[string]interface{}) *ArrTitleDetails {
+	baseURL, _ := s.getAppConfig(app)
+	baseURL = normalizeBaseURL(baseURL)
+
+	isRadarr := app == "radarr"
+	slug, _ := arrData["titleSlug"].(string)
+	status, _ := arrData["status"].(string)
+	monitored, _ := arrData["monitored"].(bool)
+	qpID := jsonInt(arrData["qualityProfileId"])
+	rootFolder, _ := arrData["rootFolderPath"].(string)
+	if rootFolder == "" {
+		rootFolder, _ = arrData["path"].(string)
+	}
+
+	var hasFile bool
+	var sizeOnDisk int64
+	var episodeFileCount, totalEpisodeCount int
+	var seasons []ArrSeasonDetails
+
+	if isRadarr {
+		hasFile, _ = arrData["hasFile"].(bool)
+		sizeOnDisk = jsonInt64(arrData["sizeOnDisk"])
+	} else {
+		if stats, ok := arrData["statistics"].(map[string]interface{}); ok {
+			episodeFileCount = jsonInt(stats["episodeFileCount"])
+			totalEpisodeCount = extractTotalEpisodeCount(stats)
+			if episodeFileCount > 0 {
+				hasFile = true
+			}
+			sizeOnDisk = jsonInt64(stats["sizeOnDisk"])
+		}
+		seasons = parseArrSeasons(arrData["seasons"])
+	}
+
+	var webURL string
+	if baseURL != "" {
+		if isRadarr {
+			ref := slug
+			if ref == "" && title != nil && title.TMDBID != nil {
+				ref = strconv.FormatInt(*title.TMDBID, 10)
+			}
+			if ref != "" {
+				webURL = strings.TrimRight(baseURL, "/") + "/movie/" + ref
+			}
+		} else if slug != "" {
+			webURL = strings.TrimRight(baseURL, "/") + "/series/" + slug
+		}
+	}
+
+	return &ArrTitleDetails{
+		App:               app,
+		Exists:            true,
+		ArrID:             arrID,
+		TitleSlug:         slug,
+		WebURL:            webURL,
+		Status:            status,
+		Monitored:         monitored,
+		QualityProfileID:  qpID,
+		RootFolderPath:    rootFolder,
+		HasFile:           hasFile,
+		SizeOnDisk:        sizeOnDisk,
+		EpisodeFileCount:  episodeFileCount,
+		TotalEpisodeCount: totalEpisodeCount,
+		Seasons:           seasons,
+	}
 }
 
 // GetTitleArrDetails retrieves the live status, options, and direct web URL for a title from Radarr or Sonarr.
@@ -354,42 +504,29 @@ func (s *ArrService) GetTitleArrDetails(ctx context.Context, titleID int64) (*Ar
 
 	isRadarr := title.Type == model.TitleTypeMovie
 	app := "sonarr"
+	savedArrID := title.SonarrID
+	itemEndpointPrefix := "/api/v3/series/"
 	if isRadarr {
 		app = "radarr"
+		savedArrID = title.RadarrID
+		itemEndpointPrefix = "/api/v3/movie/"
 	}
-
-	baseURL, _ := s.getAppConfig(app)
-	baseURL = normalizeBaseURL(baseURL)
 
 	var arrData map[string]interface{}
 	var arrID int64
 
 	// 1. Try to fetch by saved arr ID if present
-	if isRadarr && title.RadarrID != nil && *title.RadarrID > 0 {
-		arrID = *title.RadarrID
-		resp, err := s.ProxyRequest(ctx, "radarr", "GET", fmt.Sprintf("/api/v3/movie/%d", arrID), nil)
+	if savedArrID != nil && *savedArrID > 0 {
+		arrID = *savedArrID
+		resp, err := s.ProxyRequest(ctx, app, "GET", fmt.Sprintf("%s%d", itemEndpointPrefix, arrID), nil)
 		if err == nil {
 			defer resp.Body.Close()
 			switch resp.StatusCode {
 			case http.StatusOK:
 				_ = json.NewDecoder(resp.Body).Decode(&arrData)
 			case http.StatusNotFound:
-				// Cleared on Radarr -> clear locally
-				_ = s.clearArrID(ctx, titleID, "radarr")
-				arrID = 0
-			}
-		}
-	} else if !isRadarr && title.SonarrID != nil && *title.SonarrID > 0 {
-		arrID = *title.SonarrID
-		resp, err := s.ProxyRequest(ctx, "sonarr", "GET", fmt.Sprintf("/api/v3/series/%d", arrID), nil)
-		if err == nil {
-			defer resp.Body.Close()
-			switch resp.StatusCode {
-			case http.StatusOK:
-				_ = json.NewDecoder(resp.Body).Decode(&arrData)
-			case http.StatusNotFound:
-				// Cleared on Sonarr -> clear locally
-				_ = s.clearArrID(ctx, titleID, "sonarr")
+				// Cleared on Arr -> clear locally
+				_ = s.clearArrID(ctx, titleID, app)
 				arrID = 0
 			}
 		}
@@ -431,65 +568,7 @@ func (s *ArrService) GetTitleArrDetails(ctx context.Context, titleID int64) (*Ar
 		}, nil
 	}
 
-	// 3. Extract properties
-	slug, _ := arrData["titleSlug"].(string)
-	monitored, _ := arrData["monitored"].(bool)
-	qpIDFloat, _ := arrData["qualityProfileId"].(float64)
-	rootFolder, _ := arrData["rootFolderPath"].(string)
-	if rootFolder == "" {
-		rootFolder, _ = arrData["path"].(string)
-	}
-
-	var hasFile bool
-	var sizeOnDisk int64
-
-	if isRadarr {
-		hasFile, _ = arrData["hasFile"].(bool)
-		if sizeF, ok := arrData["sizeOnDisk"].(float64); ok {
-			sizeOnDisk = int64(sizeF)
-		}
-	} else {
-		if stats, ok := arrData["statistics"].(map[string]interface{}); ok {
-			if countF, ok := stats["episodeFileCount"].(float64); ok && countF > 0 {
-				hasFile = true
-			}
-			if sizeF, ok := stats["sizeOnDisk"].(float64); ok {
-				sizeOnDisk = int64(sizeF)
-			}
-		}
-	}
-
-	// 4. Construct direct web URL
-	var webURL string
-	if baseURL != "" {
-		if isRadarr {
-			ref := slug
-			if ref == "" && title.TMDBID != nil {
-				ref = strconv.FormatInt(*title.TMDBID, 10)
-			}
-			if ref != "" {
-				webURL = strings.TrimRight(baseURL, "/") + "/movie/" + ref
-			}
-		} else {
-			ref := slug
-			if ref != "" {
-				webURL = strings.TrimRight(baseURL, "/") + "/series/" + ref
-			}
-		}
-	}
-
-	return &ArrTitleDetails{
-		App:              app,
-		Exists:           true,
-		ArrID:            arrID,
-		TitleSlug:        slug,
-		WebURL:           webURL,
-		Monitored:        monitored,
-		QualityProfileID: int(qpIDFloat),
-		RootFolderPath:   rootFolder,
-		HasFile:          hasFile,
-		SizeOnDisk:       sizeOnDisk,
-	}, nil
+	return s.buildArrTitleDetails(app, title, arrID, arrData), nil
 }
 
 // UpdateTitle updates an existing title on Radarr or Sonarr (or pushes it if it didn't exist).
@@ -561,72 +640,231 @@ func (s *ArrService) UpdateTitle(ctx context.Context, titleID int64, payload Pus
 		return nil, fmt.Errorf("%s update returned %d: %s", app, putResp.StatusCode, string(body))
 	}
 
-	// If search requested, trigger Arr search command
+	// If search requested, trigger Arr search command (best-effort after PUT)
 	if payload.Search {
-		var cmdBody map[string]interface{}
-		if isRadarr {
-			cmdBody = map[string]interface{}{
-				"name":     "MoviesSearch",
-				"movieIds": []int64{current.ArrID},
-			}
-		} else {
-			cmdBody = map[string]interface{}{
-				"name":     "SeriesSearch",
-				"seriesId": current.ArrID,
-			}
-		}
-		cmdJSON, _ := json.Marshal(cmdBody)
-		if cmdResp, err := s.ProxyRequest(ctx, app, "POST", "/api/v3/command", bytes.NewBuffer(cmdJSON)); err == nil {
-			_ = cmdResp.Body.Close()
-		}
+		_ = s.triggerArrSearchCommand(ctx, app, current.ArrID)
 	}
 
 	return s.GetTitleArrDetails(ctx, titleID)
 }
 
+func (s *ArrService) resolveTitleArrID(ctx context.Context, title *model.Title) (string, int64, error) {
+	switch title.Type {
+	case model.TitleTypeMovie:
+		if title.RadarrID != nil && *title.RadarrID > 0 {
+			return "radarr", *title.RadarrID, nil
+		}
+		if title.TMDBID != nil && *title.TMDBID > 0 {
+			arrID, err := s.lookupArrID(ctx, "radarr", *title.TMDBID)
+			if err != nil {
+				return "radarr", 0, err
+			}
+			return "radarr", arrID, nil
+		}
+		return "radarr", 0, nil
+	case model.TitleTypeSeries:
+		if title.SonarrID != nil && *title.SonarrID > 0 {
+			return "sonarr", *title.SonarrID, nil
+		}
+		if title.TVDBID != nil && *title.TVDBID > 0 {
+			arrID, err := s.lookupArrID(ctx, "sonarr", *title.TVDBID)
+			if err != nil {
+				return "sonarr", 0, err
+			}
+			return "sonarr", arrID, nil
+		}
+		return "sonarr", 0, nil
+	default:
+		return "", 0, fmt.Errorf("unsupported title type %q", title.Type)
+	}
+}
+
+func (s *ArrService) triggerArrSearchCommand(ctx context.Context, app string, arrID int64) error {
+	var cmdBody map[string]interface{}
+	switch app {
+	case "radarr":
+		cmdBody = map[string]interface{}{
+			"name":     "MoviesSearch",
+			"movieIds": []int64{arrID},
+		}
+	case "sonarr":
+		cmdBody = map[string]interface{}{
+			"name":     "SeriesSearch",
+			"seriesId": arrID,
+		}
+	default:
+		return fmt.Errorf("unknown arr app %q", app)
+	}
+
+	cmdJSON, err := json.Marshal(cmdBody)
+	if err != nil {
+		return fmt.Errorf("marshal %s search command: %w", app, err)
+	}
+
+	resp, err := s.ProxyRequest(ctx, app, http.MethodPost, "/api/v3/command", bytes.NewBuffer(cmdJSON))
+	if err != nil {
+		return fmt.Errorf("trigger %s search command: %w", app, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("%s search command returned %d: %s", app, resp.StatusCode, string(body))
+	}
+	return nil
+}
+
+// UpdateSonarrSeasonMonitoring toggles the monitored state of a single season in Sonarr and returns
+// the updated ArrTitleDetails built from Sonarr's live state.
+func (s *ArrService) UpdateSonarrSeasonMonitoring(ctx context.Context, titleID int64, seasonNumber int, monitored bool) (*ArrTitleDetails, error) {
+	if seasonNumber < 0 {
+		return nil, fmt.Errorf("invalid season number %d", seasonNumber)
+	}
+	if s.titles == nil {
+		return nil, fmt.Errorf("titles repository not configured on arr service")
+	}
+
+	title, err := s.titles.GetByID(titleID)
+	if err != nil {
+		return nil, fmt.Errorf("get title %d: %w", titleID, err)
+	}
+	if title.Type != model.TitleTypeSeries {
+		return nil, fmt.Errorf("season monitoring is only supported for series")
+	}
+
+	_, arrID, err := s.resolveTitleArrID(ctx, title)
+	if err != nil {
+		return nil, err
+	}
+	if arrID == 0 {
+		return nil, ErrArrEntryNotFound
+	}
+
+	resp, err := s.ProxyRequest(ctx, "sonarr", http.MethodGet, fmt.Sprintf("/api/v3/series/%d", arrID), nil)
+	if err != nil {
+		return nil, fmt.Errorf("fetch sonarr series %d: %w", arrID, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		if title.SonarrID != nil && s.writeDB != nil {
+			_ = s.clearArrID(ctx, titleID, "sonarr")
+		}
+		return nil, ErrArrEntryNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("sonarr get series %d returned %d: %s", arrID, resp.StatusCode, string(body))
+	}
+
+	var seriesData map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&seriesData); err != nil {
+		return nil, fmt.Errorf("decode sonarr series %d: %w", arrID, err)
+	}
+
+	rawSeasons, _ := seriesData["seasons"].([]interface{})
+	seasonFound := false
+	for _, item := range rawSeasons {
+		sm, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		snF, hasSN := sm["seasonNumber"].(float64)
+		if !hasSN {
+			continue
+		}
+		if int(snF) == seasonNumber {
+			sm["monitored"] = monitored
+			seasonFound = true
+			break
+		}
+	}
+	if !seasonFound {
+		return nil, ErrArrSeasonNotFound
+	}
+
+	updateBody, err := json.Marshal(seriesData)
+	if err != nil {
+		return nil, fmt.Errorf("marshal sonarr series update: %w", err)
+	}
+
+	putResp, err := s.ProxyRequest(ctx, "sonarr", http.MethodPut, "/api/v3/series", bytes.NewBuffer(updateBody))
+	if err != nil {
+		return nil, fmt.Errorf("put sonarr series: %w", err)
+	}
+	defer putResp.Body.Close()
+
+	if putResp.StatusCode != http.StatusOK && putResp.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(putResp.Body)
+		return nil, fmt.Errorf("sonarr update returned %d: %s", putResp.StatusCode, string(body))
+	}
+
+	putBody, readErr := io.ReadAll(putResp.Body)
+	if readErr == nil && len(bytes.TrimSpace(putBody)) > 0 {
+		var updatedSeries map[string]interface{}
+		if err := json.Unmarshal(putBody, &updatedSeries); err == nil && updatedSeries != nil {
+			idF, hasID := updatedSeries["id"].(float64)
+			_, hasSeasons := updatedSeries["seasons"]
+			if (hasID && idF > 0) || hasSeasons {
+				resolvedID := arrID
+				if hasID && idF > 0 {
+					resolvedID = int64(idF)
+				}
+				if (title.SonarrID == nil || *title.SonarrID != resolvedID) && s.writeDB != nil {
+					_ = s.saveArrID(ctx, titleID, "sonarr", resolvedID)
+				}
+				return s.buildArrTitleDetails("sonarr", title, resolvedID, updatedSeries), nil
+			}
+		}
+	}
+
+	if (title.SonarrID == nil || *title.SonarrID != arrID) && s.writeDB != nil {
+		_ = s.saveArrID(ctx, titleID, "sonarr", arrID)
+	}
+	return s.GetTitleArrDetails(ctx, titleID)
+}
+
+// SearchTitleInArr triggers a MoviesSearch (Radarr) or SeriesSearch (Sonarr) command for the title.
+func (s *ArrService) SearchTitleInArr(ctx context.Context, titleID int64) error {
+	if s.titles == nil {
+		return fmt.Errorf("titles repository not configured on arr service")
+	}
+
+	title, err := s.titles.GetByID(titleID)
+	if err != nil {
+		return fmt.Errorf("get title %d: %w", titleID, err)
+	}
+
+	app, arrID, err := s.resolveTitleArrID(ctx, title)
+	if err != nil {
+		return err
+	}
+	if arrID == 0 {
+		return ErrArrEntryNotFound
+	}
+
+	return s.triggerArrSearchCommand(ctx, app, arrID)
+}
+
 // DeleteSeriesFromSonarr deletes a series from Sonarr, purges files if deleteFiles is true,
-// and records an import list exclusion if addImportListExclusion is true.
+// records an import list exclusion if addImportListExclusion is true, and clears local sonarr_id,
+// title/episode downloaded_at, and sets or clears sonarr_deleted_at accordingly.
 func (s *ArrService) DeleteSeriesFromSonarr(ctx context.Context, payload SonarrDeletePayload) error {
 	var arrID int64
 	if payload.SonarrID != nil && *payload.SonarrID > 0 {
 		arrID = *payload.SonarrID
 	} else if payload.TVDBID != nil && *payload.TVDBID > 0 {
-		// Lookup by TVDB ID in Sonarr
-		endpoint := fmt.Sprintf("/api/v3/series?tvdbId=%d", *payload.TVDBID)
-		resp, err := s.ProxyRequest(ctx, "sonarr", "GET", endpoint, nil)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var items []map[string]interface{}
-				if err := json.NewDecoder(resp.Body).Decode(&items); err == nil && len(items) > 0 {
-					if idF, ok := items[0]["id"].(float64); ok && idF > 0 {
-						arrID = int64(idF)
-					}
-				}
-			}
-		}
-		// If still not found, try series lookup
-		if arrID == 0 {
-			lookupEndpoint := fmt.Sprintf("/api/v3/series/lookup?term=tvdb:%d", *payload.TVDBID)
-			resp, err := s.ProxyRequest(ctx, "sonarr", "GET", lookupEndpoint, nil)
-			if err == nil {
-				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					var items []map[string]interface{}
-					if err := json.NewDecoder(resp.Body).Decode(&items); err == nil && len(items) > 0 {
-						if idF, ok := items[0]["id"].(float64); ok && idF > 0 {
-							arrID = int64(idF)
-						}
-					}
-				}
-			}
+		var err error
+		arrID, err = s.lookupArrID(ctx, "sonarr", *payload.TVDBID)
+		if err != nil {
+			return err
 		}
 	}
 
 	if arrID == 0 {
-		// Series does not exist in Sonarr; ensure local sonarr_id is cleared.
+		// Series does not exist in Sonarr; clean up local deletion state.
 		if payload.TitleID > 0 {
-			_ = s.clearArrID(ctx, payload.TitleID, "sonarr")
+			return s.clearSonarrDeletionState(ctx, payload.TitleID, payload.AddImportListExclusion)
 		}
 		return nil
 	}
@@ -646,7 +884,7 @@ func (s *ArrService) DeleteSeriesFromSonarr(ctx context.Context, payload SonarrD
 	}
 
 	if payload.TitleID > 0 {
-		_ = s.clearArrID(ctx, payload.TitleID, "sonarr")
+		return s.clearSonarrDeletionState(ctx, payload.TitleID, payload.AddImportListExclusion)
 	}
 
 	return nil
@@ -660,7 +898,7 @@ func (s *ArrService) DeleteMovieFromRadarr(ctx context.Context, payload RadarrDe
 		arrID = *payload.RadarrID
 	} else if payload.TMDBID != nil && *payload.TMDBID > 0 {
 		var err error
-		arrID, err = s.lookupRadarrMovieID(ctx, *payload.TMDBID)
+		arrID, err = s.lookupArrID(ctx, "radarr", *payload.TMDBID)
 		if err != nil {
 			return err
 		}
@@ -695,14 +933,25 @@ func (s *ArrService) DeleteMovieFromRadarr(ctx context.Context, payload RadarrDe
 	return nil
 }
 
-func (s *ArrService) lookupRadarrMovieID(ctx context.Context, tmdbID int64) (int64, error) {
-	endpoints := []string{
-		fmt.Sprintf("/api/v3/movie?tmdbId=%d", tmdbID),
-		fmt.Sprintf("/api/v3/movie/lookup?term=tmdb:%d", tmdbID),
+func (s *ArrService) lookupArrID(ctx context.Context, app string, externalID int64) (int64, error) {
+	var endpoints []string
+	switch app {
+	case "radarr":
+		endpoints = []string{
+			fmt.Sprintf("/api/v3/movie?tmdbId=%d", externalID),
+			fmt.Sprintf("/api/v3/movie/lookup?term=tmdb:%d", externalID),
+		}
+	case "sonarr":
+		endpoints = []string{
+			fmt.Sprintf("/api/v3/series?tvdbId=%d", externalID),
+			fmt.Sprintf("/api/v3/series/lookup?term=tvdb:%d", externalID),
+		}
+	default:
+		return 0, fmt.Errorf("unknown arr app %q", app)
 	}
 
 	for _, endpoint := range endpoints {
-		arrID, err := s.fetchRadarrIDFromEndpoint(ctx, endpoint)
+		arrID, err := s.fetchArrIDFromEndpoint(ctx, app, endpoint)
 		if err != nil {
 			return 0, err
 		}
@@ -714,10 +963,10 @@ func (s *ArrService) lookupRadarrMovieID(ctx context.Context, tmdbID int64) (int
 	return 0, nil
 }
 
-func (s *ArrService) fetchRadarrIDFromEndpoint(ctx context.Context, endpoint string) (int64, error) {
-	resp, err := s.ProxyRequest(ctx, "radarr", "GET", endpoint, nil)
+func (s *ArrService) fetchArrIDFromEndpoint(ctx context.Context, app, endpoint string) (int64, error) {
+	resp, err := s.ProxyRequest(ctx, app, "GET", endpoint, nil)
 	if err != nil {
-		return 0, fmt.Errorf("lookup movie in radarr (%s): %w", endpoint, err)
+		return 0, fmt.Errorf("lookup in %s (%s): %w", app, endpoint, err)
 	}
 	defer resp.Body.Close()
 
@@ -726,12 +975,12 @@ func (s *ArrService) fetchRadarrIDFromEndpoint(ctx context.Context, endpoint str
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return 0, fmt.Errorf("radarr lookup (%s) returned %d: %s", endpoint, resp.StatusCode, string(body))
+		return 0, fmt.Errorf("%s lookup (%s) returned %d: %s", app, endpoint, resp.StatusCode, string(body))
 	}
 
 	var items []map[string]interface{}
 	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
-		return 0, fmt.Errorf("decode radarr lookup (%s): %w", endpoint, err)
+		return 0, fmt.Errorf("decode %s lookup (%s): %w", app, endpoint, err)
 	}
 	if len(items) > 0 {
 		if idF, ok := items[0]["id"].(float64); ok && idF > 0 {
@@ -739,6 +988,30 @@ func (s *ArrService) fetchRadarrIDFromEndpoint(ctx context.Context, endpoint str
 		}
 	}
 	return 0, nil
+}
+
+func (s *ArrService) clearSonarrDeletionState(ctx context.Context, titleID int64, addImportListExclusion bool) error {
+	if s.writeDB == nil {
+		return fmt.Errorf("write database not configured on arr service")
+	}
+	return database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
+		update := repository.TitleUpdate{
+			ClearSonarrID:     true,
+			ClearDownloadedAt: true,
+		}
+		if addImportListExclusion {
+			update.SetSonarrDeletedAt = true
+		} else {
+			update.ClearSonarrDeletedAt = true
+		}
+		if err := repository.NewTitleWriter(tx).Update(ctx, titleID, update); err != nil {
+			return fmt.Errorf("clear sonarr deletion state: %w", err)
+		}
+		if err := repository.NewEpisodeWriter(tx).ClearDownloadedForTitle(ctx, titleID); err != nil {
+			return fmt.Errorf("clear sonarr episode downloaded state: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *ArrService) clearRadarrDeletionState(ctx context.Context, titleID int64) error {
