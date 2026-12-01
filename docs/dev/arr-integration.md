@@ -7,7 +7,7 @@
 ## Architecture & Source Files
 - Service & Proxy: `internal/service/arr.go` (`ArrService`)
 - Webhook Processor: `internal/service/arr_webhook.go` (`ArrWebhookService`)
-- Background Worker: `internal/service/background_arr.go` (`handleArrPush`, `saveArrID`)
+- Background Worker: `internal/service/background_arr.go` (`handleArrPush`, `handleSonarrDelete`, `handleArrReconcile`)
 - HTTP Handler: `internal/handler/arr.go` (`ArrHandler`)
 - Router Endpoints: `internal/router/router.go` (`/api/arr/*`, `/api/admin/arr`)
 - Frontend Components: `frontend/src/components/ArrBadge.tsx`, `frontend/src/components/ArrPushSheet.tsx`, `frontend/src/components/TypeBadge.tsx`
@@ -44,7 +44,7 @@ When a title is pushed directly from the title detail drawer (`ArrPushSheet` via
 When a TV/anime series is marked as `dropped` in Trackarr and the user opts to delete from Sonarr:
 1. `EditSheet` sends `PATCH /api/titles/:id` with `status: "dropped"` and `delete_from_sonarr: true`.
 2. Backend clears `titles.sonarr_id = NULL`, records `titles.sonarr_deleted_at = CURRENT_TIMESTAMP`, sets `titles.arr_ignored = 1`, and enqueues task `sonarr_delete`.
-3. Background worker executes `DELETE /api/v3/series/{id}?deleteFiles=true&addImportListExclusion=true`:
+3. Background worker (`handleSonarrDelete` -> `ArrService.DeleteSeriesFromSonarr`) executes `DELETE /api/v3/series/{id}?deleteFiles=true&addImportListExclusion=true`, and clears `titles.sonarr_id`, `titles.downloaded_at`, and `episodes.downloaded_at` (`EpisodeWriter.ClearDownloadedForTitle`):
    - `deleteFiles=true`: Purges series media files from disk.
    - `addImportListExclusion=true`: Registers the series with Sonarr's Import List Exclusions, preventing any collection or automated import list from re-adding it.
 
@@ -67,30 +67,49 @@ When rematching or editing external IDs on a title previously linked to Sonarr o
      - **Unlink only & Rematch**: Retains the existing entry in Sonarr/Radarr, clears Trackarr's links, and rematches.
      - **Cancel**: Aborts without modifying the title.
 
-## Live Status & Stale Link Detection (`ArrPushSheet`)
+## Live Status, Episode Availability & Stale Link Detection (`ArrPushSheet`)
 When opening `ArrPushSheet`:
-1. Trackarr fetches live state from Sonarr/Radarr via `GET /api/arr/title/:id`.
-2. If Trackarr has `sonarr_id` or `radarr_id` recorded on the title but the live check returns `exists: false` (the entry was deleted directly in Sonarr/Radarr):
+1. Trackarr fetches live state from Sonarr/Radarr via `GET /api/arr/title/:id` (`ArrService.GetTitleArrDetails`, populated via shared `buildArrTitleDetails`):
+   - Populates `status` (`arrData["status"]`, e.g. `released`/`inCinemas`/`announced` for Radarr; `continuing`/`ended`/`upcoming` for Sonarr).
+   - For Sonarr series, extracts top-level `episode_file_count`, `total_episode_count` (falling back to `statistics.episodeCount` when `totalEpisodeCount` is absent or zero), `size_on_disk`, and `seasons[]` (`ArrSeasonDetails` sorted by `season_number` ascending with `season_number`, `monitored`, `episode_file_count`, `total_episode_count`, and `size_on_disk`).
+2. `TitleRepository.GetByID` selects `CAST(e.downloaded_at AS TEXT)` (parsed via `parseSQLiteTime`) so `GET /api/titles/{id}` exposes per-episode `downloaded_at` availability to `TitleDetail`, `EpisodeRow`, and `NextEpisodeHero` and reflects `null` immediately after Sonarr deletion.
+3. If Trackarr has `sonarr_id` or `radarr_id` recorded on the title but the live check returns `exists: false` (the entry was deleted directly in Sonarr/Radarr):
    - `ArrPushSheet` warns the user with an alert banner (`staleEntryNotice`).
    - The action button automatically reflects addition ("Send to {App}") rather than update ("Update in {App}").
    - `ArrPushSheet` invokes `onUnlinked()` so parent components (e.g. `TitleDetail`, `FranchiseRelationsSection`) immediately reset local `sonarr_id` / `radarr_id` state without requiring a full manual refresh.
 
-## Movie Deletion from Radarr (`ArrPushSheet` & `DELETE /api/arr/title/{id}`)
+## Per-Season Monitoring & On-Demand Search (`ArrPushSheet`)
+1. **Season Monitoring Toggle (`PUT /api/arr/title/{id}/seasons/{seasonNumber}`)**:
+   - Registered under `r.Route("/arr", ...)` with `model.ScopeArrWrite`.
+   - `ArrHandler.UpdateSeasonMonitoring` validates `id` (`400`), `seasonNumber >= 0` (supporting Season `0` Specials, `400` otherwise), JSON `{"monitored": bool}` with required non-nil boolean (`400`), loads the title (`404` on `sql.ErrNoRows`), and enforces `title.Type == model.TitleTypeSeries` (`400`).
+   - `ArrService.UpdateSonarrSeasonMonitoring` resolves the Sonarr series ID (`title.SonarrID` or `lookupArrID`, returning `ErrArrEntryNotFound` -> `404`), fetches `GET /api/v3/series/{arrID}` (clearing stale `sonarr_id` and returning `ErrArrEntryNotFound` on `404`), updates only the target season's `monitored` flag (`ErrArrSeasonNotFound` -> `404` if absent), submits the full series payload via `PUT /api/v3/series` (`200`/`202`), and returns updated `*ArrTitleDetails` (from the `PUT` payload or re-fetched `GetTitleArrDetails`). Upstream errors are sanitized via `httputil.InternalError`.
+   - `ArrPushSheet` renders sorted clickable season chips (`Specials` / `S{n}`, `aria-pressed={season.monitored}`, `{episode_file_count}/{total_episode_count}`) for linked Sonarr series (`!isRadarr && arrDetails?.exists === true`), disabling season/form/search actions while an update is in flight and surfacing `errorBanner` on failure.
+2. **Direct Search Trigger (`POST /api/arr/title/{id}/search`)**:
+   - Registered under `r.Route("/arr", ...)` with `model.ScopeArrWrite`.
+   - `ArrHandler.SearchTitleArr` supports `movie` and `series` (`400` otherwise), maps `ErrArrEntryNotFound` to `404`, and wraps upstream failures via sanitized `httputil.InternalError`.
+   - `ArrService.SearchTitleInArr` resolves the live Arr ID and posts `{"name": "MoviesSearch", "movieIds": [arrID]}` or `{"name": "SeriesSearch", "seriesId": arrID}` to `POST /api/v3/command` (`200`/`201`/`202`) without mutating saved Arr options or local state.
+   - `ArrPushSheet` displays the **Search now** button for linked Sonarr series (`!isRadarr && arrDetails?.exists === true`), showing an inline success banner (`searchTriggered`) while keeping the sheet open.
+
+## Movie & Series Deletion from Radarr / Sonarr (`ArrPushSheet` & `DELETE /api/arr/title/{id}`)
 1. **HTTP Contract (`ArrHandler.DeleteTitleArr`)**:
    - Route `DELETE /api/arr/title/{id}` is registered under `r.Route("/arr", ...)` and requires `model.ScopeArrWrite`.
-   - Validates `id` (`400 Bad Request` on invalid ID), loads the title (`404 Not Found` on `sql.ErrNoRows`), and enforces `title.Type == model.TitleTypeMovie` (`400 Bad Request` for non-movie titles).
+   - Validates `id` (`400 Bad Request` on invalid ID), loads the title (`404 Not Found` on `sql.ErrNoRows`), and dispatches `model.TitleTypeMovie` to `DeleteMovieFromRadarr` and `model.TitleTypeSeries` to `DeleteSeriesFromSonarr` (`400 Bad Request` for unsupported title types).
    - Accepts an optional JSON body (`{"delete_files": bool, "add_import_exclusion": bool}`), defaulting both `delete_files` and `add_import_exclusion` to `true` when omitted or empty (`io.EOF`), and returning `400 Bad Request` on malformed JSON.
-   - Executes deletion synchronously and returns `200 OK` (`{"status":"ok"}`) or `500` on failure.
-2. **Service Execution & DB Cleanup (`ArrService.DeleteMovieFromRadarr`)**:
-   - Uses `payload.RadarrID` when present or falls back to TMDB lookup (`lookupRadarrMovieID` against `/api/v3/movie?tmdbId={id}` then `/api/v3/movie/lookup?term=tmdb:{id}`), propagating Radarr configuration, network, or non-OK/non-404 errors rather than treating failed lookups as missing.
-   - Issues `DELETE /api/v3/movie/{id}?deleteFiles={bool}&addImportExclusion={bool}` (accepting `200`, `204`, `404`; aborting without DB changes on non-success status codes).
-   - On confirmed Radarr deletion or confirmed absence (`[]` / `404`), atomically clears `radarr_id` (`ClearRadarrID: true`) and `downloaded_at` (`ClearDownloadedAt: true`) inside `database.WithTxContext` via `repository.NewTitleWriter(tx).Update`, while preserving `status`, `my_rating`, `watch_events`, and `arr_ignored` untouched.
+   - Executes deletion synchronously and returns `200 OK` (`{"status":"ok"}`) or sanitized `500` (`Failed to delete from Radarr` / `Failed to delete from Sonarr`) without exposing internal URLs, API keys, or upstream bodies.
+2. **Service Execution & DB Cleanup (`DeleteMovieFromRadarr` / `DeleteSeriesFromSonarr`)**:
+   - Uses saved `RadarrID` / `SonarrID` when present or falls back to shared `lookupArrID`: `/api/v3/movie?tmdbId={id}` then `/api/v3/movie/lookup?term=tmdb:{id}` for Radarr, or `/api/v3/series?tvdbId={id}` then `/api/v3/series/lookup?term=tvdb:{id}` for Sonarr. Propagates configuration, network, decode, and non-OK/non-404 errors before touching SQLite.
+   - Issues `DELETE /api/v3/movie/{id}?deleteFiles={bool}&addImportExclusion={bool}` (Radarr) or `DELETE /api/v3/series/{id}?deleteFiles={bool}&addImportListExclusion={bool}` (Sonarr), accepting `200`, `204`, `404` and aborting without DB changes on non-success status codes.
+   - **Movies (`clearRadarrDeletionState`)**: Atomically clears `radarr_id` (`ClearRadarrID: true`) and `downloaded_at` (`ClearDownloadedAt: true`) inside `database.WithTxContext` via `repository.NewTitleWriter(tx).Update`.
+   - **Series (`clearSonarrDeletionState`)**: Atomically executes `NewTitleWriter(tx).Update` (`ClearSonarrID: true`, `ClearDownloadedAt: true`, and `SetSonarrDeletedAt: true` when `AddImportListExclusion == true` else `ClearSonarrDeletedAt: true`) and `NewEpisodeWriter(tx).ClearDownloadedForTitle` inside a single `database.WithTxContext` transaction.
+   - Both paths preserve `status`, `my_rating`, `personal_notes`, `watch_events`, and `arr_ignored` untouched.
 3. **Frontend Confirmation Flow & State Sync**:
-   - `ArrPushSheet` renders the destructive **Delete from Radarr** button strictly for movies (`title.type === 'movie'`) when live `arrDetails?.exists === true`.
-   - Clicking **Delete from Radarr** transitions the sheet into an inline confirmation state inside the same `BottomSheet` (preventing nested sheet focus/`Escape`/history conflicts), showing a permanent disk/NAS deletion warning, an `add_import_exclusion` toggle defaulting to `true`, `Cancel` / `Confirm permanent deletion` buttons (disabled while `deleting` is in flight), and an inline `errorBanner` on failure.
-   - On success, `ArrPushSheet` calls `onDeleted?.()` (falling back to `onUnlinked?.()`) and closes: `TitleDetail` clears `radarr_id: null` and `downloaded_at: null` and calls `useTitleStore.invalidate()`; `FranchiseRelationsSection` clears `matched_radarr_id: null` on matching relation items and invalidates `useTitleStore`.
+   - `ArrPushSheet` renders the destructive **Delete from Radarr** / **Delete from Sonarr** button (`deleteFromApp`) when live `arrDetails?.exists === true`.
+   - Clicking the delete trigger transitions the sheet into an inline confirmation state inside the same `BottomSheet` (preventing nested sheet focus/`Escape`/history conflicts), showing a permanent disk/NAS deletion warning, for series a responsive metrics grid (localized Sonarr `status`, `{episode_file_count} / {total_episode_count}`, and `formatBytes(sizeOnDisk, locale)` in `B/KB/MB/GB/TB` or `o/Ko/Mo/Go/To`), an `add_import_exclusion` toggle defaulting to `true`, `Cancel` / `Confirm permanent deletion` buttons (disabled while `deleting` is in flight), and an inline `errorBanner` on failure.
+   - On success, `ArrPushSheet` calls `onDeleted?.({ addImportExclusion })` (falling back to `onUnlinked?.()`) and closes:
+     - `TitleDetail` (`applyArrDeletedToTitle`) clears `radarr_id: null` and `downloaded_at: null` for movies; for series clears `sonarr_id: null`, sets `sonarr_deleted_at` to an ISO timestamp if `addImportExclusion` else `null`, clears `downloaded_at: null` across the title, `seasons[].episodes[]`, and `next_episode`, preserves status/rating/notes/history, and calls `useTitleStore.invalidate()`.
+     - `FranchiseRelationsSection` (`clearRelationArrIds`) clears both `matched_radarr_id: null` and `matched_sonarr_id: null` on matching relation items and calls `useTitleStore.invalidate()`.
 4. **Re-Push Exclusion Cleanup**:
-   - When re-pushing a movie to Radarr (`ArrService.PushTitle` via `POST /api/arr/push/{id}` or `/api/arr/queue/{id}/push`), `cleanupImportExclusion` calls `removeRadarrImportExclusion` (`GET /api/v3/exclusions` + `DELETE /api/v3/exclusions/{id}` matching `tmdbId`) as a best-effort cleanup in both the already-exists and post-add branches.
+   - When re-pushing a title (`ArrService.PushTitle` via `POST /api/arr/push/{id}` or `/api/arr/queue/{id}/push`), `cleanupImportExclusion` calls `removeRadarrImportExclusion` (`/api/v3/exclusions` matching `tmdbId`) or `removeSonarrImportListExclusion` (`/api/v3/importlistexclusion` matching `tvdbId`) as a best-effort cleanup in both the already-exists and post-add branches.
 
 ## Arr Webhooks & Manual Reconciliation
 - **Webhook Ingestion (`ArrWebhookService` / `POST /api/webhook/arr/{secret}`)**:
