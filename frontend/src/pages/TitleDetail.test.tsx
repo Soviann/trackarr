@@ -5,10 +5,11 @@ import { TitleDetail } from './TitleDetail'
 import { useApi } from '../hooks/useApi'
 import { apiFetch } from '../api'
 import { setLocale } from '../i18n'
-import type { Title } from '../types'
+import type { EpisodeHistory, Title } from '../types'
 
 const mockInvalidate = vi.fn()
 const mockRoute = vi.fn()
+const mockShowUndo = vi.fn()
 
 vi.mock('preact-router', async () => {
   const actual = await vi.importActual<typeof import('preact-router')>('preact-router')
@@ -39,12 +40,15 @@ vi.mock('../store', () => ({
 
 vi.mock('../context/UndoContext', () => ({
   useUndo: () => ({
-    showUndo: vi.fn(),
+    showUndo: mockShowUndo,
   }),
 }))
 
 vi.mock('../components/FranchiseRelationsSection', () => ({
-  FranchiseRelationsSection: () => null,
+  FranchiseRelationsSection: ({ onOpenHistory }: { onOpenHistory?: () => void }) =>
+    onOpenHistory ? (
+      <button type="button" data-testid="open-history-btn" onClick={onOpenHistory} />
+    ) : null,
 }))
 
 const mockNormalSeries: Title = {
@@ -782,6 +786,282 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       expect(screen.getByText('Compositeur')).not.toBeNull()
       expect(screen.getByText('Acteur')).not.toBeNull()
       expect(screen.getByText('Paul Atreides')).not.toBeNull()
+    })
+  })
+
+  describe('Rewatch & Watch History Integration', () => {
+    const completedMovie: Title = {
+      ...mockNormalSeries,
+      id: 20,
+      type: 'movie',
+      tmdb_id: 27205,
+      tvdb_id: null,
+      status: 'completed',
+      series_status: null,
+      runtime: 120,
+      total_watch_minutes: 240,
+      watch_count: 2,
+      last_watched_at: '2026-10-01T12:00:00Z',
+      original_title: 'Interstellar',
+      names: [{ id: 1, title_id: 20, name: 'Interstellar', language: 'en', is_primary: true }],
+    }
+
+    it('renders ×N badge only when watch_count > 1 and + Rewatch only when completed (EN & FR)', () => {
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: completedMovie, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="20" />)
+      expect(screen.getByText('×2')).toBeTruthy()
+      expect(screen.getByText('+ Rewatch')).toBeTruthy()
+
+      cleanup()
+      setLocale('fr')
+      render(<TitleDetail id="20" />)
+      expect(screen.getByText('+ Revisionnage')).toBeTruthy()
+
+      cleanup()
+      setLocale('en')
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return {
+          data: { ...completedMovie, status: 'watching', watch_count: 1 },
+          loading: false,
+          error: null,
+          mutate: vi.fn(),
+          setData: vi.fn(),
+        }
+      })
+      render(<TitleDetail id="20" />)
+      expect(screen.queryByText('×1')).toBeNull()
+      expect(screen.queryByText('+ Rewatch')).toBeNull()
+    })
+
+    it('opens RewatchSheet, records rewatch, and updates watch_count and total_watch_minutes', async () => {
+      const updatedMovie: Title = {
+        ...completedMovie,
+        watch_count: 3,
+        total_watch_minutes: 360,
+        last_watched_at: '2026-11-15T12:00:00Z',
+      }
+      vi.mocked(apiFetch).mockResolvedValueOnce(updatedMovie)
+
+      function StatefulMovieDetail() {
+        const [movie, setMovie] = useState<Title | null>(completedMovie)
+        vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+          if (endpoint === '/settings') {
+            return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
+          return {
+            data: movie,
+            loading: false,
+            error: null,
+            mutate: vi.fn(),
+            setData: (updater: unknown) => {
+              setMovie((prev) =>
+                typeof updater === 'function'
+                  ? (updater as (p: Title | null) => Title | null)(prev)
+                  : (updater as Title | null)
+              )
+            },
+          }
+        })
+        return <TitleDetail id="20" />
+      }
+
+      render(<StatefulMovieDetail />)
+      expect(screen.getByText('×2')).toBeTruthy()
+      expect(screen.getByText('4h')).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: '+ Rewatch' }))
+      const dateInput = await screen.findByLabelText('Watch date')
+      fireEvent.input(dateInput, { target: { value: '2026-11-15' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save rewatch' }))
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith('/titles/20/rewatch', {
+          method: 'POST',
+          body: JSON.stringify({ scope: 'movie', watched_at: '2026-11-15' }),
+        })
+      })
+      await waitFor(() => {
+        expect(screen.getByText('×3')).toBeTruthy()
+        expect(screen.getByText('6h')).toBeTruthy()
+      })
+      expect(screen.queryByRole('dialog', { name: 'Log rewatch' })).toBeNull()
+      expect(mockInvalidate).toHaveBeenCalledOnce()
+    })
+
+    it('updates TitleDetail when TitleHistory deletes and undo-restores an episode event', async () => {
+      const completedSeries: Title = {
+        ...mockNormalSeries,
+        id: 30,
+        status: 'completed',
+        series_status: 'ended',
+        runtime: 45,
+        total_watch_minutes: 45,
+        watch_count: 1,
+        last_watched_at: '2026-10-01T12:00:00Z',
+        seasons: [
+          {
+            id: 301,
+            title_id: 30,
+            season_number: 1,
+            total_episodes: 1,
+            episodes: [
+              {
+                id: 3001,
+                season_id: 301,
+                episode: 1,
+                name: 'Pilot',
+                air_date: '2024-01-01',
+                watched: true,
+                first_watched_at: '2026-10-01T12:00:00Z',
+                last_watched_at: '2026-10-01T12:00:00Z',
+              },
+            ],
+          },
+        ],
+      }
+
+      const historyPayload: EpisodeHistory[] = [
+        {
+          episode_id: 3001,
+          episode_name: 'Pilot',
+          season_number: 1,
+          episode_number: 1,
+          watch_count: 1,
+          last_watched_at: '2026-10-01T12:00:00Z',
+          watches: ['2026-10-01T12:00:00Z'],
+          events: [{ id: 901, source: 'manual', created_at: '2026-10-01T12:00:00Z' }],
+        },
+      ]
+
+      const revertedSeries: Title = {
+        ...completedSeries,
+        status: 'watching',
+        total_watch_minutes: 0,
+        watch_count: 0,
+        last_watched_at: undefined,
+        seasons: [
+          {
+            ...completedSeries.seasons[0],
+            episodes: [{ ...completedSeries.seasons[0].episodes[0], watched: false }],
+          },
+        ],
+      }
+
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce({
+          title: revertedSeries,
+          deleted_event: {
+            id: 901,
+            title_id: 30,
+            episode_id: 3001,
+            source: 'manual',
+            raw_payload: null,
+            created_at: '2026-10-01T12:00:00Z',
+          },
+          previous_status: 'completed',
+        })
+        .mockResolvedValueOnce(completedSeries)
+
+      function StatefulSeriesDetail() {
+        const [series, setSeries] = useState<Title | null>(completedSeries)
+        vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+          if (endpoint === '/settings') {
+            return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
+          if (endpoint === '/titles/30/history') {
+            return { data: historyPayload, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
+          return {
+            data: series,
+            loading: false,
+            error: null,
+            mutate: vi.fn(),
+            setData: (updater: unknown) => {
+              setSeries((prev) =>
+                typeof updater === 'function'
+                  ? (updater as (p: Title | null) => Title | null)(prev)
+                  : (updater as Title | null)
+              )
+            },
+          }
+        })
+        return <TitleDetail id="30" />
+      }
+
+      render(<StatefulSeriesDetail />)
+      expect(screen.getByText('Completed')).toBeTruthy()
+      expect(screen.getByRole('button', { name: '+ Rewatch' })).toBeTruthy()
+
+      fireEvent.click(screen.getByTestId('open-history-btn'))
+      fireEvent.click(screen.getByRole('button', { name: /S1 E1 — Pilot/, expanded: false }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete watch event' }))
+
+      await waitFor(() => {
+        expect(screen.getByText('Watching')).toBeTruthy()
+      })
+      expect(screen.queryByRole('button', { name: '+ Rewatch' })).toBeNull()
+      expect(mockShowUndo).toHaveBeenCalledOnce()
+
+      await mockShowUndo.mock.calls[0][0].onUndo()
+      await waitFor(() => {
+        expect(screen.getByText('Completed')).toBeTruthy()
+      })
+      expect(screen.getByRole('button', { name: '+ Rewatch' })).toBeTruthy()
+    })
+
+    it('suppresses season and episode keyboard shortcuts while RewatchSheet is open', async () => {
+      const completedTwoSeasonSeries: Title = {
+        ...mockNormalSeries,
+        id: 31,
+        status: 'completed',
+        series_status: 'ended',
+        seasons: [
+          {
+            id: 401,
+            title_id: 31,
+            season_number: 1,
+            total_episodes: 1,
+            episodes: [
+              { id: 4001, season_id: 401, episode: 1, name: 'S1 First', air_date: '2024-01-01', watched: true, first_watched_at: null, last_watched_at: null },
+            ],
+          },
+          {
+            id: 402,
+            title_id: 31,
+            season_number: 2,
+            total_episodes: 1,
+            episodes: [
+              { id: 4002, season_id: 402, episode: 1, name: 'S2 First', air_date: '2024-02-01', watched: true, first_watched_at: null, last_watched_at: null },
+            ],
+          },
+        ],
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: completedTwoSeasonSeries, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="31" />)
+      expect(screen.getByText('— S2 First')).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: '+ Rewatch' }))
+      await screen.findByRole('dialog', { name: 'Log rewatch' })
+
+      fireEvent.keyDown(window, { key: '1' })
+      expect(screen.queryByText('— S1 First')).toBeNull()
+      expect(screen.getByText('— S2 First')).toBeTruthy()
     })
   })
 })

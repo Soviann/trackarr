@@ -13,6 +13,7 @@ import { EpisodeRow } from '../components/EpisodeRow'
 import { ActionDrawer } from '../components/ActionDrawer'
 import { RatingPrompt } from '../components/RatingPrompt'
 import { EditSheet } from '../components/EditSheet'
+import { RewatchSheet } from '../components/RewatchSheet'
 import { RematchSheet } from '../components/RematchSheet'
 import { ArrPushSheet } from '../components/ArrPushSheet'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
@@ -87,6 +88,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const [showArrPush, setShowArrPush] = useState(false)
   const [showSonarrReaddConfirm, setShowSonarrReaddConfirm] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  const [showRewatch, setShowRewatch] = useState(false)
   const [synopsisExpanded, setSynopsisExpanded] = useState(false)
   const [castExpanded, setCastExpanded] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -267,6 +269,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
     showArrPush ||
     showSonarrReaddConfirm ||
     showHistory ||
+    showRewatch ||
     drawerOpen ||
     showDeleteConfirm
 
@@ -423,7 +426,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   return (
     <PullToRefresh
       onRefresh={handlePullRefresh}
-      disabled={drawerOpen || showRating || showEdit || showRematch || showHistory || showArrPush}
+      disabled={drawerOpen || showRating || showEdit || showRematch || showHistory || showRewatch || showArrPush}
     >
     <div className={s.page} style={pageStyle}>
       {actionError && <ErrorBanner message={actionError} onRetry={() => setActionError(null)} />}
@@ -763,8 +766,27 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                   {genres.map((g) => <span key={g} className={s.genrePill}>{g}</span>)}
                 </div>
               )}
-              <div style={{ marginTop: '12px' }}>
-                <StatusBadge status={title.status} caughtUp={title.caught_up} />
+              <div className={s.statusRow}>
+                <div className={s.statusBadgesGroup}>
+                  <StatusBadge status={title.status} caughtUp={title.caught_up} />
+                  {(title.watch_count ?? 0) > 1 && (
+                    <span
+                      className={s.watchCountBadge}
+                      aria-label={t('details.watchCountAria', { count: title.watch_count ?? 0 })}
+                    >
+                      ×{title.watch_count}
+                    </span>
+                  )}
+                </div>
+                {title.status === 'completed' && (
+                  <button
+                    type="button"
+                    className={s.rewatchBtn}
+                    onClick={() => setShowRewatch(true)}
+                  >
+                    {t('details.rewatchAction')}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1123,7 +1145,17 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           onClose={() => setShowHistory(false)}
           ariaLabel={t('details.watchHistory')}
         >
-          <TitleHistory titleId={title.id} onClose={() => setShowHistory(false)} />
+          <TitleHistory
+            titleId={title.id}
+            onClose={() => setShowHistory(false)}
+            onMutate={(updatedTitle) => {
+              if (updatedTitle && updatedTitle.id) {
+                setData(updatedTitle)
+              } else {
+                void mutate()
+              }
+            }}
+          />
         </BottomSheet>
       )}
 
@@ -1194,6 +1226,13 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         onClose={() => setShowEdit(false)}
         title={title}
         onSave={handleSaveEdit}
+      />
+
+      <RewatchSheet
+        open={showRewatch}
+        onClose={() => setShowRewatch(false)}
+        title={title}
+        onSuccess={(updated) => setData(updated)}
       />
 
 
