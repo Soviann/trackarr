@@ -792,3 +792,71 @@ func TestStatsRepo_CrewRankings_BoundaryAndError(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+func TestStatsRepository_GetWrappedData_ExcludesManualRewatches(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewStatsRepository(db)
+
+	// Movie with 1 initial manual watch + 3 manual rewatches -> Wrapped caps manual movie plays at 1
+	manualMovieID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2026, Runtime: ptr(120),
+		Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, MyRating: ptr(10),
+	}, []model.TitleName{{Name: "Manual Rewatched Movie", Language: "en", IsPrimary: true}})
+	for i := 0; i < 4; i++ {
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{
+			TitleID:   manualMovieID,
+			Source:    model.WatchEventSourceManual,
+			CreatedAt: time.Date(2026, time.Month(1+i), 10, 12, 0, 0, 0, time.UTC),
+		})
+	}
+
+	// Series A: 2 episodes watched + 3 manual full-series rewatches (8 manual events total) -> Wrapped caps at 1 per distinct episode (2 effective, 1 cycle)
+	manualSeriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeSeries, Year: 2026, Runtime: ptr(45),
+		Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, MyRating: ptr(10),
+	}, []model.TitleName{{Name: "Manual Rewatched Series", Language: "en", IsPrimary: true}})
+	ms1 := testutil.GetOrCreateSeason(t, db, manualSeriesID, 1)
+	mep1 := testutil.SeedEpisode(t, db, ms1.ID, 1, "2026-01-01", true)
+	mep2 := testutil.SeedEpisode(t, db, ms1.ID, 2, "2026-01-08", true)
+	for i := 0; i < 4; i++ {
+		ts := time.Date(2026, time.Month(2+i), 1, 12, 0, 0, 0, time.UTC)
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: manualSeriesID, EpisodeID: &mep1.ID, Source: model.WatchEventSourceManual, CreatedAt: ts})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: manualSeriesID, EpisodeID: &mep2.ID, Source: model.WatchEventSourceManual, CreatedAt: ts})
+	}
+
+	// Series B: 2 episodes watched twice via Plex (4 plex events total) -> 2 cycles, wins RewatchChampion over Manual Series
+	plexSeriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeSeries, Year: 2026, Runtime: ptr(45),
+		Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, MyRating: ptr(9),
+	}, []model.TitleName{{Name: "Plex Rewatched Series", Language: "en", IsPrimary: true}})
+	ps1 := testutil.GetOrCreateSeason(t, db, plexSeriesID, 1)
+	pep1 := testutil.SeedEpisode(t, db, ps1.ID, 1, "2026-01-01", true)
+	pep2 := testutil.SeedEpisode(t, db, ps1.ID, 2, "2026-01-08", true)
+	for i := 0; i < 2; i++ {
+		ts := time.Date(2026, time.Month(3+i), 15, 21, 0, 0, 0, time.UTC)
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: plexSeriesID, EpisodeID: &pep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: plexSeriesID, EpisodeID: &pep2.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts})
+	}
+
+	_, resp, err := repo.GetWrappedData(context.Background(), 2026)
+	require.NoError(t, err)
+	require.Len(t, resp.TopFavorites.Movies, 1)
+	assert.Equal(t, 1, resp.TopFavorites.Movies[0].WatchCount, "manual movie rewatches must remain capped at 1 in Wrapped")
+
+	require.Len(t, resp.TopFavorites.Series, 2)
+	var manualSeriesCount, plexSeriesCount int
+	for _, s := range resp.TopFavorites.Series {
+		switch s.ID {
+		case manualSeriesID:
+			manualSeriesCount = s.WatchCount
+		case plexSeriesID:
+			plexSeriesCount = s.WatchCount
+		}
+	}
+	assert.Equal(t, 2, manualSeriesCount, "manual series rewatches must remain capped at 1 per distinct episode")
+	assert.Equal(t, 4, plexSeriesCount, "plex scrobbles count in full")
+
+	require.NotNil(t, resp.RewatchChampion)
+	assert.Equal(t, "Plex Rewatched Series", resp.RewatchChampion.Title.Title)
+	assert.Equal(t, 2, resp.RewatchChampion.TotalPlays)
+}
