@@ -64,7 +64,8 @@ describe('Admin Dashboard Page', () => {
     expect(screen.getByText('4')).not.toBeNull()
     expect(screen.getByText('Background Tasks & Errors')).not.toBeNull()
     expect(screen.getByText('2')).not.toBeNull()
-    expect(screen.getByText('Season & Anime Audit')).not.toBeNull()
+    expect(screen.getByText('Duplicate & Season Audit')).not.toBeNull()
+    expect(screen.getByText('Detect and merge duplicate movies, series, and split anime seasons')).not.toBeNull()
 
     // Section 2
     expect(screen.getByText('Integrations & External Services')).not.toBeNull()

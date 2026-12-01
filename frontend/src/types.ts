@@ -444,19 +444,54 @@ export interface CalendarTokenResponse {
 
 export type CalendarViewMode = 'month' | 'week' | 'list'
 
+export type SeasonAuditMergeMode = 'direct' | 'season'
+
 export interface SeasonAuditProposal {
   source_title_id: number
   source_name: string
   source_year: number
   source_cover_url?: string | null
   source_seasons_count: number
+  source_match_status?: MatchStatus
   target_title_id: number
   target_name: string
   target_year: number
   target_cover_url?: string | null
   target_seasons_count: number
+  target_match_status?: MatchStatus
+  title_type?: TitleType
+  merge_mode?: SeasonAuditMergeMode
   season_number: number
   shared_id: string
+}
+
+export interface JellyfinUnwatchedSyncResult {
+  dry_run: boolean
+  fetched: number
+  unwatched: number
+  created: number
+  skipped: number
+  errors: number
+}
+
+export interface JellyfinCatchupPreviewItem {
+  name: string
+  type: TitleType
+  year?: number
+  action: 'create' | 'update'
+  episodes_count?: number
+}
+
+export interface JellyfinWatchedCatchupResult {
+  dry_run: boolean
+  movies_created: number
+  movies_updated: number
+  movies_skipped: number
+  series_created: number
+  episodes_marked: number
+  episodes_skipped: number
+  errors: number
+  preview_items: JellyfinCatchupPreviewItem[]
 }
 
 export interface ProwlarrRelease {
