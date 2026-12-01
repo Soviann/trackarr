@@ -148,6 +148,78 @@ func (w *EpisodeWriter) BatchMarkWatched(ctx context.Context, ids []int64, watch
 	return nil
 }
 
+// MarkRewatchedBatch marks the given episodes as watched at watchedAt, expanding
+// first_watched_at earlier if NULL or watchedAt < first_watched_at and expanding
+// last_watched_at later if NULL or watchedAt > last_watched_at.
+func (w *EpisodeWriter) MarkRewatchedBatch(ctx context.Context, ids []int64, watchedAt time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if watchedAt.IsZero() {
+		watchedAt = time.Now().UTC()
+	}
+	ts := watchedAt.UTC().Format(sqliteDateTimeFormat)
+
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)+4)
+		args = append(args, ts, ts, ts, ts)
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+
+		query := fmt.Sprintf(`
+			UPDATE episodes
+			SET watched = 1,
+			    first_watched_at = CASE
+			        WHEN first_watched_at IS NULL OR ? < COALESCE(datetime(first_watched_at), first_watched_at) THEN ?
+			        ELSE first_watched_at
+			    END,
+			    last_watched_at = CASE
+			        WHEN last_watched_at IS NULL OR ? > COALESCE(datetime(last_watched_at), last_watched_at) THEN ?
+			        ELSE last_watched_at
+			    END
+			WHERE id IN (%s)`,
+			strings.Join(placeholders, ","),
+		)
+		if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("mark rewatched batch: %w", err)
+		}
+	}
+	return nil
+}
+
+// SyncWatchState explicitly sets an episode's watched flag and first/last watch timestamps
+// (storing NULL when the corresponding pointer is nil or zero).
+func (w *EpisodeWriter) SyncWatchState(ctx context.Context, episodeID int64, watched bool, firstWatchedAt, lastWatchedAt *time.Time) error {
+	var firstVal, lastVal any
+	if firstWatchedAt != nil && !firstWatchedAt.IsZero() {
+		firstVal = firstWatchedAt.UTC().Format(sqliteDateTimeFormat)
+	}
+	if lastWatchedAt != nil && !lastWatchedAt.IsZero() {
+		lastVal = lastWatchedAt.UTC().Format(sqliteDateTimeFormat)
+	}
+	watchedInt := 0
+	if watched {
+		watchedInt = 1
+	}
+	if _, err := w.tx.ExecContext(ctx,
+		`UPDATE episodes SET watched = ?, first_watched_at = ?, last_watched_at = ? WHERE id = ?`,
+		watchedInt, firstVal, lastVal, episodeID,
+	); err != nil {
+		return fmt.Errorf("sync episode watch state: %w", err)
+	}
+	return nil
+}
+
 func (w *EpisodeWriter) BatchMarkUnwatched(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 {
 		return nil

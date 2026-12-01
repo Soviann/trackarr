@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -147,6 +148,10 @@ type TitleUpdate struct {
 	ClearPersonalNotes      bool
 	CreditsRefreshedAt      *time.Time
 	ClearCreditsRefreshedAt bool
+	FirstWatchedAt          *time.Time
+	ClearFirstWatchedAt     bool
+	LastWatchedAt           *time.Time
+	ClearLastWatchedAt      bool
 }
 
 func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
@@ -226,6 +231,12 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 		return nil, fmt.Errorf("get title relations: %w", err)
 	}
 	title.Relations = rels
+
+	watchCount, err := r.computeWatchCount(id, title.Type)
+	if err != nil {
+		return nil, err
+	}
+	title.WatchCount = watchCount
 
 	if title.Type == model.TitleTypeMovie {
 		return title, nil
@@ -331,6 +342,21 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 	}
 
 	return title, nil
+}
+
+func (r *TitleRepository) computeWatchCount(titleID int64, titleType model.TitleType) (int, error) {
+	var totalEvents, distinctEpisodes int
+	err := r.db.QueryRow(
+		`SELECT COUNT(*), COUNT(DISTINCT CASE WHEN episode_id IS NOT NULL THEN episode_id END) FROM watch_events WHERE title_id = ?`,
+		titleID,
+	).Scan(&totalEvents, &distinctEpisodes)
+	if err != nil {
+		return 0, fmt.Errorf("compute watch count: %w", err)
+	}
+	if titleType == model.TitleTypeMovie || distinctEpisodes == 0 {
+		return totalEvents, nil
+	}
+	return int(math.Round(float64(totalEvents) / float64(distinctEpisodes))), nil
 }
 
 // TitleLite is a lean projection of a title used by background refresh and

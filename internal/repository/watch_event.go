@@ -1,7 +1,9 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -57,4 +59,55 @@ func (r *WatchEventRepository) GetLatestCreatedAtBySource(source model.WatchEven
 		return nil, fmt.Errorf("watch_event: get latest by source: %w", err)
 	}
 	return &t, nil
+}
+
+// GetByIDAndTitleID fetches a single watch event scoped to titleID.
+// Returns sql.ErrNoRows when missing or belonging to a different title.
+func (r *WatchEventRepository) GetByIDAndTitleID(ctx context.Context, id, titleID int64) (*model.WatchEvent, error) {
+	var e model.WatchEvent
+	var createdAtStr string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id, title_id, episode_id, source, raw_payload, CAST(created_at AS TEXT)
+		 FROM watch_events
+		 WHERE id = ? AND title_id = ?`,
+		id, titleID,
+	).Scan(&e.ID, &e.TitleID, &e.EpisodeID, &e.Source, &e.RawPayload, &createdAtStr)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sql.ErrNoRows
+		}
+		return nil, fmt.Errorf("watch_event: get by id and title: %w", err)
+	}
+	e.CreatedAt = parseSQLiteTimeVal(createdAtStr)
+	return &e, nil
+}
+
+// SummarizeByEpisodeID returns the event count and min/max timestamps for an episode.
+func (r *WatchEventRepository) SummarizeByEpisodeID(ctx context.Context, episodeID int64) (count int, minAt, maxAt *time.Time, err error) {
+	var minStr, maxStr *string
+	err = r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), MIN(COALESCE(datetime(created_at), created_at)), MAX(COALESCE(datetime(created_at), created_at))
+		 FROM watch_events
+		 WHERE episode_id = ?`,
+		episodeID,
+	).Scan(&count, &minStr, &maxStr)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("watch_event: summarize by episode: %w", err)
+	}
+	return count, parseSQLiteTime(minStr), parseSQLiteTime(maxStr), nil
+}
+
+// SummarizeByTitleID returns the event count and min/max timestamps for a title.
+func (r *WatchEventRepository) SummarizeByTitleID(ctx context.Context, titleID int64) (count int, minAt, maxAt *time.Time, err error) {
+	var minStr, maxStr *string
+	err = r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), MIN(COALESCE(datetime(created_at), created_at)), MAX(COALESCE(datetime(created_at), created_at))
+		 FROM watch_events
+		 WHERE title_id = ?`,
+		titleID,
+	).Scan(&count, &minStr, &maxStr)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("watch_event: summarize by title: %w", err)
+	}
+	return count, parseSQLiteTime(minStr), parseSQLiteTime(maxStr), nil
 }

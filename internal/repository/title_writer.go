@@ -256,6 +256,26 @@ func (w *TitleWriter) Update(ctx context.Context, id int64, update TitleUpdate) 
 		}
 		args = append(args, at.UTC().Format("2006-01-02 15:04:05"))
 	}
+	if update.ClearFirstWatchedAt {
+		sets = append(sets, `first_watched_at = NULL`)
+	} else if update.FirstWatchedAt != nil {
+		sets = append(sets, `first_watched_at = ?`)
+		at := *update.FirstWatchedAt
+		if at.IsZero() {
+			at = time.Now().UTC()
+		}
+		args = append(args, at.UTC().Format("2006-01-02 15:04:05"))
+	}
+	if update.ClearLastWatchedAt {
+		sets = append(sets, `last_watched_at = NULL`)
+	} else if update.LastWatchedAt != nil {
+		sets = append(sets, `last_watched_at = ?`)
+		at := *update.LastWatchedAt
+		if at.IsZero() {
+			at = time.Now().UTC()
+		}
+		args = append(args, at.UTC().Format("2006-01-02 15:04:05"))
+	}
 
 	if len(sets) == 0 {
 		return nil
@@ -342,6 +362,105 @@ func (w *TitleWriter) AddWatchMinutesForEpisodes(ctx context.Context, id int64, 
 		return fmt.Errorf("add watch minutes for episodes: %w", err)
 	}
 	return nil
+}
+
+func (w *TitleWriter) queryWatchStats(ctx context.Context, titleID int64) (effectiveWatches int, runtime int, minAt, maxAt *time.Time, err error) {
+	var rt sql.NullInt64
+	var minStr, maxStr *string
+	err = w.tx.QueryRowContext(ctx, `
+		SELECT
+			COALESCE(t.runtime, 0),
+			(SELECT COUNT(*) FROM watch_events WHERE title_id = t.id) +
+			(SELECT COUNT(*) FROM episodes e
+			 JOIN seasons s ON e.season_id = s.id
+			 WHERE s.title_id = t.id AND e.watched = 1
+			   AND NOT EXISTS (SELECT 1 FROM watch_events we WHERE we.episode_id = e.id)),
+			(SELECT MIN(ts) FROM (
+				SELECT COALESCE(datetime(created_at), created_at) AS ts FROM watch_events WHERE title_id = t.id
+				UNION ALL
+				SELECT COALESCE(datetime(e.first_watched_at), e.first_watched_at) AS ts
+				FROM episodes e
+				JOIN seasons s ON e.season_id = s.id
+				WHERE s.title_id = t.id AND e.watched = 1 AND e.first_watched_at IS NOT NULL
+				  AND NOT EXISTS (SELECT 1 FROM watch_events we WHERE we.episode_id = e.id)
+				UNION ALL
+				SELECT COALESCE(datetime(e.last_watched_at), e.last_watched_at) AS ts
+				FROM episodes e
+				JOIN seasons s ON e.season_id = s.id
+				WHERE s.title_id = t.id AND e.watched = 1 AND e.last_watched_at IS NOT NULL
+				  AND NOT EXISTS (SELECT 1 FROM watch_events we WHERE we.episode_id = e.id)
+			) WHERE ts IS NOT NULL),
+			(SELECT MAX(ts) FROM (
+				SELECT COALESCE(datetime(created_at), created_at) AS ts FROM watch_events WHERE title_id = t.id
+				UNION ALL
+				SELECT COALESCE(datetime(e.first_watched_at), e.first_watched_at) AS ts
+				FROM episodes e
+				JOIN seasons s ON e.season_id = s.id
+				WHERE s.title_id = t.id AND e.watched = 1 AND e.first_watched_at IS NOT NULL
+				  AND NOT EXISTS (SELECT 1 FROM watch_events we WHERE we.episode_id = e.id)
+				UNION ALL
+				SELECT COALESCE(datetime(e.last_watched_at), e.last_watched_at) AS ts
+				FROM episodes e
+				JOIN seasons s ON e.season_id = s.id
+				WHERE s.title_id = t.id AND e.watched = 1 AND e.last_watched_at IS NOT NULL
+				  AND NOT EXISTS (SELECT 1 FROM watch_events we WHERE we.episode_id = e.id)
+			) WHERE ts IS NOT NULL)
+		FROM titles t
+		WHERE t.id = ?
+	`, titleID).Scan(&rt, &effectiveWatches, &minStr, &maxStr)
+	if err != nil {
+		return 0, 0, nil, nil, fmt.Errorf("query watch stats for title %d: %w", titleID, err)
+	}
+	if rt.Valid && rt.Int64 > 0 {
+		runtime = int(rt.Int64)
+	}
+	return effectiveWatches, runtime, parseSQLiteTime(minStr), parseSQLiteTime(maxStr), nil
+}
+
+// WatchStatsRecalc atomically recomputes total_watch_minutes, first_watched_at,
+// and last_watched_at for titleID from remaining watch_events and watched episodes
+// lacking watch_events. Must be called after closing any active row cursors in tx.
+func (w *TitleWriter) WatchStatsRecalc(ctx context.Context, titleID int64) error {
+	effectiveWatches, runtime, minAt, maxAt, err := w.queryWatchStats(ctx, titleID)
+	if err != nil {
+		return err
+	}
+	totalMinutes := effectiveWatches * runtime
+	update := TitleUpdate{
+		TotalWatchMinutes: &totalMinutes,
+	}
+	if minAt != nil {
+		update.FirstWatchedAt = minAt
+	} else {
+		update.ClearFirstWatchedAt = true
+	}
+	if maxAt != nil {
+		update.LastWatchedAt = maxAt
+	} else {
+		update.ClearLastWatchedAt = true
+	}
+	return w.Update(ctx, titleID, update)
+}
+
+// WatchTimestampsRecalc atomically recomputes first_watched_at and last_watched_at
+// for titleID without modifying total_watch_minutes.
+func (w *TitleWriter) WatchTimestampsRecalc(ctx context.Context, titleID int64) error {
+	_, _, minAt, maxAt, err := w.queryWatchStats(ctx, titleID)
+	if err != nil {
+		return err
+	}
+	update := TitleUpdate{}
+	if minAt != nil {
+		update.FirstWatchedAt = minAt
+	} else {
+		update.ClearFirstWatchedAt = true
+	}
+	if maxAt != nil {
+		update.LastWatchedAt = maxAt
+	} else {
+		update.ClearLastWatchedAt = true
+	}
+	return w.Update(ctx, titleID, update)
 }
 
 // AddMissingNames inserts names not already stored for the title, matched
