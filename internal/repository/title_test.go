@@ -2828,3 +2828,221 @@ func TestTitleRepository_ListTitlesNeedingCreditsCatchUp(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestTitleRepository_GetByID_WatchCount(t *testing.T) {
+	t.Run("movie watch_count equals total watch_events", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		movieID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Movie", Language: "en", IsPrimary: true}})
+
+		got, err := repo.GetByID(movieID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.WatchCount)
+
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourcePlex})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourceManual})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourceManual})
+
+		got, err = repo.GetByID(movieID)
+		require.NoError(t, err)
+		assert.Equal(t, 3, got.WatchCount)
+	})
+
+	t.Run("series watch_count rounds total/distinct and falls back when episode_id is null", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		seriesID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeSeries, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Series", Language: "en", IsPrimary: true}})
+		s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+		eps := make([]int64, 4)
+		for i := range eps {
+			eps[i] = testutil.GetOrCreateEpisode(t, db, s1.ID, i+1).ID
+		}
+
+		// Zero events -> 0
+		got, err := repo.GetByID(seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.WatchCount)
+
+		// Title-level events only (episode_id NULL) -> fallback to total (2)
+		evNull1 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, Source: model.WatchEventSourceManual})
+		evNull2 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, Source: model.WatchEventSourceManual})
+		got, err = repo.GetByID(seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, 2, got.WatchCount)
+
+		// Remove null events, watch all 4 episodes once -> 4/4 = 1
+		require.NoError(t, database.WithTx(db, func(tx *sql.Tx) error {
+			w := repository.NewWatchEventWriter(tx)
+			_, _ = w.Delete(context.Background(), evNull1, seriesID)
+			_, _ = w.Delete(context.Background(), evNull2, seriesID)
+			return nil
+		}))
+		for _, epID := range eps {
+			testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &epID, Source: model.WatchEventSourcePlex})
+		}
+		got, err = repo.GetByID(seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.WatchCount)
+
+		// Rewatch 1 episode -> Round(5/4) = 1
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &eps[0], Source: model.WatchEventSourceManual})
+		got, err = repo.GetByID(seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.WatchCount)
+
+		// Rewatch 2 more episodes (total 7/4 = 1.75) -> Round(1.75) = 2
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &eps[1], Source: model.WatchEventSourceManual})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &eps[2], Source: model.WatchEventSourceManual})
+		got, err = repo.GetByID(seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, 2, got.WatchCount)
+	})
+}
+
+func TestTitleWriter_WatchTimestampsAndStatsRecalc(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("TitleUpdate first/last watched timestamps set and clear", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+		id := createTestTitle(t, db, "movie", 100).ID
+
+		t1 := time.Date(2025, 1, 10, 14, 0, 0, 0, time.FixedZone("UTC+2", 2*3600)) // 12:00Z
+		t2 := time.Date(2026, 3, 20, 18, 0, 0, 0, time.UTC)
+
+		testutil.UpdateTitle(t, db, id, repository.TitleUpdate{
+			FirstWatchedAt: &t1,
+			LastWatchedAt:  &t2,
+		})
+		got, err := repo.GetByID(id)
+		require.NoError(t, err)
+		require.NotNil(t, got.FirstWatchedAt)
+		require.NotNil(t, got.LastWatchedAt)
+		assert.Equal(t, t1.UTC(), *got.FirstWatchedAt)
+		assert.Equal(t, t2.UTC(), *got.LastWatchedAt)
+
+		testutil.UpdateTitle(t, db, id, repository.TitleUpdate{
+			ClearFirstWatchedAt: true,
+			ClearLastWatchedAt:  true,
+		})
+		got, err = repo.GetByID(id)
+		require.NoError(t, err)
+		assert.Nil(t, got.FirstWatchedAt)
+		assert.Nil(t, got.LastWatchedAt)
+	})
+
+	t.Run("WatchStatsRecalc on movie recalculates and clears to NULL when empty", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+		movieID := createTestTitle(t, db, "movie", 120).ID
+
+		t1 := time.Date(2025, 5, 1, 12, 0, 0, 0, time.UTC)
+		t2 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		ev1 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourcePlex, CreatedAt: t1})
+		ev2 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourceManual, CreatedAt: t2})
+
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).WatchStatsRecalc(ctx, movieID)
+		}))
+		got, err := repo.GetByID(movieID)
+		require.NoError(t, err)
+		assert.Equal(t, 240, got.TotalWatchMinutes)
+		require.NotNil(t, got.FirstWatchedAt)
+		require.NotNil(t, got.LastWatchedAt)
+		assert.Equal(t, t1, *got.FirstWatchedAt)
+		assert.Equal(t, t2, *got.LastWatchedAt)
+
+		// Delete both events and recalculate -> 0 minutes, NULL timestamps
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			weW := repository.NewWatchEventWriter(tx)
+			_, _ = weW.Delete(ctx, ev1, movieID)
+			_, _ = weW.Delete(ctx, ev2, movieID)
+			return repository.NewTitleWriter(tx).WatchStatsRecalc(ctx, movieID)
+		}))
+		got, err = repo.GetByID(movieID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.TotalWatchMinutes)
+		assert.Nil(t, got.FirstWatchedAt)
+		assert.Nil(t, got.LastWatchedAt)
+	})
+
+	t.Run("WatchStatsRecalc on series combines watch_events and watched episodes lacking events", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+		seriesID := createTestTitle(t, db, "series", 25).ID
+		s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+		ep1 := testutil.GetOrCreateEpisode(t, db, s1.ID, 1) // watched without watch_event (e.g. backfill/import)
+		ep2 := testutil.GetOrCreateEpisode(t, db, s1.ID, 2) // watched with 2 watch_events
+
+		tEp1 := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
+		tEv1 := time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC)
+		tEv2 := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+		testutil.MarkEpisodeWatched(t, db, ep1.ID, tEp1)
+		testutil.MarkEpisodeWatched(t, db, ep2.ID, tEv1)
+		ev1 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &ep2.ID, Source: model.WatchEventSourcePlex, CreatedAt: tEv1})
+		_ = testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &ep2.ID, Source: model.WatchEventSourceManual, CreatedAt: tEv2})
+
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).WatchStatsRecalc(ctx, seriesID)
+		}))
+		got, err := repo.GetByID(seriesID)
+		require.NoError(t, err)
+		// effective_watches = 2 (watch_events) + 1 (ep1 without watch_events) = 3 -> 3 * 25 = 75
+		assert.Equal(t, 75, got.TotalWatchMinutes)
+		require.NotNil(t, got.FirstWatchedAt)
+		require.NotNil(t, got.LastWatchedAt)
+		assert.Equal(t, tEp1, *got.FirstWatchedAt)
+		assert.Equal(t, tEv2, *got.LastWatchedAt)
+
+		// WatchTimestampsRecalc updates timestamps after editing ev1 without changing total_watch_minutes
+		tEdited := time.Date(2023, 5, 5, 12, 0, 0, 0, time.UTC)
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			_, err := repository.NewWatchEventWriter(tx).UpdateCreatedAt(ctx, ev1, seriesID, tEdited)
+			if err != nil {
+				return err
+			}
+			// Inflate total_watch_minutes to verify WatchTimestampsRecalc leaves it untouched
+			customTotal := 999
+			if err := repository.NewTitleWriter(tx).Update(ctx, seriesID, repository.TitleUpdate{TotalWatchMinutes: &customTotal}); err != nil {
+				return err
+			}
+			return repository.NewTitleWriter(tx).WatchTimestampsRecalc(ctx, seriesID)
+		}))
+		got, err = repo.GetByID(seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, 999, got.TotalWatchMinutes)
+		assert.Equal(t, tEdited, *got.FirstWatchedAt)
+		assert.Equal(t, tEv2, *got.LastWatchedAt)
+	})
+
+	t.Run("boundary nil runtime and error missing title", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		nilRtID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Nil Runtime", Language: "en", IsPrimary: true}})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: nilRtID, Source: model.WatchEventSourceManual})
+
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).WatchStatsRecalc(ctx, nilRtID)
+		}))
+		got, err := repo.GetByID(nilRtID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.TotalWatchMinutes)
+		assert.NotNil(t, got.FirstWatchedAt)
+
+		err = database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).WatchStatsRecalc(ctx, 999999)
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, sql.ErrNoRows)
+	})
+}

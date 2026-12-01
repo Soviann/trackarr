@@ -5,7 +5,7 @@
   bottom: calc(64px + env(safe-area-inset-bottom) + var(--live-playback-height, 0px));
   margin: 0 auto;
   max-width: 480px;
-  z-index: 120;
+  z-index: 2100;
   display: flex;
   align-items: center;
   gap: var(--space-md);

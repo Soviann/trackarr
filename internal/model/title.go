@@ -93,6 +93,7 @@ type Title struct {
 	OriginCountry      *string         `json:"origin_country,omitempty"`
 	Runtime            *int            `json:"runtime"`
 	TotalWatchMinutes  int             `json:"total_watch_minutes"`
+	WatchCount         int             `json:"watch_count"`
 	TMDBRating         *float64        `json:"tmdb_rating"`
 	Credits            *string         `json:"credits"`
 	AniListRating      *int            `json:"anilist_rating"`

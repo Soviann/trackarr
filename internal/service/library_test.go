@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,4 +333,555 @@ func TestMarkEpisodesWatched_PlanToWatchTransitionsToWatching(t *testing.T) {
 	var finalStatus model.TitleStatus
 	require.NoError(t, db.QueryRow(`SELECT status FROM titles WHERE id = ?`, titleID).Scan(&finalStatus))
 	assert.Equal(t, model.TitleStatusWatching, finalStatus)
+}
+
+type recordingInvalidator struct {
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (r *recordingInvalidator) Invalidate(tags ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	copied := append([]string(nil), tags...)
+	r.calls = append(r.calls, copied)
+}
+
+func (r *recordingInvalidator) takeAll() [][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.calls
+	r.calls = nil
+	return out
+}
+
+func TestParseWatchTimestamp(t *testing.T) {
+	cases := []struct {
+		name    string
+		input   string
+		want    time.Time
+		wantErr bool
+	}{
+		{
+			name:  "date only normalized to noon UTC",
+			input: "2026-04-15",
+			want:  time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC),
+		},
+		{
+			name:  "trimmed date only",
+			input: "  2024-02-29  ",
+			want:  time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC),
+		},
+		{
+			name:  "RFC3339 UTC",
+			input: "2026-04-15T20:30:00Z",
+			want:  time.Date(2026, 4, 15, 20, 30, 0, 0, time.UTC),
+		},
+		{
+			name:  "RFC3339 with offset converted to UTC",
+			input: "2026-04-15T22:30:00+02:00",
+			want:  time.Date(2026, 4, 15, 20, 30, 0, 0, time.UTC),
+		},
+		{
+			name:  "RFC3339Nano converted to UTC",
+			input: "2026-04-15T20:30:00.123456Z",
+			want:  time.Date(2026, 4, 15, 20, 30, 0, 123456000, time.UTC),
+		},
+		{name: "empty", input: "", wantErr: true},
+		{name: "whitespace only", input: "   ", wantErr: true},
+		{name: "invalid calendar date", input: "2026-02-30", wantErr: true},
+		{name: "malformed string", input: "not-a-date", wantErr: true},
+		{name: "zero date", input: "0001-01-01", wantErr: true},
+		{name: "zero RFC3339", input: "0001-01-01T00:00:00Z", wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := service.ParseWatchTimestamp(tc.input)
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.ErrorIs(t, err, service.ErrInvalidInput)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, got.Equal(tc.want), "got %v, want %v", got, tc.want)
+			assert.Equal(t, time.UTC, got.Location())
+		})
+	}
+}
+
+func TestLibraryService_RecordRewatchTx_Movie(t *testing.T) {
+	ctx := context.Background()
+	libSvc, db := setupLibraryService(t)
+	rt := 120
+	initialTime := time.Date(2025, 6, 1, 20, 0, 0, 0, time.UTC)
+
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type:              model.TitleTypeMovie,
+		Year:              2024,
+		Status:            model.TitleStatusCompleted,
+		MatchStatus:       model.MatchStatusConfirmed,
+		Runtime:           &rt,
+		TotalWatchMinutes: 120,
+	}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{
+		TitleID:   movieID,
+		Source:    model.WatchEventSourcePlex,
+		CreatedAt: initialTime,
+	})
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		return repository.NewTitleWriter(tx).Update(ctx, movieID, repository.TitleUpdate{
+			FirstWatchedAt: &initialTime,
+			LastWatchedAt:  &initialTime,
+		})
+	}))
+
+	// 1. Rewatch with date-only later than initialTime (default scope for movie)
+	updated, err := libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{
+		WatchedAt: "2026-03-10",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.TitleStatusCompleted, updated.Status)
+	assert.Equal(t, 240, updated.TotalWatchMinutes)
+	assert.Equal(t, 2, updated.WatchCount)
+	require.NotNil(t, updated.FirstWatchedAt)
+	require.NotNil(t, updated.LastWatchedAt)
+	assert.Equal(t, initialTime, *updated.FirstWatchedAt)
+	assert.Equal(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC), *updated.LastWatchedAt)
+
+	// 2. Backdated rewatch with explicit "movie" scope updates first_watched_at
+	updated, err = libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{
+		Scope:     "movie",
+		WatchedAt: "2024-01-15T21:00:00+02:00",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.TitleStatusCompleted, updated.Status)
+	assert.Equal(t, 360, updated.TotalWatchMinutes)
+	assert.Equal(t, 3, updated.WatchCount)
+	assert.Equal(t, time.Date(2024, 1, 15, 19, 0, 0, 0, time.UTC), *updated.FirstWatchedAt)
+	assert.Equal(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC), *updated.LastWatchedAt)
+
+	// 3. Reject invalid scopes on movie
+	for _, badScope := range []string{"season", "episode", "series", "unknown"} {
+		_, err := libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{Scope: badScope})
+		require.ErrorIs(t, err, service.ErrInvalidInput)
+	}
+}
+
+func TestLibraryService_RecordRewatchTx_SeriesScopesAndGuards(t *testing.T) {
+	ctx := context.Background()
+	libSvc, db := setupLibraryService(t)
+	rt := 24
+	initial := time.Date(2025, 5, 1, 18, 0, 0, 0, time.UTC)
+
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:              model.TitleTypeSeries,
+		Year:              2024,
+		Status:            model.TitleStatusCompleted,
+		MatchStatus:       model.MatchStatusConfirmed,
+		Runtime:           &rt,
+		TotalWatchMinutes: 48,
+	}, []model.TitleName{{Name: "Series Rewatch", Language: "en", IsPrimary: true}})
+	otherSeriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Other Series", Language: "en", IsPrimary: true}})
+	watchingID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2024,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Watching Movie", Language: "en", IsPrimary: true}})
+	emptySeriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Empty Series", Language: "en", IsPrimary: true}})
+
+	s0 := testutil.GetOrCreateSeason(t, db, seriesID, 0)
+	s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+	s2 := testutil.GetOrCreateSeason(t, db, seriesID, 2)
+	otherS1 := testutil.GetOrCreateSeason(t, db, otherSeriesID, 1)
+
+	// Season 0: ep1 watched, ep2 unwatched special (excluded from full-series rewatch)
+	s0ep1 := testutil.SeedEpisode(t, db, s0.ID, 1, "2024-01-01", false)
+	s0ep2 := testutil.SeedEpisode(t, db, s0.ID, 2, "2024-01-02", false)
+	testutil.MarkEpisodeWatched(t, db, s0ep1.ID, initial)
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &s0ep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: initial})
+
+	// Season 1: ep1 watched, ep2 unwatched aired, ep3 future, ep4 TBA
+	testutil.UpsertEpisodesBatch(t, db, s1.ID, []repository.EpisodeUpsert{
+		{EpisodeNumber: 1, Name: "Ep1", AirDate: "2024-01-01"},
+		{EpisodeNumber: 2, Name: "Ep2", AirDate: "2024-01-08"},
+		{EpisodeNumber: 3, Name: "Ep3", AirDate: "2099-01-01"},
+		{EpisodeNumber: 4, Name: "TBA", AirDate: "2024-01-15"},
+	})
+	s1ep1 := testutil.GetOrCreateEpisode(t, db, s1.ID, 1)
+	s1ep2 := testutil.GetOrCreateEpisode(t, db, s1.ID, 2)
+	testutil.MarkEpisodeWatched(t, db, s1ep1.ID, initial)
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &s1ep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: initial})
+
+	// Season 2: only future episode
+	testutil.UpsertEpisodesBatch(t, db, s2.ID, []repository.EpisodeUpsert{
+		{EpisodeNumber: 1, Name: "Future", AirDate: "2099-05-01"},
+	})
+
+	otherEp := testutil.SeedEpisode(t, db, otherS1.ID, 1, "2024-01-01", true)
+
+	// 1. Full series rewatch (omitted scope defaults to "series"): targets s0ep1, s1ep1, s1ep2 (3 episodes)
+	updated, err := libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{
+		WatchedAt: "2026-04-01",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.TitleStatusCompleted, updated.Status)
+	assert.Equal(t, 48+3*24, updated.TotalWatchMinutes)
+	assert.Equal(t, 2, updated.WatchCount) // 5 events / 3 distinct episodes -> round(1.666) = 2
+	require.NotNil(t, updated.LastWatchedAt)
+	assert.Equal(t, time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC), *updated.LastWatchedAt)
+
+	epRepo := repository.NewEpisodeRepository(db)
+	gotS0Ep2, err := epRepo.GetByIDAndTitleID(ctx, s0ep2.ID, seriesID)
+	require.NoError(t, err)
+	assert.False(t, gotS0Ep2.Watched, "unwatched Season 0 special must stay unwatched on full-series rewatch")
+	gotS1Ep2, err := epRepo.GetByIDAndTitleID(ctx, s1ep2.ID, seriesID)
+	require.NoError(t, err)
+	assert.True(t, gotS1Ep2.Watched, "aired regular episode must become watched")
+
+	// 2. Season scope on Season 0 explicitly targets both s0ep1 and s0ep2
+	updated, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{
+		Scope:     "season",
+		SeasonID:  s0.ID,
+		WatchedAt: "2026-04-02",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 48+5*24, updated.TotalWatchMinutes)
+	gotS0Ep2, err = epRepo.GetByIDAndTitleID(ctx, s0ep2.ID, seriesID)
+	require.NoError(t, err)
+	assert.True(t, gotS0Ep2.Watched)
+
+	// 3. Episode scope on s1ep1
+	updated, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{
+		Scope:     "episode",
+		EpisodeID: s1ep1.ID,
+		WatchedAt: "2026-04-03",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 48+6*24, updated.TotalWatchMinutes)
+	assert.Equal(t, model.TitleStatusCompleted, updated.Status)
+
+	// 4. Error & boundary cases
+	_, err = libSvc.RecordRewatchTx(ctx, 999999, service.RewatchRequest{})
+	assert.ErrorIs(t, err, service.ErrTitleNotFound)
+
+	_, err = libSvc.RecordRewatchTx(ctx, watchingID, service.RewatchRequest{})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{WatchedAt: "bad-date"})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{Scope: "movie"})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{Scope: "season", SeasonID: 0})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{Scope: "season", SeasonID: otherS1.ID})
+	assert.ErrorIs(t, err, service.ErrSeasonNotFound)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{Scope: "season", SeasonID: s2.ID})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{Scope: "episode", EpisodeID: 0})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+
+	_, err = libSvc.RecordRewatchTx(ctx, seriesID, service.RewatchRequest{Scope: "episode", EpisodeID: otherEp.ID})
+	assert.ErrorIs(t, err, service.ErrEpisodeNotFound)
+
+	_, err = libSvc.RecordRewatchTx(ctx, emptySeriesID, service.RewatchRequest{Scope: "series"})
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+}
+
+func TestLibraryService_UpdateWatchEventDateTx(t *testing.T) {
+	ctx := context.Background()
+	libSvc, db := setupLibraryService(t)
+	rt := 30
+
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:              model.TitleTypeSeries,
+		Year:              2024,
+		Status:            model.TitleStatusCompleted,
+		MatchStatus:       model.MatchStatusConfirmed,
+		Runtime:           &rt,
+		TotalWatchMinutes: 60,
+	}, []model.TitleName{{Name: "Edit Date Show", Language: "en", IsPrimary: true}})
+	otherID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Other", Language: "en", IsPrimary: true}})
+
+	s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+	ep1 := testutil.GetOrCreateEpisode(t, db, s1.ID, 1)
+	t1 := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	ev1 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &ep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: t1})
+	_ = testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &ep1.ID, Source: model.WatchEventSourceManual, CreatedAt: t2})
+	otherEv := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: otherID, Source: model.WatchEventSourceManual, CreatedAt: t1})
+
+	// Move ev1 forward past t2 -> becomes new last_watched_at while ev2 becomes first_watched_at
+	updated, err := libSvc.UpdateWatchEventDateTx(ctx, seriesID, ev1, "2026-04-10")
+	require.NoError(t, err)
+	assert.Equal(t, 60, updated.TotalWatchMinutes)
+	require.NotNil(t, updated.FirstWatchedAt)
+	require.NotNil(t, updated.LastWatchedAt)
+	assert.Equal(t, t2, *updated.FirstWatchedAt)
+	assert.Equal(t, time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC), *updated.LastWatchedAt)
+
+	gotEp, err := repository.NewEpisodeRepository(db).GetByIDAndTitleID(ctx, ep1.ID, seriesID)
+	require.NoError(t, err)
+	assert.True(t, gotEp.Watched)
+	assert.Equal(t, t2, *gotEp.FirstWatchedAt)
+	assert.Equal(t, time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC), *gotEp.LastWatchedAt)
+
+	// Errors
+	_, err = libSvc.UpdateWatchEventDateTx(ctx, seriesID, ev1, "")
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+	_, err = libSvc.UpdateWatchEventDateTx(ctx, seriesID, ev1, "bad")
+	assert.ErrorIs(t, err, service.ErrInvalidInput)
+	_, err = libSvc.UpdateWatchEventDateTx(ctx, seriesID, otherEv, "2026-04-10")
+	assert.ErrorIs(t, err, service.ErrWatchEventNotFound)
+	_, err = libSvc.UpdateWatchEventDateTx(ctx, seriesID, 999999, "2026-04-10")
+	assert.ErrorIs(t, err, service.ErrWatchEventNotFound)
+}
+
+func TestLibraryService_DeleteAndRestoreWatchEventTx(t *testing.T) {
+	ctx := context.Background()
+	libSvc, db := setupLibraryService(t)
+	rtEp := 25
+	rtMovie := 110
+	returning := model.SeriesStatusReturning
+	ended := model.SeriesStatusEnded
+
+	t.Run("series delete partial vs sole event and restore previous_status completed", func(t *testing.T) {
+		seriesID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeSeries,
+			Year:              2024,
+			Status:            model.TitleStatusCompleted,
+			SeriesStatus:      &returning,
+			MatchStatus:       model.MatchStatusConfirmed,
+			Runtime:           &rtEp,
+			TotalWatchMinutes: 50,
+		}, []model.TitleName{{Name: "Undo Series", Language: "en", IsPrimary: true}})
+		s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+		ep1 := testutil.SeedEpisode(t, db, s1.ID, 1, "2024-01-01", false)
+
+		payload := `{"player":"TV"}`
+		t1 := time.Date(2026, 1, 10, 20, 0, 0, 0, time.UTC)
+		t2 := time.Date(2026, 2, 20, 21, 0, 0, 0, time.UTC)
+		ev1 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &ep1.ID, Source: model.WatchEventSourcePlex, RawPayload: &payload, CreatedAt: t1})
+		ev2 := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: seriesID, EpisodeID: &ep1.ID, Source: model.WatchEventSourceManual, CreatedAt: t2})
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewEpisodeWriter(tx).SyncWatchState(ctx, ep1.ID, true, &t1, &t2)
+		}))
+
+		// Delete newer event (ev2): ep1 remains watched with t1, status stays completed, no AniList push
+		res1, err := libSvc.DeleteWatchEventTx(ctx, seriesID, ev2)
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusCompleted, res1.Title.Status)
+		assert.Equal(t, model.TitleStatusCompleted, res1.PreviousStatus)
+		assert.Equal(t, 25, res1.Title.TotalWatchMinutes)
+		assert.Equal(t, 1, res1.Title.WatchCount)
+		assert.Empty(t, collectPendingTasks(t, db))
+
+		gotEp, err := repository.NewEpisodeRepository(db).GetByIDAndTitleID(ctx, ep1.ID, seriesID)
+		require.NoError(t, err)
+		assert.True(t, gotEp.Watched)
+		assert.Equal(t, t1, *gotEp.FirstWatchedAt)
+		assert.Equal(t, t1, *gotEp.LastWatchedAt)
+
+		// Delete sole remaining event (ev1): ep1 becomes unwatched, completed series reverts to watching, AniList push enqueued
+		res2, err := libSvc.DeleteWatchEventTx(ctx, seriesID, ev1)
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusWatching, res2.Title.Status)
+		assert.Equal(t, model.TitleStatusCompleted, res2.PreviousStatus)
+		assert.Equal(t, 0, res2.Title.TotalWatchMinutes)
+		assert.Equal(t, 0, res2.Title.WatchCount)
+		assert.Nil(t, res2.Title.FirstWatchedAt)
+		assert.Nil(t, res2.Title.LastWatchedAt)
+		require.NotNil(t, res2.DeletedEvent)
+		assert.Equal(t, model.WatchEventSourcePlex, res2.DeletedEvent.Source)
+		require.NotNil(t, res2.DeletedEvent.RawPayload)
+		assert.Equal(t, payload, *res2.DeletedEvent.RawPayload)
+
+		gotEp, err = repository.NewEpisodeRepository(db).GetByIDAndTitleID(ctx, ep1.ID, seriesID)
+		require.NoError(t, err)
+		assert.False(t, gotEp.Watched)
+		assert.Nil(t, gotEp.FirstWatchedAt)
+		assert.Nil(t, gotEp.LastWatchedAt)
+
+		tasks := collectPendingTasks(t, db)
+		require.Len(t, tasks, 1)
+		assert.Equal(t, model.TaskTypeAniListPushSeason, tasks[0].TaskType)
+
+		// Undo restore preserves source, created_at, raw_payload, and restores completed via previous_status
+		prev := string(res2.PreviousStatus)
+		restored, err := libSvc.RestoreWatchEventTx(ctx, seriesID, service.RestoreWatchEventRequest{
+			EpisodeID:      res2.DeletedEvent.EpisodeID,
+			Source:         string(res2.DeletedEvent.Source),
+			CreatedAt:      res2.DeletedEvent.CreatedAt.Format(time.RFC3339),
+			RawPayload:     res2.DeletedEvent.RawPayload,
+			PreviousStatus: &prev,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusCompleted, restored.Status)
+		assert.Equal(t, 25, restored.TotalWatchMinutes)
+		assert.Equal(t, 1, restored.WatchCount)
+		require.NotNil(t, restored.FirstWatchedAt)
+		assert.Equal(t, t1, *restored.FirstWatchedAt)
+		assert.Len(t, collectPendingTasks(t, db), 2)
+
+		events, err := repository.NewWatchEventRepository(db).ListByTitle(seriesID)
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, model.WatchEventSourcePlex, events[0].Source)
+		require.NotNil(t, events[0].RawPayload)
+		assert.Equal(t, payload, *events[0].RawPayload)
+	})
+
+	t.Run("ended series restores to completed even without previous_status", func(t *testing.T) {
+		seriesID := testutil.CreateTitle(t, db, &model.Title{
+			Type:         model.TitleTypeSeries,
+			Year:         2024,
+			Status:       model.TitleStatusWatching,
+			SeriesStatus: &ended,
+			MatchStatus:  model.MatchStatusConfirmed,
+			Runtime:      &rtEp,
+		}, []model.TitleName{{Name: "Ended Restore", Language: "en", IsPrimary: true}})
+		s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+		ep1 := testutil.SeedEpisode(t, db, s1.ID, 1, "2024-01-01", false)
+
+		restored, err := libSvc.RestoreWatchEventTx(ctx, seriesID, service.RestoreWatchEventRequest{
+			EpisodeID: &ep1.ID,
+			Source:    string(model.WatchEventSourceManual),
+			CreatedAt: "2026-03-01",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusCompleted, restored.Status)
+		assert.Equal(t, 25, restored.TotalWatchMinutes)
+	})
+
+	t.Run("movie sole delete keeps completed status and restore recovers totals", func(t *testing.T) {
+		movieID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2024,
+			Status:            model.TitleStatusCompleted,
+			MatchStatus:       model.MatchStatusConfirmed,
+			Runtime:           &rtMovie,
+			TotalWatchMinutes: 110,
+		}, []model.TitleName{{Name: "Completed Movie", Language: "en", IsPrimary: true}})
+		t1 := time.Date(2026, 2, 10, 20, 0, 0, 0, time.UTC)
+		evID := testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourceJellyfin, CreatedAt: t1})
+
+		res, err := libSvc.DeleteWatchEventTx(ctx, movieID, evID)
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusCompleted, res.Title.Status, "deleting sole watch event on movie must preserve completed status")
+		assert.Equal(t, 0, res.Title.TotalWatchMinutes)
+		assert.Equal(t, 0, res.Title.WatchCount)
+		assert.Nil(t, res.Title.FirstWatchedAt)
+		assert.Nil(t, res.Title.LastWatchedAt)
+
+		restored, err := libSvc.RestoreWatchEventTx(ctx, movieID, service.RestoreWatchEventRequest{
+			EpisodeID: nil,
+			Source:    string(res.DeletedEvent.Source),
+			CreatedAt: res.DeletedEvent.CreatedAt.Format(time.RFC3339),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusCompleted, restored.Status)
+		assert.Equal(t, 110, restored.TotalWatchMinutes)
+		assert.Equal(t, 1, restored.WatchCount)
+		require.NotNil(t, restored.FirstWatchedAt)
+		assert.Equal(t, t1, *restored.FirstWatchedAt)
+	})
+
+	t.Run("delete and restore validation errors", func(t *testing.T) {
+		movieID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Err Movie", Language: "en", IsPrimary: true}})
+		otherSeriesID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeSeries, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Err Series", Language: "en", IsPrimary: true}})
+		s1 := testutil.GetOrCreateSeason(t, db, otherSeriesID, 1)
+		ep := testutil.GetOrCreateEpisode(t, db, s1.ID, 1)
+
+		_, err := libSvc.DeleteWatchEventTx(ctx, 999999, 1)
+		assert.ErrorIs(t, err, service.ErrTitleNotFound)
+		_, err = libSvc.DeleteWatchEventTx(ctx, movieID, 999999)
+		assert.ErrorIs(t, err, service.ErrWatchEventNotFound)
+
+		_, err = libSvc.RestoreWatchEventTx(ctx, 999999, service.RestoreWatchEventRequest{Source: "manual", CreatedAt: "2026-01-01"})
+		assert.ErrorIs(t, err, service.ErrTitleNotFound)
+		_, err = libSvc.RestoreWatchEventTx(ctx, movieID, service.RestoreWatchEventRequest{Source: "invalid", CreatedAt: "2026-01-01"})
+		assert.ErrorIs(t, err, service.ErrInvalidInput)
+		_, err = libSvc.RestoreWatchEventTx(ctx, movieID, service.RestoreWatchEventRequest{Source: "manual", CreatedAt: "bad"})
+		assert.ErrorIs(t, err, service.ErrInvalidInput)
+		_, err = libSvc.RestoreWatchEventTx(ctx, movieID, service.RestoreWatchEventRequest{EpisodeID: &ep.ID, Source: "manual", CreatedAt: "2026-01-01"})
+		assert.ErrorIs(t, err, service.ErrInvalidInput)
+		badEpID := int64(999999)
+		_, err = libSvc.RestoreWatchEventTx(ctx, otherSeriesID, service.RestoreWatchEventRequest{EpisodeID: &badEpID, Source: "manual", CreatedAt: "2026-01-01"})
+		assert.ErrorIs(t, err, service.ErrEpisodeNotFound)
+	})
+}
+
+func TestLibraryService_HistoryMutations_DirtyCacheTagsOnCommitOnly(t *testing.T) {
+	ctx := context.Background()
+	libSvc, db := setupLibraryService(t)
+	inv := &recordingInvalidator{}
+	database.SetInvalidator(inv)
+	t.Cleanup(func() { database.SetInvalidator(nil) })
+
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Cache Movie", Language: "en", IsPrimary: true}})
+	inv.takeAll()
+
+	// Failed rewatch (bad scope) must NOT trigger invalidation
+	_, err := libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{Scope: "season"})
+	require.Error(t, err)
+	assert.Empty(t, inv.takeAll())
+
+	// Successful rewatch invalidates titles, stats, calendar
+	_, err = libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{WatchedAt: "2026-04-01"})
+	require.NoError(t, err)
+	calls := inv.takeAll()
+	require.Len(t, calls, 1)
+	assert.ElementsMatch(t, []string{database.TagTitles, database.TagStats, database.TagCalendar}, calls[0])
+
+	events, err := repository.NewWatchEventRepository(db).ListByTitle(movieID)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+
+	// Update date invalidates tags
+	_, err = libSvc.UpdateWatchEventDateTx(ctx, movieID, events[0].ID, "2026-04-02")
+	require.NoError(t, err)
+	calls = inv.takeAll()
+	require.Len(t, calls, 1)
+	assert.ElementsMatch(t, []string{database.TagTitles, database.TagStats, database.TagCalendar}, calls[0])
+
+	// Delete invalidates tags
+	delRes, err := libSvc.DeleteWatchEventTx(ctx, movieID, events[0].ID)
+	require.NoError(t, err)
+	calls = inv.takeAll()
+	require.Len(t, calls, 1)
+	assert.ElementsMatch(t, []string{database.TagTitles, database.TagStats, database.TagCalendar}, calls[0])
+
+	// Restore invalidates tags
+	_, err = libSvc.RestoreWatchEventTx(ctx, movieID, service.RestoreWatchEventRequest{
+		Source:    string(delRes.DeletedEvent.Source),
+		CreatedAt: delRes.DeletedEvent.CreatedAt.Format(time.RFC3339),
+	})
+	require.NoError(t, err)
+	calls = inv.takeAll()
+	require.Len(t, calls, 1)
+	assert.ElementsMatch(t, []string{database.TagTitles, database.TagStats, database.TagCalendar}, calls[0])
 }

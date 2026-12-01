@@ -133,6 +133,61 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.statusRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.statusBadgesGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.watchCountBadge {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-elev));
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  white-space: nowrap;
+}
+
+.rewatchBtn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.rewatchBtn:hover {
+  background: color-mix(in srgb, var(--accent) 28%, var(--bg-elev));
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.rewatchBtn:active {
+  transform: scale(0.97);
+}
+
 /* Content cards */
 .card {
   margin: 10px var(--space-lg);
@@ -1168,6 +1223,11 @@
     font-size: var(--font-size-sm);
     text-shadow: none;
     margin-top: 8px;
+  }
+
+  .rewatchBtn {
+    min-height: 36px;
+    padding: 0 14px;
   }
 
   /* In mainCol, progressWrap and seasonTabs align seamlessly */

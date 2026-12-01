@@ -74,12 +74,31 @@
   border-bottom: 1px solid var(--border);
 }
 
-.row {
+.rangeGroup {
+  border-bottom: 1px solid var(--border);
+}
+
+.rowTrigger {
+  width: 100%;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.rowTrigger:hover {
+  background: color-mix(in srgb, var(--bg-elev2) 60%, transparent);
+}
+
+.rowTrigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .info {
@@ -106,6 +125,220 @@
   font-weight: 700;
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: var(--accent);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 2px 6px;
+  flex-shrink: 0;
+}
+
+.chevron {
+  color: var(--ink-dim);
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.chevronExpanded {
+  transform: rotate(180deg);
+}
+
+.eventsPanel {
+  background: color-mix(in srgb, var(--bg) 45%, var(--bg-elev));
+  border-top: 1px solid var(--border);
+}
+
+.episodeBlock {
+  border-bottom: 1px solid var(--border);
+}
+
+.episodeBlock:last-child {
+  border-bottom: none;
+}
+
+.episodeSubHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px 4px 24px;
+}
+
+.episodeSubTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eventRow {
+  padding: 8px 16px 8px 24px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.eventRow:first-child {
+  border-top: none;
+}
+
+.eventMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sourceBadge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev2);
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.sourceManual {
+  background: var(--accent-wash);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent);
+}
+
+.eventTimestamp {
+  flex: 1;
+  min-width: 120px;
+  font-size: 12px;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.eventActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.iconBtn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--bg-elev2);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.iconBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.deleteBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-crit) 14%, transparent);
+  border-color: color-mix(in srgb, var(--status-crit) 35%, transparent);
+  color: var(--status-crit);
+}
+
+.editRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.dateInput {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev2);
+  color: var(--ink);
+  color-scheme: dark;
+  min-width: 140px;
+}
+
+.dateInput:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.dateInput::-webkit-calendar-picker-indicator {
+  filter: invert(0.75);
+  cursor: pointer;
+}
+
+.editActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saveBtn,
+.cancelBtn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.saveBtn {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: none;
+}
+
+.saveBtn:disabled,
+.cancelBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cancelBtn {
+  background: var(--bg-elev2);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+}
+
+.cancelBtn:hover:not(:disabled) {
+  background: var(--border-strong);
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .closeBtn {
+    width: 44px;
+    height: 44px;
+    font-size: 14px;
+  }
+
+  .iconBtn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .dateInput,
+  .saveBtn,
+  .cancelBtn {
+    min-height: 44px;
+    height: 44px;
+  }
 }

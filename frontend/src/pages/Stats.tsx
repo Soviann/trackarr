@@ -619,7 +619,7 @@ function groupActivityEvents(
     const rep = group[0]
 
     for (const range of ranges) {
-      const label = formatRangeLabel(range)
+      const label = formatRangeLabel(range, t('common.movie'))
       const isSingle = range.items.length === 1
       const subLabel =
         rep.title_type === 'movie'

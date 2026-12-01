@@ -63,12 +63,14 @@ export interface Title {
   watch_providers?: WatchProvider[]
   runtime: number | null
   total_watch_minutes: number
+  watch_count?: number
   tmdb_rating: number | null
   credits: string | null
   anilist_rating: number | null
   release_date: string | null
   next_air_date?: string | null
   next_air_episode?: string | null
+  first_watched_at?: string
   last_watched_at?: string
   last_refreshed_at?: string
   caught_up?: boolean
@@ -282,6 +284,23 @@ export interface ActivityEvent {
   is_completion: boolean
 }
 
+export type WatchEventSource = 'plex' | 'jellyfin' | 'emby' | 'simkl' | 'manual' | 'backfill'
+
+export interface WatchEventEntry {
+  id: number
+  source: WatchEventSource
+  created_at: string
+}
+
+export interface WatchEventSnapshot {
+  id: number
+  title_id: number
+  episode_id: number | null
+  source: WatchEventSource
+  raw_payload: string | null
+  created_at: string
+}
+
 export interface EpisodeHistory {
   episode_id: number | null
   episode_name: string | null
@@ -290,6 +309,30 @@ export interface EpisodeHistory {
   watch_count: number
   last_watched_at: string
   watches: string[]
+  events: WatchEventEntry[]
+}
+
+export interface DeleteWatchEventResponse {
+  title: Title
+  deleted_event: WatchEventSnapshot
+  previous_status: TitleStatus
+}
+
+export interface RestoreWatchEventRequest {
+  episode_id: number | null
+  source: WatchEventSource
+  created_at: string
+  raw_payload?: string | null
+  previous_status?: TitleStatus | null
+}
+
+export type RewatchScope = 'movie' | 'series' | 'season' | 'episode'
+
+export interface RewatchRequest {
+  scope?: RewatchScope
+  season_id?: number
+  episode_id?: number
+  watched_at?: string
 }
 
 export interface StatsOverview {

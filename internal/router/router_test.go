@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -332,4 +333,136 @@ func TestPeopleAndPersonRoleRoutes_AuthAndBehavior(t *testing.T) {
 	rrBadRole := httptest.NewRecorder()
 	mux.ServeHTTP(rrBadRole, reqBadRole)
 	assert.Equal(t, http.StatusBadRequest, rrBadRole.Code)
+}
+
+func TestWatchHistoryAndRewatchRoutes_AuthAndBehavior(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	t.Cleanup(func() { database.SetInvalidator(nil) })
+
+	rt := 120
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type:              model.TitleTypeMovie,
+		Year:              2024,
+		Status:            model.TitleStatusCompleted,
+		MatchStatus:       model.MatchStatusConfirmed,
+		Runtime:           &rt,
+		TotalWatchMinutes: 120,
+	}, []model.TitleName{{Name: "Router Movie", Language: "en", IsPrimary: true}})
+	evID := testutil.CreateWatchEvent(t, db, &model.WatchEvent{
+		TitleID:   movieID,
+		Source:    model.WatchEventSourcePlex,
+		CreatedAt: time.Date(2026, 2, 1, 20, 0, 0, 0, time.UTC),
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+	mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+	apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+	_, readToken, err := apiKeySvc.CreateKey(ctx, "Library Read Key", []string{model.ScopeLibraryRead})
+	require.NoError(t, err)
+	_, writeToken, err := apiKeySvc.CreateKey(ctx, "Library Write Key", []string{model.ScopeLibraryWrite})
+	require.NoError(t, err)
+
+	writeEndpoints := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, fmt.Sprintf("/api/titles/%d/rewatch", movieID), `{"watched_at":"2026-04-01"}`},
+		{http.MethodPatch, fmt.Sprintf("/api/titles/%d/history/%d", movieID, evID), `{"created_at":"2026-03-01"}`},
+		{http.MethodDelete, fmt.Sprintf("/api/titles/%d/history/%d", movieID, evID), ``},
+		{http.MethodPost, fmt.Sprintf("/api/titles/%d/history/restore", movieID), `{"source":"manual","created_at":"2026-03-01"}`},
+	}
+
+	// 1. Unauthenticated -> 401
+	for _, ep := range writeEndpoints {
+		req := httptest.NewRequest(ep.method, ep.path, strings.NewReader(ep.body))
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusUnauthorized, rr.Code, "%s %s", ep.method, ep.path)
+	}
+
+	// 2. Read-only key -> 403 on write endpoints, 200 on GET history
+	for _, ep := range writeEndpoints {
+		req := httptest.NewRequest(ep.method, ep.path, strings.NewReader(ep.body))
+		req.Header.Set("Authorization", "Bearer "+readToken)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code, "%s %s", ep.method, ep.path)
+	}
+	reqGet := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/titles/%d/history", movieID), nil)
+	reqGet.Header.Set("Authorization", "Bearer "+readToken)
+	rrGet := httptest.NewRecorder()
+	mux.ServeHTTP(rrGet, reqGet)
+	require.Equal(t, http.StatusOK, rrGet.Code)
+
+	// Warm /api/stats read cache before write mutation
+	reqStatsBefore := httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	reqStatsBefore.Header.Set("Authorization", "Bearer "+readToken)
+	rrStatsBefore := httptest.NewRecorder()
+	mux.ServeHTTP(rrStatsBefore, reqStatsBefore)
+	require.Equal(t, http.StatusOK, rrStatsBefore.Code)
+	var statsBefore model.StatsResponse
+	require.NoError(t, json.Unmarshal(rrStatsBefore.Body.Bytes(), &statsBefore))
+	assert.Equal(t, 120, statsBefore.TotalWatchMinutes)
+
+	// 3. ScopeLibraryWrite -> rewatch succeeds and invalidates /api/stats cache
+	reqRewatch := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/titles/%d/rewatch", movieID), strings.NewReader(`{"watched_at":"2026-04-01"}`))
+	reqRewatch.Header.Set("Authorization", "Bearer "+writeToken)
+	rrRewatch := httptest.NewRecorder()
+	mux.ServeHTTP(rrRewatch, reqRewatch)
+	require.Equal(t, http.StatusOK, rrRewatch.Code)
+	var rewatched model.Title
+	require.NoError(t, json.Unmarshal(rrRewatch.Body.Bytes(), &rewatched))
+	assert.Equal(t, 240, rewatched.TotalWatchMinutes)
+	assert.Equal(t, 2, rewatched.WatchCount)
+
+	reqStatsAfter := httptest.NewRequest(http.MethodGet, "/api/stats", nil)
+	reqStatsAfter.Header.Set("Authorization", "Bearer "+readToken)
+	rrStatsAfter := httptest.NewRecorder()
+	mux.ServeHTTP(rrStatsAfter, reqStatsAfter)
+	require.Equal(t, http.StatusOK, rrStatsAfter.Code)
+	var statsAfter model.StatsResponse
+	require.NoError(t, json.Unmarshal(rrStatsAfter.Body.Bytes(), &statsAfter))
+	assert.Equal(t, 240, statsAfter.TotalWatchMinutes)
+
+	// 4. PATCH -> DELETE -> POST /restore end-to-end with JWT cookie
+	jwtCookie := &http.Cookie{Name: "token", Value: signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(time.Hour))}
+
+	reqPatch := httptest.NewRequest(http.MethodPatch, fmt.Sprintf("/api/titles/%d/history/%d", movieID, evID), strings.NewReader(`{"created_at":"2026-03-05"}`))
+	reqPatch.AddCookie(jwtCookie)
+	rrPatch := httptest.NewRecorder()
+	mux.ServeHTTP(rrPatch, reqPatch)
+	require.Equal(t, http.StatusOK, rrPatch.Code)
+
+	reqDel := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/titles/%d/history/%d", movieID, evID), nil)
+	reqDel.AddCookie(jwtCookie)
+	rrDel := httptest.NewRecorder()
+	mux.ServeHTTP(rrDel, reqDel)
+	require.Equal(t, http.StatusOK, rrDel.Code)
+	var delRes service.DeleteWatchEventResult
+	require.NoError(t, json.Unmarshal(rrDel.Body.Bytes(), &delRes))
+	assert.Equal(t, 120, delRes.Title.TotalWatchMinutes)
+	assert.Equal(t, 1, delRes.Title.WatchCount)
+
+	restorePayload, err := json.Marshal(map[string]any{
+		"episode_id":      delRes.DeletedEvent.EpisodeID,
+		"source":          delRes.DeletedEvent.Source,
+		"created_at":      delRes.DeletedEvent.CreatedAt,
+		"raw_payload":     delRes.DeletedEvent.RawPayload,
+		"previous_status": delRes.PreviousStatus,
+	})
+	require.NoError(t, err)
+	reqRestore := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/titles/%d/history/restore", movieID), strings.NewReader(string(restorePayload)))
+	reqRestore.AddCookie(jwtCookie)
+	rrRestore := httptest.NewRecorder()
+	mux.ServeHTTP(rrRestore, reqRestore)
+	require.Equal(t, http.StatusOK, rrRestore.Code)
+	var restored model.Title
+	require.NoError(t, json.Unmarshal(rrRestore.Body.Bytes(), &restored))
+	assert.Equal(t, 240, restored.TotalWatchMinutes)
+	assert.Equal(t, 2, restored.WatchCount)
 }

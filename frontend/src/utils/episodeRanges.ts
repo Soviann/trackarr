@@ -1,3 +1,5 @@
+import { getLocale, translate } from '../i18n'
+
 export interface RangableEpisode {
   season_number: number | null
   episode_number: number | null
@@ -59,8 +61,11 @@ export function groupIntoRanges<T extends RangableEpisode>(items: T[]): EpisodeR
   return groups
 }
 
-export function formatRangeLabel(group: EpisodeRangeGroup<any>): string {
-  if (group.seasonNumber == null || group.startEp == null) return 'Movie'
+export function formatRangeLabel<T>(
+  group: EpisodeRangeGroup<T>,
+  movieLabel: string = translate(getLocale(), 'common.movie')
+): string {
+  if (group.seasonNumber == null || group.startEp == null) return movieLabel
   if (group.startEp === group.endEp) return `S${group.seasonNumber} E${group.startEp}`
   return `S${group.seasonNumber} E${group.startEp}-${group.endEp}`
 }

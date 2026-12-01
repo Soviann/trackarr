@@ -50,11 +50,11 @@
 
 | Model | File | Description & Key Fields |
 |---|---|---|
-| `Title` | `internal/model/title.go` | `ID`, `Type`, `Status`, `SeriesStatus`, `MatchStatus`, `TMDBID`, `TVDBID`, `AniListID`, `SimklID`, `RadarrID`, `SonarrID`, `SonarrDeletedAt`, `ArrIgnored`, `OriginCountry`, `TotalWatchMinutes`, `AccentHex`, `WatchProviders`, `PersonalNotes`, `DownloadedAt`, `CreditsRefreshedAt`. |
+| `Title` | `internal/model/title.go` | `ID`, `Type`, `Status`, `SeriesStatus`, `MatchStatus`, `TMDBID`, `TVDBID`, `AniListID`, `SimklID`, `RadarrID`, `SonarrID`, `SonarrDeletedAt`, `ArrIgnored`, `OriginCountry`, `TotalWatchMinutes`, `WatchCount`, `AccentHex`, `WatchProviders`, `PersonalNotes`, `DownloadedAt`, `CreditsRefreshedAt`. |
 | `TitleName` | `internal/model/title.go` | Multi-language and alternative alias names (`TitleID`, `Language`, `Name`). |
 | `Season` | `internal/model/season.go` | `ID`, `TitleID`, `SeasonNumber`, `EpisodeCount`, `WatchedCount`, `AirDate`. |
 | `Episode` | `internal/model/episode.go` | `ID`, `SeasonID`, `EpisodeNumber`, `Name`, `Watched`, `LastWatchedAt`, `DownloadedAt`. |
-| `WatchEvent`| `internal/model/watch_event.go` | Scrobble log (`ID`, `TitleID`, `EpisodeID`, `Source`, `WatchedAt`). |
+| `WatchEvent`| `internal/model/watch_event.go` | Scrobble log (`ID`, `TitleID`, `EpisodeID`, `Source`, `RawPayload`, `CreatedAt`). |
 | `Task` | `internal/model/task.go` | Background queue item (`ID`, `Type`, `Payload`, `Status`, `Attempts`, `RunAt`, `DedupKey`). |
 | `MatchEvent`| `internal/model/match_event.go` | Match audit trail (`ID`, `TitleID`, `Kind`, `Detail`, `CreatedAt`). |
 | `Setting` | `internal/model/setting.go` | Key-value string pair (`Key`, `Value`). |
@@ -68,12 +68,12 @@
 
 | Repository | Reader Methods (`DBTX`) | Writer Methods (`*sql.Tx`) |
 |---|---|---|
-| `Title` | `GetByID`, `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update`, `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
+| `Title` | `GetByID` (computes `watch_count`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
 | `Season` | `GetByID`, `ListByTitleID` | `GetOrCreate`, `UpdateRating`, `UpdateTotalEpisodes`, `Upsert` |
-| `Episode` | `GetBySeasonID`, `GetByID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle` |
-| `WatchEvent` | `CountByTitleID`, `ListByTitle` | `Create`, `BatchCreate` |
+| `Episode` | `GetBySeasonID`, `GetByID`, `GetByIDAndTitleID`, `ListRewatchableByTitleID`, `ListRewatchableBySeasonID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle`, `MarkRewatchedBatch`, `SyncWatchState` |
+| `WatchEvent` | `CountByTitleID`, `ListByTitle`, `GetByIDAndTitleID`, `SummarizeByEpisodeID`, `SummarizeByTitleID` | `Create`, `BatchCreate`, `UpdateCreatedAt`, `Delete` |
 | `Task` | `GetByID`, `ListPending`, `ListDead`, `ListPaginated`, `CountByStatus` | `Enqueue`, `EnqueueWithDelay`, `FetchDue`, `Complete`, `Fail`, `RetryDead`, `ResetRunning`, `Delete`, `DeleteBatch`, `PurgeCompletedTasks` |
 | `SeasonExternalID` | `Get`, `ListParts`, `ListPartsForTitle` | `Add`, `Delete`, `DeletePart`, `Reorder`, `UpdatePartMeta` (Multi-part season support) |
 | `Genre` | `ListWithCounts` | `ReplaceForTitle` |
@@ -84,7 +84,7 @@
 | `People` | `Search` (Unicode NFD accent-tolerant, case-insensitive, partial & multi-token credit search over `titles.credits`) | N/A (read-only) |
 | `Wrapped` | `GetSnapshot`, `HasSnapshot`, `ListArchives` | `SaveSnapshot`, `DeleteSnapshot` |
 | `Activity` | `List` (paginated scrobble events) | N/A (read-only) |
-| `History` | `GetByTitleID` (title watch log) | N/A (read-only) |
+| `History` | `GetByTitleID` (title watch log with per-event `events` & normalized RFC3339 timestamps) | N/A (read-only) |
 
 ### Services (`internal/service/`)
 
@@ -92,7 +92,7 @@
 |---|---|---|---|
 | `TitleService` | `internal/service/title.go` | Title CRUD, matching orchestration, rematching, merges | `docs/dev/matching-pipeline.md` |
 | `Pipeline` | `internal/service/matching/pipeline.go` | Multi-source media matching pipeline with AI candidate disambiguation and verification | `docs/dev/matching-pipeline.md` |
-| `LibraryService` | `internal/service/library.go` | User scrobbles, auto-completion, rating prompts, notifications | `docs/dev/database-model.md` |
+| `LibraryService` | `internal/service/library.go` | User scrobbles, auto-completion, rating prompts, notifications, manual rewatches, watch-event editing, deletion & undo restore | `docs/dev/database-model.md` |
 | `PlaybackHubService` | `internal/service/playback_hub.go` | In-memory singleton managing active media playback sessions with thread-safe RWMutex and 4h TTL | `docs/patterns.md` |
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
 | `JellyfinSyncService` | `internal/service/jellyfin_sync.go` | Outbound rating synchronization and scheduled/manual inbound unwatched movie synchronization with Jellyfin REST API | `docs/integrations.md` |
@@ -156,7 +156,11 @@
 | PUT | `/api/titles/{id}/external-ids` | `titles.SetExternalIDs` | Explicitly overwrite external IDs |
 | POST | `/api/titles/{id}/merge` | `titles.Merge` | Merge source title into target |
 | POST | `/api/titles/{id}/refresh` | `titles.RefreshOne` | Force immediate metadata refresh (supports `?sync=true` for synchronous execution) |
-| GET | `/api/titles/{id}/history` | `history.Get` | Detailed watch event history for title |
+| GET | `/api/titles/{id}/history` | `history.Get` | Detailed watch event history for title (grouped sessions + individual `events`) |
+| POST | `/api/titles/{id}/rewatch` | `history.Rewatch` | Record manual rewatch (`movie`, `series`, `season`, or `episode` scope) on a completed title |
+| PATCH | `/api/titles/{id}/history/{eventID}` | `history.UpdateEvent` | Update a watch event timestamp and recalculate episode/title watch dates |
+| DELETE | `/api/titles/{id}/history/{eventID}` | `history.DeleteEvent` | Delete a watch event, revert episode/series status if sole event, and return undo snapshot |
+| POST | `/api/titles/{id}/history/restore` | `history.RestoreEvent` | Restore a deleted watch event from undo snapshot and recalculate state |
 | GET | `/api/tmdb/search` | `tmdbSearch.Search` | Search TMDB for movie or TV titles (supports `type=all` / `type=multi`) |
 | GET | `/api/anilist/search` | `anilistSearch.Search` | Search AniList for anime titles |
 | GET | `/api/releases` | `releasesHandler.List` | Latest Prowlarr releases with posters & local match |
@@ -286,7 +290,8 @@
 | `SeasonTab` | `components/SeasonTab.tsx` | Interactive tab button for switching season views in TitleDetail |
 | `EpisodeRow` | `components/EpisodeRow.tsx` | Episode listing row with title, air date, interactive toggle checkmark, and mobile horizontal Swipe-to-Complete gesture (`UX-3`) with haptic feedback |
 | `FranchiseRelationsSection` | `components/FranchiseRelationsSection.tsx` | Combined Hub Bar & slide-up BottomSheet drawer for Sagas & Franchise tracking (progress bar, next chronological title, category filters, timeline/release sort toggle, 1-tap `+ À voir` creation with undo, direct `ArrPushSheet` modal, dynamic `accentHex` tinting on hub bar hover, icon background, progress fill and ambient drawer wash) and unified Watch History glance row |
-| `TitleHistory` | `components/TitleHistory.tsx` | Slide-up BottomSheet drawer displaying episode watch dates, season breakdowns, and rewatch badges |
+| `TitleHistory` | `components/TitleHistory.tsx` | Slide-up BottomSheet drawer displaying localized season/movie watch logs, uniform/mixed `×N` rewatch badges, expandable per-event source pills, inline date editing, deletion with `UndoSnackbar` restoration, and parent title sync |
+| `RewatchSheet` | `components/RewatchSheet.tsx` | Slide-up BottomSheet modal for recording manual rewatches on `completed` titles (date picker for movies; full-series, season, or single-episode scope + date picker for series/anime) |
 | `RematchSheet`| `components/RematchSheet.tsx` | TMDB search & manual ID fixer for titles or season AniList parts |
 | `AniListSheet`| `components/AniListSheet.tsx` | Slide-up modal sheet for editing AniList multi-part season associations |
 | `MatchReviewCard` | `components/MatchReviewCard.tsx` | Review card with external ID chips, confirm, and fix actions |
@@ -336,7 +341,7 @@
 | `/search` | `Search` | `pages/Search.tsx` | Full-text library search and concurrent People search (`GET /api/people`, hidden in merge mode, suppresses empty-results card on people hits) with mobile docked bar, desktop sticky top header (>= 1024px), adaptive Poster Grid / List view toggle, 150ms local debouncing, external discovery deduplication (filtering out titles already in library with badge or empty notice), full-card clickability on owned titles, and discrete external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`) |
 | `/add` | `Add` | `pages/Add.tsx` | Instant live discovery and addition: debounced search across TMDB & AniList with discrete external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), local library cross-checking (`In Library ↗`), full-card clickable links to owned titles, optional hide-in-library filter toggle, 1-tap tracking status buttons (`+ Plan to Watch`, `+ Watching`) with universal undo, and URL/share-target routing |
 | `/stats` | `Stats` | `pages/Stats.tsx` | Decomposed watch metrics, unified 4-role Top Cast & Crew selector (*Actors*, *Directors*, *Writers*, *Composers*), and genre charts with responsive desktop Bento grid and accessible ARIA meters |
-| `/title/:id` | `TitleDetail` | `pages/TitleDetail.tsx` | Detailed title page with responsive Studio Bento (`UX-2`), zero-reflow GPU ambient glow mesh (`.ambientMesh` with `--cover-accent-glow`, `--cover-accent-wash` dual radial gradients), full-bleed cover hero on mobile (<640px), centered single-column (<1024px), and 2-column Studio Sidebar & Bento Box on desktop (>=1024px) with synchronized seasons rail, internal episodes scroll (max-height 520px), expandable Cast & Crew section with separated localized key crew (`Director`, `Writer`, `Composer`) and actors clamped to 10 entries with progressive toggle and `/person/:name?role=...` deep links, and keyboard shortcuts (`W` for next episode, `1..9` for seasons) |
+| `/title/:id` | `TitleDetail` | `pages/TitleDetail.tsx` | Detailed title page with responsive Studio Bento (`UX-2`), zero-reflow GPU ambient glow mesh (`.ambientMesh` with `--cover-accent-glow`, `--cover-accent-wash` dual radial gradients), full-bleed cover hero on mobile (<640px), centered single-column (<1024px), and 2-column Studio Sidebar & Bento Box on desktop (>=1024px) with `×N` watch count badge, `+ Rewatch` action (`RewatchSheet`) on `completed` titles, synchronized seasons rail, internal episodes scroll (max-height 520px), expandable Cast & Crew section with separated localized key crew (`Director`, `Writer`, `Composer`) and actors clamped to 10 entries with progressive toggle and `/person/:name?role=...` deep links, and keyboard shortcuts (`W` for next episode, `1..9` for seasons) |
 | `/person/:name` | `PersonTitles` | `pages/PersonTitles.tsx` | Interactive filmography list for cast and crew with 5 role filter pills (`All`, `Actor`, `Director`, `Writer`, `Composer`) synced via `?role=` (`history.replaceState`) |
 | `/wrapped`, `/wrapped/:year` | `Wrapped` | `pages/Wrapped.tsx` | Annual retrospective stories player and historical archives gallery |
 | `/login` | `Login` | `pages/Login.tsx` | Local password login and Google OAuth authentication |
