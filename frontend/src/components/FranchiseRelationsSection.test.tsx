@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
 import { render, fireEvent, waitFor, screen, cleanup } from '@testing-library/preact'
-import { FranchiseRelationsSection } from './FranchiseRelationsSection'
+import { FranchiseRelationsSection, clearRelationArrIds } from './FranchiseRelationsSection'
 import { apiFetch } from '../api'
 import type { TitleRelation } from '../types'
 
@@ -411,5 +411,211 @@ describe('FranchiseRelationsSection', () => {
       expect(screen.getByText(/was not found in Radarr/i)).toBeTruthy()
       expect(screen.getByText('Send to Radarr')).toBeTruthy()
     })
+  })
+
+  it('clears both matched_radarr_id and matched_sonarr_id only for the matching title in clearRelationArrIds', () => {
+    const rels = [
+      makeRelation({ id: 1, matched_title_id: 60, matched_radarr_id: 101, matched_sonarr_id: 202 }),
+      makeRelation({ id: 2, external_id: 101348, matched_title_id: 61, matched_radarr_id: 303, matched_sonarr_id: 404 }),
+      makeRelation({ id: 3, external_id: 101349, matched_title_id: null, matched_radarr_id: null, matched_sonarr_id: null }),
+    ]
+
+    const updated = clearRelationArrIds(rels, 60)
+    expect(updated[0].matched_radarr_id).toBeNull()
+    expect(updated[0].matched_sonarr_id).toBeNull()
+    expect(updated[1].matched_radarr_id).toBe(303)
+    expect(updated[1].matched_sonarr_id).toBe(404)
+    expect(updated[2].matched_radarr_id).toBeNull()
+    expect(updated[2].matched_sonarr_id).toBeNull()
+    expect(rels[0].matched_sonarr_id).toBe(202)
+    expect(clearRelationArrIds([], 60)).toEqual([])
+  })
+
+  it('calls invalidate and closes ArrPushSheet on Sonarr series deletion', async () => {
+    const rels = [
+      makeRelation({
+        id: 1,
+        provider: 'tvdb',
+        external_id: 81189,
+        format: 'TV',
+        title: 'Breaking Bad',
+        matched_title_id: 60,
+        matched_status: 'watching',
+        matched_type: 'series',
+        matched_sonarr_id: 888,
+      }),
+    ]
+
+    vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/titles/60') {
+        return {
+          id: 60,
+          type: 'series',
+          is_anime: false,
+          year: 2008,
+          cover_url: null,
+          accent_hex: null,
+          imdb_id: null,
+          simkl_id: null,
+          simkl_slug: null,
+          anilist_id: null,
+          tmdb_id: 1396,
+          tvdb_id: 81189,
+          sonarr_id: 888,
+          downloaded_at: '2026-01-01T00:00:00Z',
+          total_watch_minutes: 0,
+          my_rating: 10,
+          status: 'watching',
+          series_status: 'ended',
+          match_status: 'confirmed',
+          original_title: 'Breaking Bad',
+          match_source: null,
+          overview: null,
+          genres: null,
+          runtime: 47,
+          tmdb_rating: null,
+          credits: null,
+          anilist_rating: null,
+          release_date: null,
+          created_at: '',
+          updated_at: '',
+          names: [{ id: 1, title_id: 60, name: 'Breaking Bad', language: 'en', is_primary: true }],
+          seasons: [],
+        }
+      }
+      if (path === '/admin/arr') return { sonarr_std_root_folder: '/tv', sonarr_std_quality_profile: '1' }
+      if (path.includes('/rootfolder')) return [{ id: 1, path: '/tv' }]
+      if (path.includes('/qualityprofile')) return [{ id: 1, name: 'HD-1080p' }]
+      if (path === '/arr/title/60' && (!init || !init.method || init.method === 'GET')) {
+        return {
+          app: 'sonarr',
+          exists: true,
+          arr_id: 888,
+          status: 'ended',
+          monitored: true,
+          quality_profile_id: 1,
+          root_folder_path: '/tv',
+          has_file: true,
+          episode_file_count: 62,
+          total_episode_count: 62,
+          size_on_disk: 50 * 1024 ** 3,
+          seasons: [],
+        }
+      }
+      if (path === '/arr/title/60' && init?.method === 'DELETE') {
+        return { status: 'ok' }
+      }
+      return {}
+    })
+
+    render(<FranchiseRelationsSection relations={rels} initialOpenDrawer={true} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Arr' }))
+
+    const deleteBtn = await screen.findByRole('button', { name: /Delete from Sonarr/i })
+    fireEvent.click(deleteBtn)
+    fireEvent.click(screen.getByRole('button', { name: /Confirm permanent deletion/i }))
+
+    await waitFor(() => {
+      expect(mockInvalidate).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('button', { name: /Confirm permanent deletion/i })).toBeNull()
+    })
+
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/arr/title/60',
+      expect.objectContaining({
+        method: 'DELETE',
+        body: JSON.stringify({ delete_files: true, add_import_exclusion: true }),
+      })
+    )
+  })
+
+  it('keeps ArrPushSheet open and does not call invalidate when Sonarr series deletion fails', async () => {
+    const rels = [
+      makeRelation({
+        id: 1,
+        provider: 'tvdb',
+        external_id: 81189,
+        format: 'TV',
+        title: 'Breaking Bad',
+        matched_title_id: 60,
+        matched_status: 'watching',
+        matched_type: 'series',
+        matched_sonarr_id: 888,
+      }),
+    ]
+
+    vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/titles/60') {
+        return {
+          id: 60,
+          type: 'series',
+          is_anime: false,
+          year: 2008,
+          cover_url: null,
+          accent_hex: null,
+          imdb_id: null,
+          simkl_id: null,
+          simkl_slug: null,
+          anilist_id: null,
+          tmdb_id: 1396,
+          tvdb_id: 81189,
+          sonarr_id: 888,
+          total_watch_minutes: 0,
+          my_rating: 10,
+          status: 'watching',
+          series_status: 'ended',
+          match_status: 'confirmed',
+          original_title: 'Breaking Bad',
+          match_source: null,
+          overview: null,
+          genres: null,
+          runtime: 47,
+          tmdb_rating: null,
+          credits: null,
+          anilist_rating: null,
+          release_date: null,
+          created_at: '',
+          updated_at: '',
+          names: [{ id: 1, title_id: 60, name: 'Breaking Bad', language: 'en', is_primary: true }],
+          seasons: [],
+        }
+      }
+      if (path === '/admin/arr') return { sonarr_std_root_folder: '/tv', sonarr_std_quality_profile: '1' }
+      if (path.includes('/rootfolder')) return [{ id: 1, path: '/tv' }]
+      if (path.includes('/qualityprofile')) return [{ id: 1, name: 'HD-1080p' }]
+      if (path === '/arr/title/60' && (!init || !init.method || init.method === 'GET')) {
+        return {
+          app: 'sonarr',
+          exists: true,
+          arr_id: 888,
+          status: 'ended',
+          monitored: true,
+          quality_profile_id: 1,
+          root_folder_path: '/tv',
+          has_file: true,
+          episode_file_count: 62,
+          total_episode_count: 62,
+          size_on_disk: 50 * 1024 ** 3,
+          seasons: [],
+        }
+      }
+      if (path === '/arr/title/60' && init?.method === 'DELETE') {
+        throw new Error('Sonarr connection failed')
+      }
+      return {}
+    })
+
+    render(<FranchiseRelationsSection relations={rels} initialOpenDrawer={true} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Arr' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Delete from Sonarr/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm permanent deletion/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Sonarr connection failed')
+    })
+    expect(mockInvalidate).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Confirm permanent deletion/i })).toBeTruthy()
   })
 })

@@ -481,17 +481,29 @@ export interface ProwlarrRelease {
   existing_status?: TitleStatus
 }
 
+export interface ArrSeasonDetails {
+  season_number: number
+  monitored: boolean
+  episode_file_count: number
+  total_episode_count: number
+  size_on_disk: number
+}
+
 export interface ArrTitleDetails {
   app: 'radarr' | 'sonarr'
   exists: boolean
   arr_id?: number
   title_slug?: string
   web_url?: string
+  status?: string
   monitored: boolean
   quality_profile_id: number
   root_folder_path: string
   has_file: boolean
   size_on_disk?: number
+  episode_file_count?: number
+  total_episode_count?: number
+  seasons?: ArrSeasonDetails[]
 }
 
 export interface WrappedTitleItem {

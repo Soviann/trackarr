@@ -68,11 +68,11 @@
 
 | Repository | Reader Methods (`DBTX`) | Writer Methods (`*sql.Tx`) |
 |---|---|---|
-| `Title` | `GetByID` (computes `watch_count`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
+| `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
 | `Season` | `GetByID`, `ListByTitleID` | `GetOrCreate`, `UpdateRating`, `UpdateTotalEpisodes`, `Upsert` |
-| `Episode` | `GetBySeasonID`, `GetByID`, `GetByIDAndTitleID`, `ListRewatchableByTitleID`, `ListRewatchableBySeasonID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle`, `MarkRewatchedBatch`, `SyncWatchState` |
+| `Episode` | `GetBySeasonID`, `GetByID`, `GetByIDAndTitleID`, `ListRewatchableByTitleID`, `ListRewatchableBySeasonID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle`, `MarkRewatchedBatch`, `SyncWatchState`, `ClearDownloadedForTitle` |
 | `WatchEvent` | `CountByTitleID`, `ListByTitle`, `GetByIDAndTitleID`, `SummarizeByEpisodeID`, `SummarizeByTitleID` | `Create`, `BatchCreate`, `UpdateCreatedAt`, `Delete` |
 | `Task` | `GetByID`, `ListPending`, `ListDead`, `ListPaginated`, `CountByStatus` | `Enqueue`, `EnqueueWithDelay`, `FetchDue`, `Complete`, `Fail`, `RetryDead`, `ResetRunning`, `Delete`, `DeleteBatch`, `PurgeCompletedTasks` |
 | `SeasonExternalID` | `Get`, `ListParts`, `ListPartsForTitle` | `Add`, `Delete`, `DeletePart`, `Reorder`, `UpdatePartMeta` (Multi-part season support) |
@@ -97,7 +97,7 @@
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
 | `JellyfinSyncService` | `internal/service/jellyfin_sync.go` | Outbound rating synchronization and scheduled/manual inbound unwatched movie synchronization with Jellyfin REST API | `docs/integrations.md` |
 | `PlexService` | `internal/service/plex.go` | Plex webhook ingestion (`media.scrobble`, `media.rate`, `media.play`, `media.resume`, `media.stop`) | `docs/integrations.md` |
-| `ArrService` | `internal/service/arr.go` | Radarr/Sonarr proxy, push, Radarr deletion & exclusion cleanup, and Sonarr deletion enqueuing | `docs/dev/arr-integration.md` |
+| `ArrService` | `internal/service/arr.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, and Radarr/Sonarr deletion & exclusion cleanup | `docs/dev/arr-integration.md` |
 | `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, push alerts | `docs/integrations.md` |
 | `AniListPushService` | `internal/service/anilist_push.go` | AniList GraphQL state push (per season part / movie) | `docs/dev/anilist-sync.md` |
 | `BackfillService` | `internal/service/backfill.go` | Episode metadata backfilling (opens isolated writeDB tx) | `docs/dev/database-model.md` |
@@ -220,9 +220,11 @@
 | POST | `/api/admin/season-audit/dismiss` | `seasonAudit.Dismiss` | Dismiss suggested merge |
 | GET | `/api/arr/{app}/rootfolder` | `arr.ProxyRootFolder` | Proxy root folder options from Radarr/Sonarr |
 | GET | `/api/arr/{app}/qualityprofile` | `arr.ProxyQualityProfile` | Proxy quality profile options from Radarr/Sonarr |
-| GET | `/api/arr/title/{id}` | `arr.GetTitleArr` | Get title Arr configuration and status |
+| GET | `/api/arr/title/{id}` | `arr.GetTitleArr` | Get title Arr configuration, live status, episode counts, and Sonarr season details |
 | PUT | `/api/arr/title/{id}` | `arr.UpdateTitleArr` | Update title Arr configuration and status |
-| DELETE | `/api/arr/title/{id}` | `arr.DeleteTitleArr` | Delete movie from Radarr (`delete_files`, `add_import_exclusion`), clear `radarr_id` & `downloaded_at` |
+| DELETE | `/api/arr/title/{id}` | `arr.DeleteTitleArr` | Delete movie from Radarr or series from Sonarr (`delete_files`, `add_import_exclusion`), clearing Arr ID, title/episode `downloaded_at`, and updating `sonarr_deleted_at` |
+| PUT | `/api/arr/title/{id}/seasons/{seasonNumber}` | `arr.UpdateSeasonMonitoring` | Toggle `monitored` for a single Sonarr season and return updated `ArrTitleDetails` |
+| POST | `/api/arr/title/{id}/search` | `arr.SearchTitleArr` | Trigger immediate `MoviesSearch` (Radarr) or `SeriesSearch` (Sonarr) command |
 | POST | `/api/arr/push/{id}` | `arr.PushToArr` | Send title directly to Radarr / Sonarr |
 | POST | `/api/arr/queue/{id}/push` | `arr.PushToArr` | Push title from queue directly to Radarr / Sonarr |
 | POST | `/api/client-errors` | `clientErrors.Handle` | Client-side error reporting |
@@ -297,7 +299,7 @@
 | `MatchReviewCard` | `components/MatchReviewCard.tsx` | Review card with external ID chips, confirm, and fix actions |
 | `RatingPrompt`| `components/RatingPrompt.tsx` | 10-star rating popup with AniList / IMDb shortcuts |
 | `EditSheet` | `components/EditSheet.tsx` | Quick edit for status, type, and display title (with optional Sonarr deletion when marking series dropped) |
-| `ArrPushSheet` | `components/ArrPushSheet.tsx` | Slide-up modal sheet to configure options, push titles to Radarr/Sonarr, and delete linked movies from Radarr with inline confirmation |
+| `ArrPushSheet` | `components/ArrPushSheet.tsx` | Slide-up modal sheet to configure options, push titles to Radarr/Sonarr, toggle Sonarr per-season monitoring chips, trigger Search now, and delete linked movies/series from Radarr/Sonarr with inline confirmation |
 | `ReleaseDetailSheet` | `components/ReleaseDetailSheet.tsx` | Slide-up modal sheet displaying torrent metadata, scene release name, external links and 1-click addition button |
 | `NextEpisodeHero` | `components/NextEpisodeHero.tsx` | Prominent call-to-action hero card with 1-click next episode mark, binge duration estimator, and Continue Saga chronological sequel card when caught up or completed |
 | `PersonalNotesCard` | `components/PersonalNotesCard.tsx` | Private memo/notes card on title detail with debounced auto-save |

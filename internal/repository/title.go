@@ -307,7 +307,7 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 
 	// Load all episodes in one query (seasons cursor is closed above; safe with MaxOpenConns=1)
 	epRows, err := r.db.Query(`
-		SELECT e.id, e.season_id, e.episode, e.name, e.air_date, e.watched, e.first_watched_at, e.last_watched_at, e.external_source_id
+		SELECT e.id, e.season_id, e.episode, e.name, e.air_date, e.watched, e.first_watched_at, e.last_watched_at, CAST(e.downloaded_at AS TEXT), e.external_source_id
 		FROM episodes e
 		JOIN seasons s ON e.season_id = s.id
 		WHERE s.title_id = ?
@@ -318,10 +318,12 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 	grouped := make(map[int64][]model.Episode)
 	for epRows.Next() {
 		var e model.Episode
-		if err := epRows.Scan(&e.ID, &e.SeasonID, &e.Episode, &e.Name, &e.AirDate, &e.Watched, &e.FirstWatchedAt, &e.LastWatchedAt, &e.ExternalSourceID); err != nil {
+		var downloadedAtStr *string
+		if err := epRows.Scan(&e.ID, &e.SeasonID, &e.Episode, &e.Name, &e.AirDate, &e.Watched, &e.FirstWatchedAt, &e.LastWatchedAt, &downloadedAtStr, &e.ExternalSourceID); err != nil {
 			epRows.Close()
 			return nil, fmt.Errorf("scan episode: %w", err)
 		}
+		e.DownloadedAt = parseSQLiteTime(downloadedAtStr)
 		grouped[e.SeasonID] = append(grouped[e.SeasonID], e)
 	}
 	if err := epRows.Err(); err != nil {

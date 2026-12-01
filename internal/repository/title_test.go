@@ -912,6 +912,72 @@ func TestTitleRepository_GetByID_EpisodesMultiSeason(t *testing.T) {
 	}
 }
 
+func TestTitleRepository_GetByID_EpisodeDownloadedAt(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewTitleRepository(db)
+	ctx := t.Context()
+
+	titleID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Downloaded Show", Language: "en", IsPrimary: true}})
+
+	s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+	s2 := testutil.GetOrCreateSeason(t, db, titleID, 2)
+
+	ep1 := testutil.GetOrCreateEpisode(t, db, s1.ID, 1)
+	_ = testutil.GetOrCreateEpisode(t, db, s1.ID, 2) // remains NULL
+	ep3 := testutil.GetOrCreateEpisode(t, db, s2.ID, 1)
+
+	dl1 := time.Date(2026, 3, 1, 12, 34, 56, 0, time.UTC)
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		return repository.NewEpisodeWriter(tx).MarkDownloaded(ctx, ep1.ID, dl1)
+	}))
+
+	// Verify RFC3339 format stored directly in SQLite also parses cleanly via CAST(... AS TEXT).
+	_, err := db.Exec(`UPDATE episodes SET downloaded_at = ? WHERE id = ?`, "2026-03-02T08:09:10Z", ep3.ID)
+	require.NoError(t, err)
+
+	got, err := repo.GetByID(titleID)
+	require.NoError(t, err)
+	require.Len(t, got.Seasons, 2)
+
+	require.Len(t, got.Seasons[0].Episodes, 2)
+	require.NotNil(t, got.Seasons[0].Episodes[0].DownloadedAt)
+	assert.Equal(t, dl1, *got.Seasons[0].Episodes[0].DownloadedAt)
+	assert.Nil(t, got.Seasons[0].Episodes[1].DownloadedAt)
+
+	require.Len(t, got.Seasons[1].Episodes, 1)
+	require.NotNil(t, got.Seasons[1].Episodes[0].DownloadedAt)
+	assert.Equal(t, time.Date(2026, 3, 2, 8, 9, 10, 0, time.UTC), *got.Seasons[1].Episodes[0].DownloadedAt)
+
+	// Boundary: clearing downloaded_at across the title yields nil for all episodes.
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		return repository.NewEpisodeWriter(tx).ClearDownloadedForTitle(ctx, titleID)
+	}))
+
+	afterClear, err := repo.GetByID(titleID)
+	require.NoError(t, err)
+	for _, s := range afterClear.Seasons {
+		for _, ep := range s.Episodes {
+			assert.Nil(t, ep.DownloadedAt, "downloaded_at should be nil after ClearDownloadedForTitle")
+		}
+	}
+
+	// Boundary: empty/unparseable timestamp string yields nil without failing GetByID.
+	_, err = db.Exec(`UPDATE episodes SET downloaded_at = '' WHERE id = ?`, ep1.ID)
+	require.NoError(t, err)
+	afterEmpty, err := repo.GetByID(titleID)
+	require.NoError(t, err)
+	assert.Nil(t, afterEmpty.Seasons[0].Episodes[0].DownloadedAt)
+
+	// Error: missing title ID returns sql.ErrNoRows.
+	_, err = repo.GetByID(999999)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+}
+
 func TestTitleRepository_GetByID_HydratesAniListSeasonFields(t *testing.T) {
 	db := setupTestDB(t)
 	repo := repository.NewTitleRepository(db)

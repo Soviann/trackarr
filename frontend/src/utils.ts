@@ -386,3 +386,25 @@ export function getCoverUrl(coverUrl: string | null | undefined): string | null 
   }
   return `/api/covers/${coverUrl}`
 }
+
+/**
+ * Formats a byte count into localized human-readable binary size units
+ * (`B/KB/MB/GB/TB` for `en`, `o/Ko/Mo/Go/To` for `fr`).
+ */
+export function formatBytes(bytes: number | null | undefined, locale: Locale = getLocale()): string {
+  const units = locale === 'fr'
+    ? ['o', 'Ko', 'Mo', 'Go', 'To']
+    : ['B', 'KB', 'MB', 'GB', 'TB']
+
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) {
+    return `0 ${units[0]}`
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} ${units[0]}`
+  }
+
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  const value = bytes / Math.pow(1024, i)
+  const formatted = value.toFixed(1).replace(/\.0$/, '')
+  return `${formatted} ${units[i]}`
+}

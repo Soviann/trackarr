@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { aniListMediaUrl, computeAniListUrl, getName, getAlternativeNames, getTypeLabel, getStatusLabel, formatMatchSource, formatDate, formatDateTime24h, hexToRgba, watchedCount, totalEpisodes, unwatchedEpisodesCount, formatBingeTime, formatHumanWatchtime, getCoverUrl, isEpisodeAired, isUnairedOrTBA } from './utils'
+import { aniListMediaUrl, computeAniListUrl, getName, getAlternativeNames, getTypeLabel, getStatusLabel, formatMatchSource, formatDate, formatDateTime24h, hexToRgba, watchedCount, totalEpisodes, unwatchedEpisodesCount, formatBingeTime, formatHumanWatchtime, getCoverUrl, isEpisodeAired, isUnairedOrTBA, formatBytes } from './utils'
 import type { Title, TitleName, Season, Episode, TitleType } from './types'
 
 function makeTitle(overrides: Partial<Title> = {}): Title {
@@ -421,6 +421,44 @@ describe('formatHumanWatchtime', () => {
     const oneYear = 1 * 365 * 24 * 60 + 10 * 24 * 60 + 5 * 60
     expect(formatHumanWatchtime(oneYear, 'fr')).toBe('1 an 10 j 5 h')
     expect(formatHumanWatchtime(oneYear, 'en')).toBe('1 yr 10 d 5 h')
+  })
+})
+
+describe('formatBytes', () => {
+  it('handles null, undefined, zero, negative, and non-finite inputs', () => {
+    for (const invalid of [null, undefined, 0, -512, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(formatBytes(invalid, 'en')).toBe('0 B')
+      expect(formatBytes(invalid, 'fr')).toBe('0 o')
+    }
+  })
+
+  it('formats sub-kilobyte values in bytes', () => {
+    expect(formatBytes(1, 'en')).toBe('1 B')
+    expect(formatBytes(512, 'en')).toBe('512 B')
+    expect(formatBytes(1023, 'en')).toBe('1023 B')
+    expect(formatBytes(512, 'fr')).toBe('512 o')
+  })
+
+  it('formats KB, MB, GB, and TB cleanly in English and French', () => {
+    expect(formatBytes(1024, 'en')).toBe('1 KB')
+    expect(formatBytes(1024, 'fr')).toBe('1 Ko')
+
+    expect(formatBytes(1536, 'en')).toBe('1.5 KB')
+    expect(formatBytes(1536, 'fr')).toBe('1.5 Ko')
+
+    expect(formatBytes(5 * 1024 * 1024, 'en')).toBe('5 MB')
+    expect(formatBytes(1.5 * 1024 * 1024, 'fr')).toBe('1.5 Mo')
+
+    expect(formatBytes(Math.round(16.4 * 1024 ** 3), 'en')).toBe('16.4 GB')
+    expect(formatBytes(Math.round(16.4 * 1024 ** 3), 'fr')).toBe('16.4 Go')
+
+    expect(formatBytes(Math.round(2.5 * 1024 ** 4), 'en')).toBe('2.5 TB')
+    expect(formatBytes(Math.round(2.5 * 1024 ** 4), 'fr')).toBe('2.5 To')
+  })
+
+  it('clamps values exceeding TB to the largest supported unit', () => {
+    expect(formatBytes(2 * 1024 ** 5, 'en')).toBe('2048 TB')
+    expect(formatBytes(2 * 1024 ** 5, 'fr')).toBe('2048 To')
   })
 })
 
