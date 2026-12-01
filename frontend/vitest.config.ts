@@ -12,6 +12,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],
+    // Cap worker count so parallel jsdom environments don't exhaust Docker VM memory/swap
+    maxWorkers: 4,
     css: { modules: { classNameStrategy: 'non-scoped' } },
     server: {
       deps: {

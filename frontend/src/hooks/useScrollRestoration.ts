@@ -39,8 +39,10 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
   const currentYRef = useRef<number | undefined>(undefined)
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
     const savedY = getSavedScroll(key)
     const originalPath = window.location.pathname
+    let resetTimer: ReturnType<typeof setTimeout> | undefined
 
     if (savedY !== undefined && savedY > 0) {
       currentYRef.current = savedY
@@ -48,12 +50,13 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
       currentYRef.current = 0
       isRestoring.current = true
       window.scrollTo(0, 0)
-      setTimeout(() => {
+      resetTimer = setTimeout(() => {
         isRestoring.current = false
       }, 50)
     }
 
     const onScroll = () => {
+      if (typeof window === 'undefined') return
       if (!isRestoring.current && isReady && window.location.pathname === originalPath) {
         currentYRef.current = window.scrollY
         saveScroll(key, window.scrollY)
@@ -63,6 +66,8 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
     window.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
+      if (resetTimer !== undefined) clearTimeout(resetTimer)
+      if (typeof window === 'undefined') return
       window.removeEventListener('scroll', onScroll)
       if (isReady && currentYRef.current !== undefined && window.location.pathname === originalPath) {
         saveScroll(key, currentYRef.current)
@@ -71,7 +76,7 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
   }, [key, isReady])
 
   useEffect(() => {
-    if (!isReady) return
+    if (!isReady || typeof window === 'undefined') return
 
     const savedY = getSavedScroll(key)
     const targetY = (savedY !== undefined && savedY > 0) ? savedY : 0
@@ -79,8 +84,10 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
     isRestoring.current = true
     let attempts = 0
     let rafId: number
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
 
     const tryScroll = () => {
+      if (typeof window === 'undefined' || typeof document === 'undefined') return
       window.scrollTo(0, targetY)
       const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
       const reached = Math.abs(window.scrollY - targetY) <= 5 || window.scrollY >= maxScroll
@@ -89,7 +96,7 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
         attempts++
         rafId = requestAnimationFrame(tryScroll)
       } else {
-        setTimeout(() => {
+        settleTimer = setTimeout(() => {
           isRestoring.current = false
         }, 50)
       }
@@ -98,7 +105,10 @@ export function useScrollRestoration(key: string, isReady: boolean = true) {
     rafId = requestAnimationFrame(tryScroll)
 
     return () => {
-      cancelAnimationFrame(rafId)
+      if (settleTimer !== undefined) clearTimeout(settleTimer)
+      if (typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(rafId)
+      }
       isRestoring.current = false
     }
   }, [key, isReady])
