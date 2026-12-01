@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Soviann/trackarr/internal/cache"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
@@ -1171,4 +1172,601 @@ func TestJellyfinSyncService_SyncUnwatchedMovies_NoWriteLockAndEnrichmentPipelin
 
 	_, statErr := os.Stat(filepath.Join(dataDir, "covers", "poster27205.png"))
 	assert.NoError(t, statErr)
+}
+
+func TestJellyfinSyncService_SyncSingleTitle_ZeroRequestShortCircuits(t *testing.T) {
+	db := setupTestDB(t)
+
+	var httpCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+		BaseURL:    server.URL,
+		APIKey:     "tok",
+		UserID:     "u1",
+		HTTPClient: server.Client(),
+	}, testutil.NopLogger())
+
+	// Missing title ID -> nil, 0 HTTP calls
+	require.NoError(t, svc.SyncSingleTitle(context.Background(), 99999))
+
+	// Title with nil rating
+	noRatingID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2020, Status: model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed, TMDBID: ptr(int64(101)),
+	}, []model.TitleName{{Name: "Unrated Movie", Language: "en", IsPrimary: true}})
+	require.NoError(t, svc.SyncSingleTitle(context.Background(), noRatingID))
+
+	// Title with rating but zero lookup identifiers (whitespace external ID / invalid imdb)
+	rating8 := 8
+	noIDs := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2021, Status: model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusUnconfirmed, MyRating: &rating8,
+		ExternalSourceID: ptr("   "), IMDBID: ptr("tt"),
+	}, []model.TitleName{{Name: "No External IDs", Language: "en", IsPrimary: true}})
+	require.NoError(t, svc.SyncSingleTitle(context.Background(), noIDs))
+
+	// Unconfigured Jellyfin service -> nil, 0 HTTP calls
+	unconfiguredSvc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+		HTTPClient: server.Client(),
+	}, testutil.NopLogger())
+	withTMDB := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2022, Status: model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8, TMDBID: ptr(int64(102)),
+	}, []model.TitleName{{Name: "Configured Check", Language: "en", IsPrimary: true}})
+	require.NoError(t, unconfiguredSvc.SyncSingleTitle(context.Background(), withTMDB))
+
+	assert.Equal(t, int32(0), httpCalls.Load())
+}
+
+func TestJellyfinSyncService_SyncSingleTitle_DirectByExternalSourceIDAndValidation(t *testing.T) {
+	t.Run("resolves directly by external_source_id without listing library", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating9 := 9
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeSeries, Year: 2008, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating9,
+			ExternalSourceID: ptr("jf-bb-id"), TVDBID: ptr(int64(81189)),
+		}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
+
+		var listCalls, directCalls, pushCalls atomic.Int32
+		var pushedPath, pushedQuery string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/Users/u1/Items" {
+				listCalls.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if r.Method == http.MethodGet && r.URL.Path == "/Users/u1/Items/jf-bb-id" {
+				directCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Id":          "jf-bb-id",
+					"Name":        "Breaking Bad",
+					"Type":        "Series",
+					"ProviderIds": map[string]string{"Tvdb": "81189", "Imdb": "tt0903747"},
+					"UserData":    map[string]any{"Rating": 7.0},
+				})
+				return
+			}
+			if r.Method == http.MethodPost {
+				pushCalls.Add(1)
+				pushedPath = r.URL.Path
+				pushedQuery = r.URL.RawQuery
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(0), listCalls.Load())
+		assert.Equal(t, int32(1), directCalls.Load())
+		assert.Equal(t, int32(1), pushCalls.Load())
+		assert.Equal(t, "/Users/u1/Items/jf-bb-id/Rating", pushedPath)
+		assert.Equal(t, "rating=9&likes=true", pushedQuery)
+
+		// Second run with same rating must hit cache and skip both GET and POST
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(1), directCalls.Load())
+		assert.Equal(t, int32(1), pushCalls.Load())
+
+		// Updating rating in DB reuses cached item (0 GETs) and pushes new rating
+		tx, err := db.Begin()
+		require.NoError(t, err)
+		r5 := 5
+		require.NoError(t, repository.NewTitleWriter(tx).Update(context.Background(), titleID, repository.TitleUpdate{MyRating: &r5}))
+		require.NoError(t, tx.Commit())
+
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(1), directCalls.Load())
+		assert.Equal(t, int32(2), pushCalls.Load())
+		assert.Equal(t, "rating=5&likes=false", pushedQuery)
+	})
+
+	t.Run("falls through on HTTP 400/404, type mismatch, or provider conflict", func(t *testing.T) {
+		cases := []struct {
+			name          string
+			titleType     model.TitleType
+			extID         string
+			tmdbID        *int64
+			imdbID        *string
+			directStatus  int
+			directItem    map[string]any
+			expectFallHit bool
+		}{
+			{
+				name:          "plex ratingKey returns 400",
+				titleType:     model.TitleTypeMovie,
+				extID:         "plex-12345",
+				tmdbID:        ptr(int64(603)),
+				directStatus:  http.StatusBadRequest,
+				expectFallHit: true,
+			},
+			{
+				name:          "stale jellyfin ID returns 404",
+				titleType:     model.TitleTypeMovie,
+				extID:         "stale-jf-uuid",
+				tmdbID:        ptr(int64(603)),
+				directStatus:  http.StatusNotFound,
+				expectFallHit: true,
+			},
+			{
+				name:         "type mismatch Episode instead of Series",
+				titleType:    model.TitleTypeSeries,
+				extID:        "ep-id-1",
+				tmdbID:       ptr(int64(1396)),
+				directStatus: http.StatusOK,
+				directItem: map[string]any{
+					"Id":          "ep-id-1",
+					"Name":        "Pilot",
+					"Type":        "Episode",
+					"ProviderIds": map[string]string{"Tmdb": "1396"},
+				},
+				expectFallHit: true,
+			},
+			{
+				name:         "conflicting TMDB ID",
+				titleType:    model.TitleTypeMovie,
+				extID:        "wrong-movie-1",
+				tmdbID:       ptr(int64(603)),
+				directStatus: http.StatusOK,
+				directItem: map[string]any{
+					"Id":          "wrong-movie-1",
+					"Name":        "Other Movie",
+					"Type":        "Movie",
+					"ProviderIds": map[string]string{"Tmdb": "999999"},
+				},
+				expectFallHit: true,
+			},
+			{
+				name:         "conflicting IMDb ID",
+				titleType:    model.TitleTypeMovie,
+				extID:        "wrong-imdb-1",
+				tmdbID:       ptr(int64(603)),
+				imdbID:       ptr("TT0133093"),
+				directStatus: http.StatusOK,
+				directItem: map[string]any{
+					"Id":          "wrong-imdb-1",
+					"Name":        "Wrong IMDb",
+					"Type":        "Movie",
+					"ProviderIds": map[string]string{"Tmdb": "603", "Imdb": "tt0000001"},
+				},
+				expectFallHit: true,
+			},
+			{
+				name:          "external_source_id only with 404 returns nil without catalog download",
+				titleType:     model.TitleTypeMovie,
+				extID:         "orphan-ext-id",
+				directStatus:  http.StatusNotFound,
+				expectFallHit: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				db := setupTestDB(t)
+				rating8 := 8
+				ext := tc.extID
+				titleID := testutil.CreateTitle(t, db, &model.Title{
+					Type: tc.titleType, Year: 1999, Status: model.TitleStatusCompleted,
+					MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8,
+					ExternalSourceID: &ext, TMDBID: tc.tmdbID, IMDBID: tc.imdbID,
+				}, []model.TitleName{{Name: "Test Title", Language: "en", IsPrimary: true}})
+
+				var providerQueryCalled, fullCatalogCalled, pushedToReal atomic.Bool
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodGet && r.URL.Path == "/Users/u1/Items/"+tc.extID {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tc.directStatus)
+						if tc.directItem != nil {
+							_ = json.NewEncoder(w).Encode(tc.directItem)
+						}
+						return
+					}
+					if r.Method == http.MethodGet && r.URL.Path == "/Users/u1/Items" {
+						if r.URL.Query().Get("AnyProviderIdEquals") != "" {
+							providerQueryCalled.Store(true)
+							jfType := "Movie"
+							if tc.titleType == model.TitleTypeSeries {
+								jfType = "Series"
+							}
+							_ = json.NewEncoder(w).Encode(map[string]any{
+								"Items": []map[string]any{{
+									"Id":          "jf-resolved-real",
+									"Name":        "Test Title",
+									"Type":        jfType,
+									"ProviderIds": map[string]string{"Tmdb": strconv.FormatInt(*tc.tmdbID, 10)},
+								}},
+							})
+							return
+						}
+						fullCatalogCalled.Store(true)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					if r.Method == http.MethodPost && r.URL.Path == "/Users/u1/Items/jf-resolved-real/Rating" {
+						pushedToReal.Store(true)
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+					w.WriteHeader(http.StatusBadRequest)
+				}))
+				defer server.Close()
+
+				svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+					BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+				}, testutil.NopLogger())
+
+				require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+				assert.False(t, fullCatalogCalled.Load(), "must never download full catalog")
+				assert.Equal(t, tc.expectFallHit, providerQueryCalled.Load())
+				assert.Equal(t, tc.expectFallHit, pushedToReal.Load())
+			})
+		}
+	})
+
+	t.Run("propagates non-400/404 HTTP error from direct lookup", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating8 := 8
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2020, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8,
+			ExternalSourceID: ptr("jf-err"), TMDBID: ptr(int64(603)),
+		}, []model.TitleName{{Name: "Err Movie", Language: "en", IsPrimary: true}})
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("upstream error"))
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+
+		err := svc.SyncSingleTitle(context.Background(), titleID)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "status 500")
+	})
+}
+
+func TestJellyfinSyncService_SyncSingleTitle_ProviderQueryAndCachedFallback(t *testing.T) {
+	t.Run("formats AnyProviderIdEquals and skips full catalog on clean 200 empty hit", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating8 := 8
+		titleFound := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8,
+			TMDBID: ptr(int64(27205)), TVDBID: ptr(int64(155)), IMDBID: ptr("TT1375666"),
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		titleMissing := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8,
+			IMDBID: ptr("0050083"),
+		}, []model.TitleName{{Name: "Missing Film", Language: "en", IsPrimary: true}})
+
+		var providerQueries []string
+		var fullCatalogCalls atomic.Int32
+		var pushedIDs []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/Users/u1/Items" {
+				anyProv := r.URL.Query().Get("AnyProviderIdEquals")
+				if anyProv == "" {
+					fullCatalogCalls.Add(1)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				providerQueries = append(providerQueries, r.URL.RawQuery)
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(anyProv, "tmdb.27205") {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"Items": []map[string]any{{
+							"Id":          "jf-inception",
+							"Name":        "Inception",
+							"Type":        "Movie",
+							"ProviderIds": map[string]string{"Tmdb": "27205"},
+							"UserData":    map[string]any{"Rating": 7.6}, // rounds to 8 -> skip POST!
+						}},
+					})
+					return
+				}
+				// Clean 200 empty hit for missing title
+				_ = json.NewEncoder(w).Encode(map[string]any{"Items": []any{}})
+				return
+			}
+			if r.Method == http.MethodPost {
+				pushedIDs = append(pushedIDs, r.URL.Path)
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleFound))
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleMissing))
+
+		assert.Equal(t, int32(0), fullCatalogCalls.Load())
+		assert.Empty(t, pushedIDs, "rounded rating 7.6 == 8 should skip PushRating")
+		require.Len(t, providerQueries, 2)
+		assert.Equal(t, "includeItemTypes=Movie&recursive=true&fields=ProviderIds&AnyProviderIdEquals=tmdb.27205,tvdb.155,imdb.tt1375666", providerQueries[0])
+		assert.Equal(t, "includeItemTypes=Movie&recursive=true&fields=ProviderIds&AnyProviderIdEquals=imdb.tt0050083", providerQueries[1])
+	})
+
+	t.Run("falls back to short-TTL cached FetchUserItems only on non-2xx provider error", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating8 := 8
+		t1 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8, TMDBID: ptr(int64(27205)),
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+		t2 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeSeries, Year: 2008, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8, TVDBID: ptr(int64(81189)),
+		}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
+
+		var catalogCalls atomic.Int32
+		var pushed []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/Users/u1/Items" {
+				if r.URL.Query().Get("AnyProviderIdEquals") != "" {
+					// Simulate unsupported AnyProviderIdEquals on older server
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte("unsupported filter"))
+					return
+				}
+				catalogCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{
+						{
+							"Id":          "jf-m1",
+							"Name":        "Inception",
+							"Type":        "Movie",
+							"ProviderIds": map[string]string{"Tmdb": "27205"},
+						},
+						{
+							"Id":          "jf-s1",
+							"Name":        "Breaking Bad",
+							"Type":        "Series",
+							"ProviderIds": map[string]string{"Tvdb": "81189"},
+						},
+					},
+				})
+				return
+			}
+			if r.Method == http.MethodPost {
+				pushed = append(pushed, r.URL.Path)
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), t1))
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), t2))
+
+		assert.Equal(t, int32(1), catalogCalls.Load(), "full catalog must only be downloaded once within TTL")
+		assert.Equal(t, []string{"/Users/u1/Items/jf-m1/Rating", "/Users/u1/Items/jf-s1/Rating"}, pushed)
+	})
+
+	t.Run("returns 401 without falling back to full catalog", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating8 := 8
+		t1 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8, TMDBID: ptr(int64(27205)),
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		var catalogCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("AnyProviderIdEquals") == "" {
+				catalogCalls.Add(1)
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "bad", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+
+		err := svc.SyncSingleTitle(context.Background(), t1)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "status 401")
+		assert.Equal(t, int32(0), catalogCalls.Load())
+	})
+}
+
+func TestJellyfinSyncService_SyncSingleTitle_Cache404EvictionTTLExpiryAndLimiter(t *testing.T) {
+	t.Run("evicts cached entry when PushRating returns 404 and refreshes on next call", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating7 := 7
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating7, TMDBID: ptr(int64(27205)),
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		var phase atomic.Int32
+		var providerCalls atomic.Int32
+		var pushedPaths []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Query().Get("AnyProviderIdEquals") != "" {
+				providerCalls.Add(1)
+				id := "jf-old"
+				if phase.Load() >= 1 {
+					id = "jf-new"
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{{
+						"Id":          id,
+						"Name":        "Inception",
+						"Type":        "Movie",
+						"ProviderIds": map[string]string{"Tmdb": "27205"},
+					}},
+				})
+				return
+			}
+			if r.Method == http.MethodPost {
+				pushedPaths = append(pushedPaths, r.URL.Path)
+				if strings.Contains(r.URL.Path, "jf-old") && phase.Load() >= 1 {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+
+		// 1. Resolve jf-old and push rating 7
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(1), providerCalls.Load())
+
+		// 2. Replace item on server & change rating to 8 -> cached jf-old gets 404 -> evicted
+		phase.Store(1)
+		tx, err := db.Begin()
+		require.NoError(t, err)
+		r8 := 8
+		require.NoError(t, repository.NewTitleWriter(tx).Update(context.Background(), titleID, repository.TitleUpdate{MyRating: &r8}))
+		require.NoError(t, tx.Commit())
+
+		err = svc.SyncSingleTitle(context.Background(), titleID)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "status 404")
+		assert.Equal(t, int32(1), providerCalls.Load())
+
+		// 3. Retry -> cache evicted so re-queries provider and pushes to jf-new
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(2), providerCalls.Load())
+		assert.Equal(t, []string{
+			"/Users/u1/Items/jf-old/Rating",
+			"/Users/u1/Items/jf-old/Rating",
+			"/Users/u1/Items/jf-new/Rating",
+		}, pushedPaths)
+	})
+
+	t.Run("expires cache after short TTL and invalidates on identity change", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating7 := 7
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating7, TMDBID: ptr(int64(27205)),
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		var providerCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				providerCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{{
+						"Id":          "jf-1",
+						"Name":        "Inception",
+						"Type":        "Movie",
+						"ProviderIds": map[string]string{"Tmdb": "27205"},
+					}},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+		svc.SetCache(cache.New(cache.DefaultMaxEntries, 25*time.Millisecond))
+
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(1), providerCalls.Load())
+
+		// Wait past TTL -> must re-query
+		time.Sleep(40 * time.Millisecond)
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(2), providerCalls.Load())
+
+		// Changing TMDBID changes identity key immediately -> must re-query without waiting for TTL
+		tx, err := db.Begin()
+		require.NoError(t, err)
+		newTMDB := int64(157336)
+		require.NoError(t, repository.NewTitleWriter(tx).Update(context.Background(), titleID, repository.TitleUpdate{TMDBID: &newTMDB}))
+		require.NoError(t, tx.Commit())
+
+		require.NoError(t, svc.SyncSingleTitle(context.Background(), titleID))
+		assert.Equal(t, int32(3), providerCalls.Load())
+	})
+
+	t.Run("respects APILimiter cancellation before HTTP calls", func(t *testing.T) {
+		db := setupTestDB(t)
+		rating8 := 8
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &rating8, TMDBID: ptr(int64(27205)),
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		var httpCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		svc := service.NewJellyfinSyncService(db, service.JellyfinSyncConfig{
+			BaseURL: server.URL, APIKey: "tok", UserID: "u1", HTTPClient: server.Client(),
+		}, testutil.NopLogger())
+		limiter := service.NewAPILimiter(0.1, 1)
+		require.NoError(t, limiter.Wait(context.Background())) // drain burst
+		svc.SetAPILimiter(limiter)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+		defer cancel()
+
+		err := svc.SyncSingleTitle(ctx, titleID)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "jellyfin rate limiter")
+		assert.Equal(t, int32(0), httpCalls.Load())
+	})
 }
