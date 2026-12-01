@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Soviann/trackarr/internal/handler"
+	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
@@ -93,4 +94,79 @@ func TestSeasonAuditHandler_Endpoints(t *testing.T) {
 	})
 
 	_ = titlesRepo
+}
+
+func TestSeasonAuditHandler_MovieDuplicatesAndCrossTypeReject(t *testing.T) {
+	h, db, titlesRepo := setupSeasonAuditHandler(t)
+
+	var sharedTMDB int64 = 155
+	movieTarget := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2008,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &sharedTMDB,
+	}, []model.TitleName{{Name: "The Dark Knight", Language: "en", IsPrimary: true}})
+	movieSource := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2008,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusUnconfirmed,
+		TMDBID:      &sharedTMDB,
+	}, []model.TitleName{{Name: "The Dark Knight", Language: "en", IsPrimary: true}})
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2008,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Other Series", Language: "en", IsPrimary: true}})
+
+	// List returns generalized movie proposal with title_type, match statuses, and merge_mode="direct".
+	listReq := httptest.NewRequest(http.MethodGet, "/api/admin/season-audit", nil)
+	listRR := httptest.NewRecorder()
+	httputil.WrapHandler(h.List)(listRR, listReq)
+	require.Equal(t, http.StatusOK, listRR.Code)
+
+	var listRes struct {
+		Proposals []service.SeasonAuditProposal `json:"proposals"`
+	}
+	require.NoError(t, json.NewDecoder(listRR.Body).Decode(&listRes))
+	require.Len(t, listRes.Proposals, 1)
+	p := listRes.Proposals[0]
+	assert.Equal(t, movieSource, p.SourceTitleID)
+	assert.Equal(t, movieTarget, p.TargetTitleID)
+	assert.Equal(t, model.TitleTypeMovie, p.TitleType)
+	assert.Equal(t, service.MergeModeDirect, p.MergeMode)
+	assert.Equal(t, model.MatchStatusUnconfirmed, p.SourceMatchStatus)
+	assert.Equal(t, model.MatchStatusConfirmed, p.TargetMatchStatus)
+	assert.Equal(t, 0, p.SeasonNumber)
+	assert.Equal(t, "tmdb:155", p.SharedID)
+
+	// Cross-type merge returns HTTP 400 BadRequest.
+	badBody, _ := json.Marshal(map[string]any{
+		"source_title_id": movieSource,
+		"target_title_id": seriesID,
+		"season_number":   0,
+	})
+	badReq := httptest.NewRequest(http.MethodPost, "/api/admin/season-audit/accept", bytes.NewReader(badBody))
+	badRR := httptest.NewRecorder()
+	httputil.WrapHandler(h.Accept)(badRR, badReq)
+	assert.Equal(t, http.StatusBadRequest, badRR.Code)
+
+	// Valid direct movie accept succeeds (HTTP 200) and merges cleanly.
+	okBody, _ := json.Marshal(map[string]any{
+		"source_title_id": movieSource,
+		"target_title_id": movieTarget,
+		"season_number":   0,
+	})
+	okReq := httptest.NewRequest(http.MethodPost, "/api/admin/season-audit/accept", bytes.NewReader(okBody))
+	okRR := httptest.NewRecorder()
+	httputil.WrapHandler(h.Accept)(okRR, okReq)
+	require.Equal(t, http.StatusOK, okRR.Code)
+
+	_, err := titlesRepo.GetByID(movieSource)
+	assert.Error(t, err)
+	merged, err := titlesRepo.GetByID(movieTarget)
+	require.NoError(t, err)
+	assert.Equal(t, model.TitleStatusCompleted, merged.Status)
 }

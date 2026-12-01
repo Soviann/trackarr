@@ -226,6 +226,262 @@ func TestSeasonAuditService_Accept_MergesAndRecordsEvent(t *testing.T) {
 	assert.Equal(t, 1, attached)
 }
 
+func TestSeasonAuditService_Scan_MoviesAndNonSplitSeries(t *testing.T) {
+	db := newSeasonAuditDB(t)
+
+	// 1. Movie duplicate (confirmed + unconfirmed sharing name+year) -> direct, season 0.
+	var tmdbMovie int64 = 603
+	movieTarget := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdbMovie,
+	}, []model.TitleName{{Name: "The Matrix", Language: "en", IsPrimary: true}})
+	movieSource := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "The Matrix", Language: "en", IsPrimary: true}})
+
+	// 2. Confirmed non-anime series duplicate sharing TMDB without split cues -> direct.
+	var tmdbSeries int64 = 1396
+	seriesA := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2008,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdbSeries,
+	}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
+	seriesB := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2008,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdbSeries,
+	}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
+	_ = testutil.GetOrCreateSeason(t, db, seriesA, 1)
+	_ = testutil.GetOrCreateSeason(t, db, seriesA, 2)
+	_ = testutil.GetOrCreateSeason(t, db, seriesB, 1)
+
+	// 3. Confirmed anime split-season without pipeline (distinct AniList IDs) -> season mode.
+	splitIMDB := "tt4440000"
+	var al1, al2 int64 = 1001, 1002
+	animeTarget := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2021,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &splitIMDB,
+		AniListID:   &al1,
+	}, []model.TitleName{{Name: "Anime Root", Language: "en", IsPrimary: true}})
+	animeSource := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2022,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &splitIMDB,
+		AniListID:   &al2,
+	}, []model.TitleName{{Name: "Anime Root Season 2", Language: "en", IsPrimary: true}})
+	_ = testutil.GetOrCreateSeason(t, db, animeTarget, 1)
+
+	svc := newSeasonAuditService(db, nil)
+	proposals, err := svc.Scan(t.Context())
+	require.NoError(t, err)
+	require.Len(t, proposals, 3)
+
+	byTarget := map[int64]service.SeasonAuditProposal{}
+	for _, p := range proposals {
+		byTarget[p.TargetTitleID] = p
+	}
+
+	pMovie := byTarget[movieTarget]
+	assert.Equal(t, movieSource, pMovie.SourceTitleID)
+	assert.Equal(t, model.TitleTypeMovie, pMovie.TitleType)
+	assert.Equal(t, service.MergeModeDirect, pMovie.MergeMode)
+	assert.Equal(t, 0, pMovie.SeasonNumber)
+	assert.Equal(t, model.MatchStatusUnconfirmed, pMovie.SourceMatchStatus)
+	assert.Equal(t, model.MatchStatusConfirmed, pMovie.TargetMatchStatus)
+	assert.Equal(t, "name:The Matrix (1999)", pMovie.SharedID)
+
+	pSeries := byTarget[seriesA]
+	assert.Equal(t, seriesB, pSeries.SourceTitleID)
+	assert.Equal(t, model.TitleTypeSeries, pSeries.TitleType)
+	assert.Equal(t, service.MergeModeDirect, pSeries.MergeMode)
+	assert.Equal(t, 0, pSeries.SeasonNumber)
+
+	pAnime := byTarget[animeTarget]
+	assert.Equal(t, animeSource, pAnime.SourceTitleID)
+	assert.Equal(t, model.TitleTypeSeries, pAnime.TitleType)
+	assert.Equal(t, service.MergeModeSeason, pAnime.MergeMode)
+	assert.Equal(t, 0, pAnime.SeasonNumber)
+}
+
+func TestSeasonAuditService_Scan_PickTargetPriority(t *testing.T) {
+	t.Run("match_status priority beats lower ID and seasons", func(t *testing.T) {
+		db := newSeasonAuditDB(t)
+		var sharedTMDB int64 = 7001
+		unconfID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2020,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusUnconfirmed,
+			TMDBID:      &sharedTMDB,
+		}, []model.TitleName{{Name: "Show", Language: "en", IsPrimary: true}})
+		_ = testutil.GetOrCreateSeason(t, db, unconfID, 1)
+		_ = testutil.GetOrCreateSeason(t, db, unconfID, 2)
+
+		pendingID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2020,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusPendingReview,
+			TMDBID:      &sharedTMDB,
+		}, []model.TitleName{{Name: "Show", Language: "en", IsPrimary: true}})
+
+		confID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2020,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &sharedTMDB,
+		}, []model.TitleName{{Name: "Show", Language: "en", IsPrimary: true}})
+
+		svc := newSeasonAuditService(db, nil)
+		proposals, err := svc.Scan(t.Context())
+		require.NoError(t, err)
+		require.Len(t, proposals, 2)
+		for _, p := range proposals {
+			assert.Equal(t, confID, p.TargetTitleID)
+			assert.Equal(t, service.MergeModeDirect, p.MergeMode)
+			assert.Contains(t, []int64{unconfID, pendingID}, p.SourceTitleID)
+		}
+	})
+
+	t.Run("richness beats bare lower-ID movie", func(t *testing.T) {
+		db := newSeasonAuditDB(t)
+		bareID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2019,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Parasite", Language: "en", IsPrimary: true}})
+
+		var tmdbID, radarrID int64 = 496243, 88
+		rating := 9
+		richID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2019,
+			Status:            model.TitleStatusCompleted,
+			MatchStatus:       model.MatchStatusConfirmed,
+			TMDBID:            &tmdbID,
+			RadarrID:          &radarrID,
+			MyRating:          &rating,
+			TotalWatchMinutes: 132,
+		}, []model.TitleName{{Name: "Parasite", Language: "en", IsPrimary: true}})
+
+		svc := newSeasonAuditService(db, nil)
+		proposals, err := svc.Scan(t.Context())
+		require.NoError(t, err)
+		require.Len(t, proposals, 1)
+		assert.Equal(t, richID, proposals[0].TargetTitleID)
+		assert.Equal(t, bareID, proposals[0].SourceTitleID)
+	})
+}
+
+func TestSeasonAuditService_Accept_DirectMovieAndCrossTypeRejection(t *testing.T) {
+	db := newSeasonAuditDB(t)
+	titleRepo := repository.NewTitleRepository(db)
+
+	runtime := 115
+	rating := 8
+	movieTarget := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2016,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		Runtime:     &runtime,
+	}, []model.TitleName{{Name: "Arrival", Language: "en", IsPrimary: true}})
+	movieSource := testutil.CreateTitle(t, db, &model.Title{
+		Type:              model.TitleTypeMovie,
+		Year:              2016,
+		Status:            model.TitleStatusCompleted,
+		MatchStatus:       model.MatchStatusUnconfirmed,
+		Runtime:           &runtime,
+		MyRating:          &rating,
+		TotalWatchMinutes: 115,
+	}, []model.TitleName{{Name: "Arrival", Language: "en", IsPrimary: true}})
+	testutil.UpdateTitle(t, db, movieSource, repository.TitleUpdate{SetDownloadedAt: true})
+	_, err := db.Exec(`INSERT INTO watch_events (title_id, source, created_at) VALUES (?, 'jellyfin', '2026-02-01 21:00:00')`, movieSource)
+	require.NoError(t, err)
+
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2016,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Arrival Series", Language: "en", IsPrimary: true}})
+
+	svc := newSeasonAuditService(db, nil)
+
+	// Cross-type merge rejected before any mutation.
+	err = svc.Accept(t.Context(), movieSource, seriesID, 0)
+	require.ErrorIs(t, err, service.ErrMergeTypeMismatch)
+	_, err = titleRepo.GetByID(movieSource)
+	require.NoError(t, err, "source must remain intact after rejected cross-type merge")
+
+	// Direct movie merge succeeds, preserves watch stats/metadata, writes "merged into" event.
+	require.NoError(t, svc.Accept(t.Context(), movieSource, movieTarget, 0))
+
+	_, err = titleRepo.GetByID(movieSource)
+	assert.Error(t, err)
+
+	got, err := titleRepo.GetByID(movieTarget)
+	require.NoError(t, err)
+	assert.Equal(t, model.TitleStatusCompleted, got.Status)
+	assert.Equal(t, 115, got.TotalWatchMinutes)
+	assert.Equal(t, 1, got.WatchCount)
+	require.NotNil(t, got.DownloadedAt)
+	require.NotNil(t, got.MyRating)
+	assert.Equal(t, 8, *got.MyRating)
+
+	events, err := repository.NewMatchEventRepository(db).ListRecent(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, model.MatchEventSeasonAttached, events[0].Kind)
+	assert.Contains(t, events[0].Detail, "merged into")
+
+	// Direct series merge (seasonNumber = 0) merges at offset 0 and records "merged into".
+	sTarget := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2021,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Direct Series", Language: "en", IsPrimary: true}})
+	sSource := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2021,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Direct Series Dup", Language: "en", IsPrimary: true}})
+	srcS1 := testutil.GetOrCreateSeason(t, db, sSource, 1)
+	_ = testutil.GetOrCreateEpisode(t, db, srcS1.ID, 1)
+
+	require.NoError(t, svc.Accept(t.Context(), sSource, sTarget, 0))
+	gotSeries, err := titleRepo.GetByID(sTarget)
+	require.NoError(t, err)
+	require.Len(t, gotSeries.Seasons, 1)
+	assert.Equal(t, 1, gotSeries.Seasons[0].SeasonNumber)
+
+	events2, err := repository.NewMatchEventRepository(db).ListRecent(t.Context(), 10)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(events2), 2)
+	assert.Contains(t, events2[0].Detail, "merged into")
+}
+
 func newSeasonAuditService(db *sql.DB, pipeline *matching.Pipeline) *service.SeasonAuditService {
 	titleRepo := repository.NewTitleRepository(db)
 	taskRepo := repository.NewTaskRepository(db)

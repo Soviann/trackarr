@@ -522,6 +522,19 @@ func (w *TitleWriter) ReplaceNames(ctx context.Context, titleID int64, names []m
 	return w.insertNames(ctx, titleID, names)
 }
 
+func reconcileMergedMovieStatus(destStatus, sourceStatus model.TitleStatus) model.TitleStatus {
+	switch {
+	case destStatus == model.TitleStatusCompleted || sourceStatus == model.TitleStatusCompleted:
+		return model.TitleStatusCompleted
+	case destStatus == model.TitleStatusDropped || sourceStatus == model.TitleStatusDropped:
+		return model.TitleStatusDropped
+	case destStatus == model.TitleStatusWatching || sourceStatus == model.TitleStatusWatching:
+		return model.TitleStatusWatching
+	default:
+		return model.TitleStatusPlanToWatch
+	}
+}
+
 // Merge consolidates sourceID into destID. Moves seasons (shifting their
 // number by seasonOffset), watch events, and external IDs before deleting the
 // source title. Source names are deliberately dropped, not copied as aliases. All steps share the caller's transaction so
@@ -529,166 +542,186 @@ func (w *TitleWriter) ReplaceNames(ctx context.Context, titleID int64, names []m
 // moved/merged dest season is stamped with that AniList mapping in
 // season_external_ids (first writer wins — existing dest mappings are kept).
 func (w *TitleWriter) Merge(ctx context.Context, destID, sourceID int64, seasonOffset int, destAniListID, sourceAniListID int64) error {
+	var destType, sourceType model.TitleType
 	var destIsAnime, sourceIsAnime bool
-	_ = w.tx.QueryRowContext(ctx, `SELECT is_anime FROM titles WHERE id = ?`, destID).Scan(&destIsAnime)
-	_ = w.tx.QueryRowContext(ctx, `SELECT is_anime FROM titles WHERE id = ?`, sourceID).Scan(&sourceIsAnime)
+	var destStatus, sourceStatus model.TitleStatus
+	var destTotalWatchMinutes, sourceTotalWatchMinutes int
+	if err := w.tx.QueryRowContext(ctx,
+		`SELECT type, is_anime, status, total_watch_minutes FROM titles WHERE id = ?`,
+		destID,
+	).Scan(&destType, &destIsAnime, &destStatus, &destTotalWatchMinutes); err != nil {
+		return fmt.Errorf("get dest title %d: %w", destID, err)
+	}
+	if err := w.tx.QueryRowContext(ctx,
+		`SELECT type, is_anime, status, total_watch_minutes FROM titles WHERE id = ?`,
+		sourceID,
+	).Scan(&sourceType, &sourceIsAnime, &sourceStatus, &sourceTotalWatchMinutes); err != nil {
+		return fmt.Errorf("get source title %d: %w", sourceID, err)
+	}
+	_ = sourceType
 	isAnime := destIsAnime || sourceIsAnime
 
-	if destAniListID != 0 {
-		var destS1ID int64
-		if err := w.tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE title_id = ? AND season_number = 1`, destID).Scan(&destS1ID); err == nil {
-			_ = NewSeasonExternalIDWriter(w.tx).Stamp(ctx, destS1ID, ProviderAniList, strconv.FormatInt(destAniListID, 10))
-		}
-	}
-
-	// 1. Move seasons. Guards against UNIQUE(title_id, season_number) by
-	// merging colliding seasons instead of re-parenting blindly.
-	rows, err := w.tx.QueryContext(ctx, `SELECT id, season_number FROM seasons WHERE title_id = ?`, sourceID)
-	if err != nil {
-		return fmt.Errorf("get source seasons: %w", err)
-	}
-
-	type seasonMove struct {
-		id     int64
-		newNum int
-	}
-	var moves []seasonMove
+	maxDest := 0
 	maxSourceNew := 0 // highest dest-space season number the source contributes
-	for rows.Next() {
-		var sm seasonMove
-		var oldNum int
-		if err := rows.Scan(&sm.id, &oldNum); err != nil {
-			rows.Close()
-			return err
-		}
-		sm.newNum = oldNum + seasonOffset
-		if len(moves) == 0 || sm.newNum > maxSourceNew {
-			maxSourceNew = sm.newNum
-		}
-		moves = append(moves, sm)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("iterate source seasons: %w", err)
-	}
-	rows.Close()
 
-	// Capture the dest's highest season before re-parenting moves it. Combined
-	// with maxSourceNew this tells us which block owns the newest season, which
-	// drives status reconciliation below.
-	var maxDest int
-	if err := w.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(season_number), 0) FROM seasons WHERE title_id = ?`, destID).Scan(&maxDest); err != nil {
-		return fmt.Errorf("get dest max season: %w", err)
-	}
-
-	if len(moves) == 0 {
-		// Source title has no season rows (e.g. an AniList-only title without TMDB/TVDB episodes).
-		// Synthesize a target season for destID if seasonOffset > 0 or sourceAniListID != 0.
-		targetNum := 1 + seasonOffset
-		if seasonOffset == 0 && maxDest > 0 {
-			targetNum = maxDest
+	if destType != model.TitleTypeMovie {
+		if destAniListID != 0 {
+			var destS1ID int64
+			if err := w.tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE title_id = ? AND season_number = 1`, destID).Scan(&destS1ID); err == nil {
+				_ = NewSeasonExternalIDWriter(w.tx).Stamp(ctx, destS1ID, ProviderAniList, strconv.FormatInt(destAniListID, 10))
+			}
 		}
-		season, err := NewSeasonWriter(w.tx).GetOrCreate(ctx, destID, targetNum)
+
+		// 1. Move seasons. Guards against UNIQUE(title_id, season_number) by
+		// merging colliding seasons instead of re-parenting blindly.
+		rows, err := w.tx.QueryContext(ctx, `SELECT id, season_number FROM seasons WHERE title_id = ?`, sourceID)
 		if err != nil {
-			return fmt.Errorf("create season %d for season-less source merge: %w", targetNum, err)
+			return fmt.Errorf("get source seasons: %w", err)
 		}
-		seasonAniListID := sourceAniListID
-		if seasonAniListID == 0 {
-			seasonAniListID = destAniListID
+
+		type seasonMove struct {
+			id     int64
+			newNum int
 		}
-		if seasonAniListID != 0 {
-			if err := NewSeasonExternalIDWriter(w.tx).Stamp(ctx, season.ID, ProviderAniList, strconv.FormatInt(seasonAniListID, 10)); err != nil {
+		var moves []seasonMove
+		for rows.Next() {
+			var sm seasonMove
+			var oldNum int
+			if err := rows.Scan(&sm.id, &oldNum); err != nil {
+				rows.Close()
 				return err
 			}
+			sm.newNum = oldNum + seasonOffset
+			if len(moves) == 0 || sm.newNum > maxSourceNew {
+				maxSourceNew = sm.newNum
+			}
+			moves = append(moves, sm)
 		}
-	} else {
-		for _, m := range moves {
-			var targetSeasonID int64
-			err := w.tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE title_id = ? AND season_number = ?`, destID, m.newNum).Scan(&targetSeasonID)
-			var finalSeasonID int64
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				if _, err := w.tx.ExecContext(ctx, `UPDATE seasons SET title_id = ?, season_number = ? WHERE id = ?`, destID, m.newNum, m.id); err != nil {
-					return fmt.Errorf("move season %d: %w", m.id, err)
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("iterate source seasons: %w", err)
+		}
+		rows.Close()
+
+		// Capture the dest's highest season before re-parenting moves it. Combined
+		// with maxSourceNew this tells us which block owns the newest season, which
+		// drives status reconciliation below.
+		if err := w.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(season_number), 0) FROM seasons WHERE title_id = ?`, destID).Scan(&maxDest); err != nil {
+			return fmt.Errorf("get dest max season: %w", err)
+		}
+
+		if len(moves) == 0 {
+			// Source title has no season rows (e.g. an AniList-only title without TMDB/TVDB episodes).
+			// Synthesize a target season for destID only if shifting by seasonOffset > 0
+			// or stamping an AniList season mapping.
+			if seasonOffset > 0 || sourceAniListID != 0 || destAniListID != 0 {
+				targetNum := 1 + seasonOffset
+				if seasonOffset == 0 && maxDest > 0 {
+					targetNum = maxDest
 				}
-				finalSeasonID = m.id
-			case err != nil:
-				return fmt.Errorf("check season collision %d: %w", m.id, err)
-			default:
-				// Collision: merge episodes into the existing target season.
-				if isAnime {
-					var maxTargetEp int
-					if err := w.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(episode), 0) FROM episodes WHERE season_id = ?`, targetSeasonID).Scan(&maxTargetEp); err != nil {
-						return fmt.Errorf("get target max episode: %w", err)
+				season, err := NewSeasonWriter(w.tx).GetOrCreate(ctx, destID, targetNum)
+				if err != nil {
+					return fmt.Errorf("create season %d for season-less source merge: %w", targetNum, err)
+				}
+				seasonAniListID := sourceAniListID
+				if seasonAniListID == 0 {
+					seasonAniListID = destAniListID
+				}
+				if seasonAniListID != 0 {
+					if err := NewSeasonExternalIDWriter(w.tx).Stamp(ctx, season.ID, ProviderAniList, strconv.FormatInt(seasonAniListID, 10)); err != nil {
+						return err
 					}
-					if maxTargetEp > 0 {
-						if _, err := w.tx.ExecContext(ctx, `UPDATE episodes SET episode = episode + ?, season_id = ? WHERE season_id = ?`, maxTargetEp, targetSeasonID, m.id); err != nil {
-							return fmt.Errorf("offset and move episodes into season %d: %w", targetSeasonID, err)
+				}
+			}
+		} else {
+			for _, m := range moves {
+				var targetSeasonID int64
+				err := w.tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE title_id = ? AND season_number = ?`, destID, m.newNum).Scan(&targetSeasonID)
+				var finalSeasonID int64
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					if _, err := w.tx.ExecContext(ctx, `UPDATE seasons SET title_id = ?, season_number = ? WHERE id = ?`, destID, m.newNum, m.id); err != nil {
+						return fmt.Errorf("move season %d: %w", m.id, err)
+					}
+					finalSeasonID = m.id
+				case err != nil:
+					return fmt.Errorf("check season collision %d: %w", m.id, err)
+				default:
+					// Collision: merge episodes into the existing target season.
+					if isAnime {
+						var maxTargetEp int
+						if err := w.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(episode), 0) FROM episodes WHERE season_id = ?`, targetSeasonID).Scan(&maxTargetEp); err != nil {
+							return fmt.Errorf("get target max episode: %w", err)
+						}
+						if maxTargetEp > 0 {
+							if _, err := w.tx.ExecContext(ctx, `UPDATE episodes SET episode = episode + ?, season_id = ? WHERE season_id = ?`, maxTargetEp, targetSeasonID, m.id); err != nil {
+								return fmt.Errorf("offset and move episodes into season %d: %w", targetSeasonID, err)
+							}
+						} else {
+							if _, err := w.tx.ExecContext(ctx, `UPDATE OR IGNORE episodes SET season_id = ? WHERE season_id = ?`, targetSeasonID, m.id); err != nil {
+								return fmt.Errorf("merge episodes into season %d: %w", targetSeasonID, err)
+							}
 						}
 					} else {
+						// 1. Sync watched state and external_source_id from source episodes to dest episodes
+						if _, err := w.tx.ExecContext(ctx, `
+							UPDATE episodes
+							SET watched = 1,
+								external_source_id = COALESCE(episodes.external_source_id, (SELECT src.external_source_id FROM episodes src WHERE src.season_id = ? AND src.episode = episodes.episode))
+							WHERE season_id = ?
+							  AND episode IN (SELECT src.episode FROM episodes src WHERE src.season_id = ? AND src.watched = 1)
+						`, m.id, targetSeasonID, m.id); err != nil {
+							return fmt.Errorf("sync watched status for colliding episodes: %w", err)
+						}
+
+						// 2. Sync missing episode names/air dates if dest episode is blank
+						if _, err := w.tx.ExecContext(ctx, `
+							UPDATE episodes
+							SET name = COALESCE(name, (SELECT src.name FROM episodes src WHERE src.season_id = ? AND src.episode = episodes.episode)),
+								air_date = COALESCE(air_date, (SELECT src.air_date FROM episodes src WHERE src.season_id = ? AND src.episode = episodes.episode))
+							WHERE season_id = ?
+						`, m.id, m.id, targetSeasonID); err != nil {
+							return fmt.Errorf("sync metadata for colliding episodes: %w", err)
+						}
+
+						// 3. Re-parent watch_events from source colliding episodes to target episodes
+						if _, err := w.tx.ExecContext(ctx, `
+							UPDATE watch_events
+							SET episode_id = (
+								SELECT dest_ep.id
+								FROM episodes dest_ep
+								JOIN episodes src_ep ON src_ep.episode = dest_ep.episode AND dest_ep.season_id = ?
+								WHERE src_ep.id = watch_events.episode_id AND src_ep.season_id = ?
+							)
+							WHERE episode_id IN (SELECT id FROM episodes WHERE season_id = ?)
+						`, targetSeasonID, m.id, m.id); err != nil {
+							return fmt.Errorf("re-parent watch events for colliding episodes: %w", err)
+						}
+
+						// 4. Move non-colliding episodes from source season to target season
 						if _, err := w.tx.ExecContext(ctx, `UPDATE OR IGNORE episodes SET season_id = ? WHERE season_id = ?`, targetSeasonID, m.id); err != nil {
-							return fmt.Errorf("merge episodes into season %d: %w", targetSeasonID, err)
+							return fmt.Errorf("merge non-colliding episodes into season %d: %w", targetSeasonID, err)
 						}
 					}
-				} else {
-					// 1. Sync watched state and external_source_id from source episodes to dest episodes
-					if _, err := w.tx.ExecContext(ctx, `
-						UPDATE episodes
-						SET watched = 1,
-							external_source_id = COALESCE(episodes.external_source_id, (SELECT src.external_source_id FROM episodes src WHERE src.season_id = ? AND src.episode = episodes.episode))
-						WHERE season_id = ?
-						  AND episode IN (SELECT src.episode FROM episodes src WHERE src.season_id = ? AND src.watched = 1)
-					`, m.id, targetSeasonID, m.id); err != nil {
-						return fmt.Errorf("sync watched status for colliding episodes: %w", err)
+					// Remaining source episodes are duplicates; their watch_events have been re-parented above.
+					if _, err := w.tx.ExecContext(ctx, `DELETE FROM episodes WHERE season_id = ?`, m.id); err != nil {
+						return fmt.Errorf("delete duplicate episodes from season %d: %w", m.id, err)
 					}
-
-					// 2. Sync missing episode names/air dates if dest episode is blank
-					if _, err := w.tx.ExecContext(ctx, `
-						UPDATE episodes
-						SET name = COALESCE(name, (SELECT src.name FROM episodes src WHERE src.season_id = ? AND src.episode = episodes.episode)),
-							air_date = COALESCE(air_date, (SELECT src.air_date FROM episodes src WHERE src.season_id = ? AND src.episode = episodes.episode))
-						WHERE season_id = ?
-					`, m.id, m.id, targetSeasonID); err != nil {
-						return fmt.Errorf("sync metadata for colliding episodes: %w", err)
+					if _, err := w.tx.ExecContext(ctx, `DELETE FROM seasons WHERE id = ?`, m.id); err != nil {
+						return fmt.Errorf("delete merged season %d: %w", m.id, err)
 					}
-
-					// 3. Re-parent watch_events from source colliding episodes to target episodes
-					if _, err := w.tx.ExecContext(ctx, `
-						UPDATE watch_events
-						SET episode_id = (
-							SELECT dest_ep.id
-							FROM episodes dest_ep
-							JOIN episodes src_ep ON src_ep.episode = dest_ep.episode AND dest_ep.season_id = ?
-							WHERE src_ep.id = watch_events.episode_id AND src_ep.season_id = ?
-						)
-						WHERE episode_id IN (SELECT id FROM episodes WHERE season_id = ?)
-					`, targetSeasonID, m.id, m.id); err != nil {
-						return fmt.Errorf("re-parent watch events for colliding episodes: %w", err)
-					}
-
-					// 4. Move non-colliding episodes from source season to target season
-					if _, err := w.tx.ExecContext(ctx, `UPDATE OR IGNORE episodes SET season_id = ? WHERE season_id = ?`, targetSeasonID, m.id); err != nil {
-						return fmt.Errorf("merge non-colliding episodes into season %d: %w", targetSeasonID, err)
-					}
+					finalSeasonID = targetSeasonID
 				}
-				// Remaining source episodes are duplicates; their watch_events have been re-parented above.
-				if _, err := w.tx.ExecContext(ctx, `DELETE FROM episodes WHERE season_id = ?`, m.id); err != nil {
-					return fmt.Errorf("delete duplicate episodes from season %d: %w", m.id, err)
-				}
-				if _, err := w.tx.ExecContext(ctx, `DELETE FROM seasons WHERE id = ?`, m.id); err != nil {
-					return fmt.Errorf("delete merged season %d: %w", m.id, err)
-				}
-				finalSeasonID = targetSeasonID
-			}
 
-			// Stamp the moved season with sourceAniListID (or destAniListID fallback).
-			seasonAniListID := sourceAniListID
-			if seasonAniListID == 0 {
-				seasonAniListID = destAniListID
-			}
-			if seasonAniListID != 0 {
-				if err := NewSeasonExternalIDWriter(w.tx).Stamp(ctx, finalSeasonID, ProviderAniList, strconv.FormatInt(seasonAniListID, 10)); err != nil {
-					return err
+				// Stamp the moved season with sourceAniListID (or destAniListID fallback).
+				seasonAniListID := sourceAniListID
+				if seasonAniListID == 0 {
+					seasonAniListID = destAniListID
+				}
+				if seasonAniListID != 0 {
+					if err := NewSeasonExternalIDWriter(w.tx).Stamp(ctx, finalSeasonID, ProviderAniList, strconv.FormatInt(seasonAniListID, 10)); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -724,8 +757,15 @@ func (w *TitleWriter) Merge(ctx context.Context, destID, sourceID int64, seasonO
 		my_rating          = COALESCE(titles.my_rating,          src.my_rating),
 		original_title     = COALESCE(titles.original_title,     src.original_title),
 		match_source       = COALESCE(titles.match_source,       src.match_source),
+		downloaded_at      = COALESCE(titles.downloaded_at,      src.downloaded_at),
+		release_date       = COALESCE(titles.release_date,       src.release_date),
+		credits            = COALESCE(titles.credits,            src.credits),
+		tmdb_rating        = COALESCE(titles.tmdb_rating,        src.tmdb_rating),
+		anilist_rating     = COALESCE(titles.anilist_rating,     src.anilist_rating),
+		simkl_id           = COALESCE(titles.simkl_id,           src.simkl_id),
+		simkl_slug         = COALESCE(titles.simkl_slug,         src.simkl_slug),
 		match_status       = CASE WHEN titles.match_status = 'confirmed' OR src.match_status = 'confirmed' THEN 'confirmed' ELSE titles.match_status END,
-		series_status      = CASE WHEN titles.series_status = 'returning' OR src.series_status = 'returning' THEN 'returning' ELSE COALESCE(titles.series_status, src.series_status) END,
+		series_status      = CASE WHEN titles.type = 'movie' THEN NULL WHEN titles.series_status = 'returning' OR src.series_status = 'returning' THEN 'returning' ELSE COALESCE(titles.series_status, src.series_status) END,
 		arr_ignored        = MIN(titles.arr_ignored, src.arr_ignored),
 		sonarr_deleted_at  = CASE WHEN (titles.sonarr_id IS NOT NULL OR src.sonarr_id IS NOT NULL) THEN NULL ELSE COALESCE(titles.sonarr_deleted_at, src.sonarr_deleted_at) END
 		FROM (SELECT * FROM titles WHERE id = ?) AS src
@@ -750,23 +790,19 @@ func (w *TitleWriter) Merge(ctx context.Context, destID, sourceID int64, seasonO
 		}
 	}
 
-	// 4b. Reconcile the watch status. The dest keeps its row, so without this it
-	// would silently retain its own status and discard the source's (e.g. a
-	// dropped sequel merged into a completed S1 would stay "completed"). The
-	// newest season's block drives the result; ties keep the dest as anchor.
-	var destStatus, sourceStatus model.TitleStatus
-	if err := w.tx.QueryRowContext(ctx, `SELECT status FROM titles WHERE id = ?`, destID).Scan(&destStatus); err != nil {
-		return fmt.Errorf("get dest status: %w", err)
+	// 4b. Reconcile the watch status.
+	var combinedStatus model.TitleStatus
+	if destType == model.TitleTypeMovie {
+		combinedStatus = reconcileMergedMovieStatus(destStatus, sourceStatus)
+	} else {
+		older, newest := sourceStatus, destStatus
+		if maxSourceNew > maxDest {
+			older, newest = destStatus, sourceStatus
+		}
+		combinedStatus = model.CombineMergedStatus(older, newest)
 	}
-	if err := w.tx.QueryRowContext(ctx, `SELECT status FROM titles WHERE id = ?`, sourceID).Scan(&sourceStatus); err != nil {
-		return fmt.Errorf("get source status: %w", err)
-	}
-	older, newest := sourceStatus, destStatus
-	if maxSourceNew > maxDest {
-		older, newest = destStatus, sourceStatus
-	}
-	if combined := model.CombineMergedStatus(older, newest); combined != destStatus {
-		if _, err := w.tx.ExecContext(ctx, `UPDATE titles SET status = ? WHERE id = ?`, combined, destID); err != nil {
+	if combinedStatus != destStatus {
+		if _, err := w.tx.ExecContext(ctx, `UPDATE titles SET status = ? WHERE id = ?`, combinedStatus, destID); err != nil {
 			return fmt.Errorf("reconcile merged status: %w", err)
 		}
 	}
@@ -805,19 +841,36 @@ func (w *TitleWriter) Merge(ctx context.Context, destID, sourceID int64, seasonO
 		return fmt.Errorf("clean up source arr_push tasks: %w", err)
 	}
 
-	// 4f. Recalculate total_watch_minutes from watched episodes and runtime
-	if _, err := w.tx.ExecContext(ctx, `
-		UPDATE titles SET
-			total_watch_minutes = (
-				SELECT COALESCE(SUM(COALESCE(t.runtime, 0)), 0)
-				FROM episodes e
-				JOIN seasons s ON e.season_id = s.id
-				JOIN titles t ON s.title_id = t.id
-				WHERE s.title_id = ? AND e.watched = 1
-			)
-		WHERE id = ?
-	`, destID, destID); err != nil {
-		return fmt.Errorf("recalculate total watch minutes: %w", err)
+	// 4f. Recalculate total_watch_minutes: movies preserve max(watch_events*runtime,
+	// dest, source) and never run the episode-sum query (which returns 0).
+	if destType == model.TitleTypeMovie {
+		var watchEventCount, destRuntime int
+		if err := w.tx.QueryRowContext(ctx, `
+			SELECT
+				(SELECT COUNT(*) FROM watch_events WHERE title_id = ?),
+				COALESCE(runtime, 0)
+			FROM titles WHERE id = ?
+		`, destID, destID).Scan(&watchEventCount, &destRuntime); err != nil {
+			return fmt.Errorf("recalculate movie watch minutes: %w", err)
+		}
+		preservedMinutes := max(watchEventCount*destRuntime, destTotalWatchMinutes, sourceTotalWatchMinutes)
+		if _, err := w.tx.ExecContext(ctx, `UPDATE titles SET total_watch_minutes = ? WHERE id = ?`, preservedMinutes, destID); err != nil {
+			return fmt.Errorf("update movie total watch minutes: %w", err)
+		}
+	} else {
+		if _, err := w.tx.ExecContext(ctx, `
+			UPDATE titles SET
+				total_watch_minutes = (
+					SELECT COALESCE(SUM(COALESCE(t.runtime, 0)), 0)
+					FROM episodes e
+					JOIN seasons s ON e.season_id = s.id
+					JOIN titles t ON s.title_id = t.id
+					WHERE s.title_id = ? AND e.watched = 1
+				)
+			WHERE id = ?
+		`, destID, destID); err != nil {
+			return fmt.Errorf("recalculate total watch minutes: %w", err)
+		}
 	}
 
 	// 5. Delete source title; FK cascades handle whatever we haven't moved.

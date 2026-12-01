@@ -147,6 +147,306 @@ func TestSeasonAudit_DismissRoundTrip(t *testing.T) {
 	}))
 }
 
+func TestSeasonAudit_DuplicateGroups_MoviesAndAllMatchStatuses(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewSeasonAuditRepository(db)
+
+	// Duplicate movies sharing TMDB across confirmed + unconfirmed.
+	var tmdbMovie int64 = 550
+	m1 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdbMovie,
+	}, []model.TitleName{{Name: "Fight Club", Language: "en", IsPrimary: true}})
+	m2 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+		TMDBID:      &tmdbMovie,
+	}, []model.TitleName{{Name: "Fight Club", Language: "en", IsPrimary: true}})
+
+	// Duplicate movies sharing case-insensitive IMDb across confirmed + pending_review.
+	imdbUpper := "TT0133093"
+	imdbLower := "tt0133093"
+	m3 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &imdbUpper,
+	}, []model.TitleName{{Name: "The Matrix", Language: "en", IsPrimary: true}})
+	m4 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusPendingReview,
+		IMDBID:      &imdbLower,
+	}, []model.TitleName{{Name: "Matrix", Language: "en", IsPrimary: true}})
+
+	// Duplicate series sharing AniList ID with unconfirmed status.
+	var alSeries int64 = 154587
+	s1 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2023,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		AniListID:   &alSeries,
+	}, []model.TitleName{{Name: "Frieren", Language: "en", IsPrimary: true}})
+	s2 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2023,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+		AniListID:   &alSeries,
+	}, []model.TitleName{{Name: "Sousou no Frieren", Language: "ja", IsPrimary: true}})
+
+	groups, err := repo.DuplicateGroups()
+	require.NoError(t, err)
+	require.Len(t, groups, 3)
+
+	assert.Equal(t, []int64{m1, m2}, titleIDs(groups[0].Titles))
+	assert.Equal(t, "tmdb:550", groups[0].SharedID)
+
+	assert.Equal(t, []int64{m3, m4}, titleIDs(groups[1].Titles))
+	assert.Equal(t, "imdb:tt0133093", groups[1].SharedID)
+
+	assert.Equal(t, []int64{s1, s2}, titleIDs(groups[2].Titles))
+	assert.Equal(t, "anilist:154587", groups[2].SharedID)
+}
+
+func TestSeasonAudit_DuplicateGroups_StrictTypeIsolation(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewSeasonAuditRepository(db)
+
+	sharedIMDB := "tt9998887"
+	var sharedTMDB int64 = 888777
+	var sharedAniList int64 = 777666
+
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2024,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &sharedIMDB,
+		TMDBID:      &sharedTMDB,
+		AniListID:   &sharedAniList,
+	}, []model.TitleName{{Name: "Same Name", Language: "en", IsPrimary: true}})
+
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusUnconfirmed,
+		IMDBID:      &sharedIMDB,
+		TMDBID:      &sharedTMDB,
+		AniListID:   &sharedAniList,
+	}, []model.TitleName{{Name: "Same Name", Language: "en", IsPrimary: true}})
+
+	groups, err := repo.DuplicateGroups()
+	require.NoError(t, err)
+	assert.Empty(t, groups, "movies and series must never be grouped together")
+}
+
+func TestSeasonAudit_DuplicateGroups_NameYearFallbackAndYearZeroGuard(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewSeasonAuditRepository(db)
+
+	// Accent-folded, case-insensitive, whitespace-collapsed name + year match via alias.
+	idA := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1994,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{
+		{Name: "Léon:  The Professional", Language: "en", IsPrimary: true},
+		{Name: "Léon", Language: "fr", IsPrimary: false},
+	})
+	idB := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1994,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "leon", Language: "en", IsPrimary: true}})
+
+	// Different year -> must not match.
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2004,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Leon", Language: "en", IsPrimary: true}})
+
+	// Year == 0 entries -> must never match via name fallback.
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        0,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Unknown Year Film", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        0,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Unknown Year Film", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        0,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Leon", Language: "en", IsPrimary: true}})
+
+	// Year == 0 with shared TMDB ID must STILL match by external ID.
+	var zeroYearTMDB int64 = 424242
+	z1 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        0,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusUnconfirmed,
+		TMDBID:      &zeroYearTMDB,
+	}, []model.TitleName{{Name: "Zero Year Series", Language: "en", IsPrimary: true}})
+	z2 := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2022,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &zeroYearTMDB,
+	}, []model.TitleName{{Name: "Zero Year Series", Language: "en", IsPrimary: true}})
+
+	groups, err := repo.DuplicateGroups()
+	require.NoError(t, err)
+	require.Len(t, groups, 2)
+
+	assert.Equal(t, []int64{idA, idB}, titleIDs(groups[0].Titles))
+	assert.Equal(t, "name:Léon (1994)", groups[0].SharedID)
+
+	assert.Equal(t, []int64{z1, z2}, titleIDs(groups[1].Titles))
+	assert.Equal(t, "tmdb:424242", groups[1].SharedID)
+}
+
+func TestSeasonAudit_DuplicateGroups_ConflictingExternalIDGuards(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewSeasonAuditRepository(db)
+
+	// 1. Conflicting TMDB on shared IMDb -> never unioned (movies & series).
+	sharedIMDB := "tt1000001"
+	var tmdb1, tmdb2 int64 = 101, 102
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2021,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &sharedIMDB,
+		TMDBID:      &tmdb1,
+	}, []model.TitleName{{Name: "Conflict Movie A", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2021,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &sharedIMDB,
+		TMDBID:      &tmdb2,
+	}, []model.TitleName{{Name: "Conflict Movie B", Language: "en", IsPrimary: true}})
+
+	// 2. Ambiguous name+year bucket with conflicting TMDB IDs -> entire bucket skipped
+	// (including the ID-less 3rd entry).
+	var dune1, dune2 int64 = 438631, 999999
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2021,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &dune1,
+	}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2021,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &dune2,
+	}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2021,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+
+	// 3. Conflicting AniList ID on movies sharing IMDb -> never unioned.
+	movieIMDB := "tt2000002"
+	var alM1, alM2 int64 = 301, 302
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		IsAnime:     true,
+		Year:        2020,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &movieIMDB,
+		AniListID:   &alM1,
+	}, []model.TitleName{{Name: "Anime Movie 1", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		IsAnime:     true,
+		Year:        2020,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &movieIMDB,
+		AniListID:   &alM2,
+	}, []model.TitleName{{Name: "Anime Movie 2", Language: "en", IsPrimary: true}})
+
+	// 4. Conflicting AniList ID on series sharing ONLY name+year -> never unioned.
+	var alS1, alS2 int64 = 401, 402
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2022,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		AniListID:   &alS1,
+	}, []model.TitleName{{Name: "Same Name Show", Language: "en", IsPrimary: true}})
+	_ = testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2022,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		AniListID:   &alS2,
+	}, []model.TitleName{{Name: "Same Name Show", Language: "en", IsPrimary: true}})
+
+	// 5. Split-season anime series sharing IMDb with distinct AniList IDs MUST still group.
+	splitIMDB := "tt3000003"
+	var alSplit1, alSplit2 int64 = 501, 502
+	sRoot := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2023,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &splitIMDB,
+		AniListID:   &alSplit1,
+	}, []model.TitleName{{Name: "Split Anime", Language: "en", IsPrimary: true}})
+	sSequel := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2024,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		IMDBID:      &splitIMDB,
+		AniListID:   &alSplit2,
+	}, []model.TitleName{{Name: "Split Anime S2", Language: "en", IsPrimary: true}})
+
+	groups, err := repo.DuplicateGroups()
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	assert.Equal(t, []int64{sRoot, sSequel}, titleIDs(groups[0].Titles))
+	assert.Equal(t, "imdb:"+splitIMDB, groups[0].SharedID)
+}
+
 func titleIDs(titles []model.Title) []int64 {
 	ids := make([]int64, len(titles))
 	for i, t := range titles {
