@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/Soviann/trackarr/internal/cache"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
@@ -89,26 +91,27 @@ type TaskHandlerFunc func(ctx context.Context, task model.Task, logger *slog.Log
 
 // TaskQueueWorker processes retryable tasks from the queue.
 type TaskQueueWorker struct {
-	log         *slog.Logger
-	tasks       *repository.TaskRepository
-	titles      *repository.TitleRepository
-	wrappedRepo *repository.WrappedRepository
-	statsRepo   *repository.StatsRepository
-	pipeline    *matching.Pipeline
-	tmdb        *matching.TMDBClient
-	anilist     *matching.AniListClient
-	push        PushNotifier
-	settings    *repository.SettingRepository
-	dataDir     string
-	limiter     *APILimiter
-	pausedUntil time.Time
-	titleSvc    *TitleService
-	writeDB     *sql.DB
-	anilistPush AniListPusher   // optional — configured via SetAniListPush when an AniList client is wired
-	covers      *CoverService   // optional — configured via SetCovers; drives accent extraction after every cover save
-	shutdownWG  *sync.WaitGroup // optional — joined on shutdown so the worker loop can finish its poll
-	arrSvc      *ArrService     // optional — configured via SetArrService
-	handlers    map[model.TaskType]TaskHandlerFunc
+	log           *slog.Logger
+	tasks         *repository.TaskRepository
+	titles        *repository.TitleRepository
+	wrappedRepo   *repository.WrappedRepository
+	statsRepo     *repository.StatsRepository
+	pipeline      *matching.Pipeline
+	tmdb          *matching.TMDBClient
+	anilist       *matching.AniListClient
+	push          PushNotifier
+	settings      *repository.SettingRepository
+	dataDir       string
+	limiter       *APILimiter
+	pausedUntil   time.Time
+	titleSvc      *TitleService
+	writeDB       *sql.DB
+	anilistPush   AniListPusher   // optional — configured via SetAniListPush when an AniList client is wired
+	covers        *CoverService   // optional — configured via SetCovers; drives accent extraction after every cover save
+	shutdownWG    *sync.WaitGroup // optional — joined on shutdown so the worker loop can finish its poll
+	arrSvc        *ArrService     // optional — configured via SetArrService
+	jellyfinCache *cache.Cache    // shared short-TTL Jellyfin item cache for consecutive rating pushes
+	handlers      map[model.TaskType]TaskHandlerFunc
 }
 
 func NewTaskQueueWorker(
@@ -124,21 +127,22 @@ func NewTaskQueueWorker(
 	writeDB *sql.DB,
 ) *TaskQueueWorker {
 	w := &TaskQueueWorker{
-		log:         slog.With("worker", "taskqueue"),
-		tasks:       tasks,
-		titles:      titles,
-		wrappedRepo: repository.NewWrappedRepository(writeDB),
-		statsRepo:   repository.NewStatsRepository(writeDB),
-		pipeline:    pipeline,
-		tmdb:        tmdb,
-		anilist:     anilist,
-		push:        push,
-		settings:    settings,
-		dataDir:     dataDir,
-		limiter:     NewAPILimiter(2, 1),
-		titleSvc:    titleSvc,
-		writeDB:     writeDB,
-		handlers:    make(map[model.TaskType]TaskHandlerFunc),
+		log:           slog.With("worker", "taskqueue"),
+		tasks:         tasks,
+		titles:        titles,
+		wrappedRepo:   repository.NewWrappedRepository(writeDB),
+		statsRepo:     repository.NewStatsRepository(writeDB),
+		pipeline:      pipeline,
+		tmdb:          tmdb,
+		anilist:       anilist,
+		push:          push,
+		settings:      settings,
+		dataDir:       dataDir,
+		limiter:       NewAPILimiter(2, 1),
+		titleSvc:      titleSvc,
+		writeDB:       writeDB,
+		jellyfinCache: cache.New(cache.DefaultMaxEntries, cache.DefaultTTL),
+		handlers:      make(map[model.TaskType]TaskHandlerFunc),
 	}
 	w.registerBuiltinHandlers()
 	return w
@@ -239,6 +243,14 @@ func (w *TaskQueueWorker) SetArrService(arrSvc *ArrService) {
 		return
 	}
 	w.arrSvc = arrSvc
+}
+
+// SetJellyfinCache replaces the shared short-TTL Jellyfin item cache used by rating push tasks.
+func (w *TaskQueueWorker) SetJellyfinCache(c *cache.Cache) {
+	if w == nil || c == nil {
+		return
+	}
+	w.jellyfinCache = c
 }
 
 // Start launches the worker loop. It polls for due tasks every 30 seconds.
@@ -768,9 +780,12 @@ func (w *TaskQueueWorker) handleJellyfinRatingPush(ctx context.Context, task mod
 	}
 
 	sr := repository.NewSettingRepository(w.writeDB)
-	baseURL, _ := sr.Get("jellyfin_url")
-	apiKey, _ := sr.Get("jellyfin_api_key")
-	userID, _ := sr.Get("jellyfin_user_id")
+	baseURL, _ := sr.Get(repository.SettingKeyJellyfinURL)
+	apiKey, _ := sr.Get(repository.SettingKeyJellyfinAPIKey)
+	userID, _ := sr.Get(repository.SettingKeyJellyfinUserID)
+	baseURL = strings.TrimSpace(baseURL)
+	apiKey = strings.TrimSpace(apiKey)
+	userID = strings.TrimSpace(userID)
 	if baseURL == "" || apiKey == "" || userID == "" {
 		return nil
 	}
@@ -780,5 +795,7 @@ func (w *TaskQueueWorker) handleJellyfinRatingPush(ctx context.Context, task mod
 		APIKey:  apiKey,
 		UserID:  userID,
 	}, logger)
+	syncSvc.SetAPILimiter(w.limiter)
+	syncSvc.SetCache(w.jellyfinCache)
 	return syncSvc.SyncSingleTitle(ctx, payload.TitleID)
 }

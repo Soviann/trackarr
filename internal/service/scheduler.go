@@ -37,19 +37,25 @@ type JellyfinMovieSyncer interface {
 	SyncUnwatchedMovies(ctx context.Context) (JellyfinMovieSyncSummary, error)
 }
 
+// JellyfinMediaSyncer defines the generalized unwatched Jellyfin media (movies and series) sync method.
+type JellyfinMediaSyncer interface {
+	SyncUnwatchedMedia(ctx context.Context) (JellyfinMovieSyncSummary, error)
+}
+
 // Scheduler orchestrates periodic background jobs (daily metadata refresh,
 // periodic missing cover fetch, weekly unused cover cleanup, and annual wrapped checks).
 type Scheduler struct {
-	writeDB           *sql.DB
-	syncSvc           MetadataSyncer
-	creditsCatchUpper ExtendedCreditsCatchUpper
-	covers            CoverSyncer
-	statsRepo         *repository.StatsRepository
-	wrappedRepo       *repository.WrappedRepository
-	backupSvc         *BackupService
-	jellyfinSyncer    JellyfinMovieSyncer
-	dataDir           string
-	shutdownWG        *sync.WaitGroup
+	writeDB             *sql.DB
+	syncSvc             MetadataSyncer
+	creditsCatchUpper   ExtendedCreditsCatchUpper
+	covers              CoverSyncer
+	statsRepo           *repository.StatsRepository
+	wrappedRepo         *repository.WrappedRepository
+	backupSvc           *BackupService
+	jellyfinSyncer      JellyfinMovieSyncer
+	jellyfinMediaSyncer JellyfinMediaSyncer
+	dataDir             string
+	shutdownWG          *sync.WaitGroup
 }
 
 // SetBackupService configures automated daily SQLite + JSON backups in <dataDir>/backups.
@@ -62,11 +68,30 @@ func (s *Scheduler) SetBackupService(backupSvc *BackupService, dataDir string) {
 }
 
 // SetJellyfinMovieSyncer configures periodic unwatched movie synchronization from Jellyfin.
+// If syncer also implements JellyfinMediaSyncer, unwatched series are synced as well.
 func (s *Scheduler) SetJellyfinMovieSyncer(syncer JellyfinMovieSyncer) {
 	if s == nil {
 		return
 	}
 	s.jellyfinSyncer = syncer
+	if ms, ok := syncer.(JellyfinMediaSyncer); ok {
+		s.jellyfinMediaSyncer = ms
+	} else {
+		s.jellyfinMediaSyncer = nil
+	}
+}
+
+// SetJellyfinMediaSyncer configures periodic unwatched movie and series synchronization from Jellyfin.
+func (s *Scheduler) SetJellyfinMediaSyncer(syncer JellyfinMediaSyncer) {
+	if s == nil {
+		return
+	}
+	s.jellyfinMediaSyncer = syncer
+	if ms, ok := syncer.(JellyfinMovieSyncer); ok {
+		s.jellyfinSyncer = ms
+	} else {
+		s.jellyfinSyncer = nil
+	}
 }
 
 // SetExtendedCreditsCatchUpper configures incremental extended credits backfill.
@@ -277,16 +302,27 @@ func (s *Scheduler) catchUpExtendedCredits(ctx context.Context) {
 }
 
 func (s *Scheduler) syncJellyfinMovies(ctx context.Context) {
-	if s == nil || s.jellyfinSyncer == nil {
+	if s == nil {
 		return
 	}
-	summary, err := s.jellyfinSyncer.SyncUnwatchedMovies(ctx)
+	var (
+		summary JellyfinMovieSyncSummary
+		err     error
+	)
+	switch {
+	case s.jellyfinMediaSyncer != nil:
+		summary, err = s.jellyfinMediaSyncer.SyncUnwatchedMedia(ctx)
+	case s.jellyfinSyncer != nil:
+		summary, err = s.jellyfinSyncer.SyncUnwatchedMovies(ctx)
+	default:
+		return
+	}
 	if err != nil {
-		log.Printf("scheduler: jellyfin unwatched movie sync failed: %v", err)
+		log.Printf("scheduler: jellyfin unwatched sync failed: %v", err)
 		return
 	}
 	if summary.Created > 0 || summary.Errors > 0 {
-		log.Printf("scheduler: jellyfin unwatched movie sync completed (fetched=%d unwatched=%d created=%d skipped=%d errors=%d)",
+		log.Printf("scheduler: jellyfin unwatched sync completed (fetched=%d unwatched=%d created=%d skipped=%d errors=%d)",
 			summary.Fetched, summary.Unwatched, summary.Created, summary.Skipped, summary.Errors)
 	}
 }

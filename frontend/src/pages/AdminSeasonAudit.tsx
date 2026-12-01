@@ -1,17 +1,48 @@
 import { useState } from 'preact/hooks'
+import clsx from 'clsx'
 import { useApi } from '../hooks/useApi'
 import { apiFetch } from '../api'
-import { useTranslation } from '../i18n'
+import { useTranslation, type TranslationKey } from '../i18n'
 import { AdminHeader } from '../components/AdminHeader'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
 import { CoverImage } from '../components/CoverImage'
 import { BottomSheet } from '../components/BottomSheet'
-import type { SeasonAuditProposal } from '../types'
+import type { MatchStatus, SeasonAuditProposal, TitleType } from '../types'
 import s from './AdminSeasonAudit.module.css'
 
 interface SeasonAuditResponse {
   proposals: SeasonAuditProposal[]
+}
+
+function isDirectMerge(p: SeasonAuditProposal): boolean {
+  return p.merge_mode === 'direct' || p.title_type === 'movie'
+}
+
+function requiresManualSeason(p: SeasonAuditProposal): boolean {
+  return !isDirectMerge(p) && p.season_number <= 0
+}
+
+function matchStatusLabelKey(status: MatchStatus): TranslationKey {
+  switch (status) {
+    case 'confirmed':
+      return 'seasonAudit.matchConfirmed'
+    case 'pending_review':
+      return 'seasonAudit.matchPendingReview'
+    case 'unconfirmed':
+      return 'seasonAudit.matchUnconfirmed'
+  }
+}
+
+function matchStatusBadgeClass(status: MatchStatus): string {
+  switch (status) {
+    case 'confirmed':
+      return s.matchBadgeConfirmed
+    case 'pending_review':
+      return s.matchBadgePending
+    case 'unconfirmed':
+      return s.matchBadgeUnconfirmed
+  }
 }
 
 export function AdminSeasonAudit({ path }: { path?: string }) {
@@ -22,17 +53,29 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
   const [isMergingSingle, setIsMergingSingle] = useState(false)
   const [singleMergeError, setSingleMergeError] = useState<string | null>(null)
 
-  const [busyDismissId, setBusyDismissId] = useState<number | null>(null)
+  const [busyDirectKey, setBusyDirectKey] = useState<string | null>(null)
+  const [busyDismissKey, setBusyDismissKey] = useState<string | null>(null)
   const [busyAll, setBusyAll] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmMergeAllOpen, setConfirmMergeAllOpen] = useState(false)
 
   const proposals = data?.proposals ?? []
-  const hasAmbiguous = proposals.some((p) => p.season_number <= 0)
+  const hasAmbiguous = proposals.some(requiresManualSeason)
+
+  const formatEntityMeta = (year: number, seasonsCount: number, isMovie: boolean): string | null => {
+    if (isMovie) {
+      return year > 0 ? String(year) : null
+    }
+    const seasonLabel =
+      seasonsCount === 1
+        ? t('seasonAudit.seasonCount', { count: '1' })
+        : t('seasonAudit.seasonCountPlural', { count: String(seasonsCount) })
+    return year > 0 ? `${year} • ${seasonLabel}` : seasonLabel
+  }
 
   const openMergeDrawer = (p: SeasonAuditProposal) => {
     setSelectedProposal(p)
-    setSeasonNumberInput(p.season_number > 0 ? p.season_number : (p.target_seasons_count + 1))
+    setSeasonNumberInput(p.season_number > 0 ? p.season_number : p.target_seasons_count + 1)
     setSingleMergeError(null)
   }
 
@@ -40,6 +83,27 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
     if (isMergingSingle) return
     setSelectedProposal(null)
     setSingleMergeError(null)
+  }
+
+  const handleDirectMerge = async (p: SeasonAuditProposal) => {
+    const key = `${p.source_title_id}-${p.target_title_id}`
+    setBusyDirectKey(key)
+    setActionError(null)
+    try {
+      await apiFetch('/admin/season-audit/accept', {
+        method: 'POST',
+        body: JSON.stringify({
+          source_title_id: p.source_title_id,
+          target_title_id: p.target_title_id,
+          season_number: 0,
+        }),
+      })
+      mutate()
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusyDirectKey(null)
+    }
   }
 
   const handleSingleMerge = async () => {
@@ -58,14 +122,15 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
       setSelectedProposal(null)
       mutate()
     } catch (e) {
-      setSingleMergeError(String(e))
+      setSingleMergeError(e instanceof Error ? e.message : String(e))
     } finally {
       setIsMergingSingle(false)
     }
   }
 
   const dismiss = async (p: SeasonAuditProposal) => {
-    setBusyDismissId(p.source_title_id)
+    const key = `${p.source_title_id}-${p.target_title_id}`
+    setBusyDismissKey(key)
     setActionError(null)
     try {
       await apiFetch('/admin/season-audit/dismiss', {
@@ -74,9 +139,9 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
       })
       mutate()
     } catch (e) {
-      setActionError(String(e))
+      setActionError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusyDismissId(null)
+      setBusyDismissKey(null)
     }
   }
 
@@ -92,17 +157,19 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
           body: JSON.stringify({
             source_title_id: p.source_title_id,
             target_title_id: p.target_title_id,
-            season_number: p.season_number,
+            season_number: isDirectMerge(p) ? 0 : p.season_number,
           }),
         })
       }
       mutate()
     } catch (e) {
-      setActionError(String(e))
+      setActionError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusyAll(false)
     }
   }
+
+  const isAnyCardBusy = busyDirectKey !== null || busyDismissKey !== null
 
   return (
     <div className={s.page}>
@@ -111,7 +178,7 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
           type="button"
           className={s.scanBtn}
           onClick={() => mutate()}
-          disabled={loading || busyAll || busyDismissId !== null}
+          disabled={loading || busyAll || isAnyCardBusy}
         >
           {t('seasonAudit.rescan')}
         </button>
@@ -136,7 +203,7 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
                   type="button"
                   className={s.acceptAllBtn}
                   onClick={() => setConfirmMergeAllOpen(true)}
-                  disabled={busyAll || busyDismissId !== null || hasAmbiguous}
+                  disabled={busyAll || isAnyCardBusy || hasAmbiguous}
                   title={hasAmbiguous ? t('seasonAudit.ambiguousNotice') : undefined}
                 >
                   {t('seasonAudit.mergeAll', { count: String(proposals.length) })}
@@ -152,14 +219,26 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
 
           <section className={s.section}>
             {proposals.map((p) => {
-              const isSuggested = p.season_number > 0
-              const isThisBusy = busyDismissId === p.source_title_id
+              const titleType: TitleType = p.title_type ?? 'series'
+              const isMovie = titleType === 'movie'
+              const isDirect = isDirectMerge(p)
+              const isSuggested = !isDirect && p.season_number > 0
+              const cardKey = `${p.source_title_id}-${p.target_title_id}`
+              const isThisMerging = busyDirectKey === cardKey
+              const isThisDismissing = busyDismissKey === cardKey
+              const isThisBusy = isThisMerging || isThisDismissing
+              const sourceMeta = formatEntityMeta(p.source_year, p.source_seasons_count, isMovie)
+              const targetMeta = formatEntityMeta(p.target_year, p.target_seasons_count, isMovie)
 
               return (
-                <div key={`${p.source_title_id}-${p.target_title_id}`} className={s.card}>
+                <div key={cardKey} className={s.card}>
                   <div className={s.cardHeader}>
                     {p.shared_id && <div className={s.sharedIdChip}>{p.shared_id}</div>}
-                    {isSuggested ? (
+                    {isDirect ? (
+                      <span className={s.seasonBadgeDirect}>
+                        {t('seasonAudit.badgeDirect')}
+                      </span>
+                    ) : isSuggested ? (
                       <span className={s.seasonBadgeSuggested}>
                         {t('seasonAudit.badgeSuggested', { num: String(p.season_number) })}
                       </span>
@@ -174,19 +253,24 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
                     <div className={s.entitySide}>
                       <CoverImage
                         coverUrl={p.source_cover_url}
-                        type="series"
+                        type={titleType}
                         className={s.poster}
                         alt={p.source_name}
                       />
                       <div className={s.entityInfo}>
                         <span className={s.entityLabel}>{t('seasonAudit.sourceLabel')}</span>
+                        <div className={s.entityBadges}>
+                          <span className={clsx(s.metaBadge, isMovie ? s.typeBadgeMovie : s.typeBadgeSeries)}>
+                            {isMovie ? t('common.movie') : t('common.series')}
+                          </span>
+                          {p.source_match_status && (
+                            <span className={clsx(s.metaBadge, matchStatusBadgeClass(p.source_match_status))}>
+                              {t(matchStatusLabelKey(p.source_match_status))}
+                            </span>
+                          )}
+                        </div>
                         <strong className={s.entityTitle}>{p.source_name}</strong>
-                        <span className={s.entityMeta}>
-                          {p.source_year ? `${p.source_year} • ` : ''}
-                          {p.source_seasons_count === 1
-                            ? t('seasonAudit.seasonCount', { count: '1' })
-                            : t('seasonAudit.seasonCountPlural', { count: String(p.source_seasons_count) })}
-                        </span>
+                        {sourceMeta && <span className={s.entityMeta}>{sourceMeta}</span>}
                       </div>
                     </div>
 
@@ -208,39 +292,55 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
                     <div className={s.entitySide}>
                       <CoverImage
                         coverUrl={p.target_cover_url}
-                        type="series"
+                        type={titleType}
                         className={s.poster}
                         alt={p.target_name}
                       />
                       <div className={s.entityInfo}>
                         <span className={s.entityLabel}>{t('seasonAudit.targetLabel')}</span>
+                        <div className={s.entityBadges}>
+                          <span className={clsx(s.metaBadge, isMovie ? s.typeBadgeMovie : s.typeBadgeSeries)}>
+                            {isMovie ? t('common.movie') : t('common.series')}
+                          </span>
+                          {p.target_match_status && (
+                            <span className={clsx(s.metaBadge, matchStatusBadgeClass(p.target_match_status))}>
+                              {t(matchStatusLabelKey(p.target_match_status))}
+                            </span>
+                          )}
+                        </div>
                         <strong className={s.entityTitle}>{p.target_name}</strong>
-                        <span className={s.entityMeta}>
-                          {p.target_year ? `${p.target_year} • ` : ''}
-                          {p.target_seasons_count === 1
-                            ? t('seasonAudit.seasonCount', { count: '1' })
-                            : t('seasonAudit.seasonCountPlural', { count: String(p.target_seasons_count) })}
-                        </span>
+                        {targetMeta && <span className={s.entityMeta}>{targetMeta}</span>}
                       </div>
                     </div>
                   </div>
 
                   <div className={s.cardActions}>
-                    <button
-                      type="button"
-                      className={s.acceptBtn}
-                      onClick={() => openMergeDrawer(p)}
-                      disabled={isThisBusy || busyAll}
-                    >
-                      {t('seasonAudit.btnMerge')}
-                    </button>
+                    {isDirect ? (
+                      <button
+                        type="button"
+                        className={s.acceptBtn}
+                        onClick={() => void handleDirectMerge(p)}
+                        disabled={isThisBusy || busyAll}
+                      >
+                        {isThisMerging ? t('common.working') : t('seasonAudit.btnMergeDirect')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={s.acceptBtn}
+                        onClick={() => openMergeDrawer(p)}
+                        disabled={isThisBusy || busyAll}
+                      >
+                        {t('seasonAudit.btnMerge')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={s.dismissBtn}
-                      onClick={() => dismiss(p)}
+                      onClick={() => void dismiss(p)}
                       disabled={isThisBusy || busyAll}
                     >
-                      {isThisBusy ? t('common.loading') : t('seasonAudit.btnDismiss')}
+                      {isThisDismissing ? t('common.loading') : t('seasonAudit.btnDismiss')}
                     </button>
                   </div>
                 </div>
@@ -293,7 +393,7 @@ export function AdminSeasonAudit({ path }: { path?: string }) {
               <button
                 type="button"
                 className={s.confirmBtn}
-                onClick={handleSingleMerge}
+                onClick={() => void handleSingleMerge()}
                 disabled={isMergingSingle || seasonNumberInput < 1}
               >
                 {isMergingSingle ? t('common.loading') : t('seasonAudit.confirmBtn')}

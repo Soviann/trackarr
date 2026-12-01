@@ -49,7 +49,7 @@
 
 .acceptAllBtn {
   background: var(--accent);
-  color: #000;
+  color: var(--accent-fg);
   border: none;
   padding: 8px 18px;
   border-radius: var(--radius-button);
@@ -140,6 +140,16 @@
   border-radius: 4px;
 }
 
+.seasonBadgeDirect {
+  background: rgba(6, 182, 212, 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(6, 182, 212, 0.3);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
 .cardComparison {
   display: flex;
   align-items: center;
@@ -207,6 +217,58 @@
   color: var(--ink-dim);
 }
 
+.entityBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.metaBadge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--border);
+  background: var(--bg-elev2);
+  color: var(--ink-dim);
+}
+
+.typeBadgeMovie {
+  background: rgba(6, 182, 212, 0.12);
+  border-color: rgba(6, 182, 212, 0.28);
+  color: var(--accent);
+}
+
+.typeBadgeSeries {
+  background: var(--bg-elev2);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.matchBadgeConfirmed {
+  background: rgba(76, 175, 80, 0.14);
+  border-color: rgba(76, 175, 80, 0.3);
+  color: var(--status-ok);
+}
+
+.matchBadgePending {
+  background: rgba(232, 169, 37, 0.14);
+  border-color: rgba(232, 169, 37, 0.3);
+  color: var(--status-warn);
+}
+
+.matchBadgeUnconfirmed {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: var(--status-crit);
+}
+
 .diffConnector {
   display: flex;
   align-items: center;
@@ -272,7 +334,7 @@
 
 .acceptBtn {
   background: var(--accent);
-  color: #000;
+  color: var(--accent-fg);
 }
 
 .acceptBtn:hover:not(:disabled) {
@@ -375,7 +437,7 @@
 .confirmBtn {
   background: var(--accent);
   border: none;
-  color: #000;
+  color: var(--accent-fg);
 }
 
 .confirmBtn:hover:not(:disabled) {

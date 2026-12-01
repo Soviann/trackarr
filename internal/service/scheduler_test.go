@@ -76,6 +76,7 @@ func TestScheduler_NilSafe(t *testing.T) {
 	var s *Scheduler
 	s.SetShutdownWG(&sync.WaitGroup{})
 	s.SetJellyfinMovieSyncer(nil)
+	s.SetJellyfinMediaSyncer(nil)
 	s.SetExtendedCreditsCatchUpper(nil)
 	s.Start(context.Background(), time.Second)
 	s.syncJellyfinMovies(context.Background())
@@ -307,6 +308,78 @@ func TestScheduler_JellyfinMovieSync(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, model.TitleStatusPlanToWatch, title.Status)
 		assert.NotNil(t, title.DownloadedAt)
+	})
+
+	t.Run("SetJellyfinMediaSyncer syncs both unwatched movies and series before RefreshTitles without running catchup", func(t *testing.T) {
+		db := setupSchedulerTestDB(t)
+		var queries []string
+		var order []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			queries = append(queries, r.URL.RawQuery)
+			order = append(order, "jellyfin")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Items": []map[string]any{
+					{
+						"Id": "jf-m1", "Name": "Dune", "Type": "Movie", "ProductionYear": 2021,
+						"ProviderIds": map[string]string{"Tmdb": "438631"},
+					},
+					{
+						"Id": "jf-s1", "Name": "Severance", "Type": "Series", "ProductionYear": 2022,
+						"ProviderIds": map[string]string{"Tmdb": "95396"},
+					},
+					{
+						"Id": "jf-w-m", "Name": "Watched Movie", "Type": "Movie", "ProductionYear": 2020,
+						"ProviderIds": map[string]string{"Tmdb": "999111"},
+						"UserData":    map[string]any{"Played": true},
+					},
+				},
+			})
+		}))
+		defer server.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinURL, server.URL)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinAPIKey, "sched-key")
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinUserID, "sched-user")
+
+		syncer := &fakeMetadataSyncer{
+			onRefresh: func() { order = append(order, "refresh") },
+		}
+		jfSvc := NewJellyfinSyncService(db, JellyfinSyncConfig{HTTPClient: server.Client()}, testutil.NopLogger())
+		jfSvc.SetAPILimiter(NewAPILimiter(10, 1))
+
+		sched := NewScheduler(db, syncer, nil, nil, nil)
+		sched.SetJellyfinMediaSyncer(jfSvc)
+
+		sched.runInitialPass(context.Background())
+		assert.Equal(t, []string{"jellyfin", "refresh"}, order)
+
+		order = nil
+		sched.runScheduledPass(context.Background())
+		assert.Equal(t, []string{"jellyfin", "refresh"}, order)
+
+		require.Len(t, queries, 2)
+		assert.Equal(t, "includeItemTypes=Movie,Series&recursive=true&fields=ProviderIds", queries[0])
+		assert.Equal(t, "includeItemTypes=Movie,Series&recursive=true&fields=ProviderIds", queries[1])
+
+		titleRepo := repository.NewTitleRepository(db)
+		movieType := model.TitleTypeMovie
+		duneTMDB := int64(438631)
+		movie, err := titleRepo.FindByExternalID(nil, &duneTMDB, nil, nil, nil, &movieType)
+		require.NoError(t, err)
+		assert.NotNil(t, movie.DownloadedAt)
+
+		seriesType := model.TitleTypeSeries
+		sevTMDB := int64(95396)
+		series, err := titleRepo.FindByExternalID(nil, &sevTMDB, nil, nil, nil, &seriesType)
+		require.NoError(t, err)
+		assert.Nil(t, series.DownloadedAt)
+		assert.Equal(t, model.TitleStatusPlanToWatch, series.Status)
+
+		// Played movie must NOT be touched by scheduler unwatched sync
+		watchedTMDB := int64(999111)
+		_, err = titleRepo.FindByExternalID(nil, &watchedTMDB, nil, nil, nil, &movieType)
+		assert.ErrorIs(t, err, sql.ErrNoRows)
 	})
 }
 

@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/Soviann/trackarr/internal/cache"
 	"github.com/Soviann/trackarr/internal/config"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
@@ -1621,4 +1624,224 @@ func TestTaskQueueWorker_NilCoversSafe(t *testing.T) {
 	t1, err := titles.GetByID(titleID)
 	require.NoError(t, err)
 	assert.NotNil(t, t1.CoverURL)
+}
+
+func TestProcessTask_JellyfinRatingPush_SharesCacheAndLimiter(t *testing.T) {
+	t.Run("consecutive tasks share item cache and catalog fallback cache", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		tasks := repository.NewTaskRepository(db)
+		titles := repository.NewTitleRepository(db)
+		settings := repository.NewSettingRepository(db)
+		titleSvc := service.NewTitleService(db, titles, tasks, nil)
+
+		var providerLookups atomic.Int32
+		var fullCatalogLookups atomic.Int32
+		var pushedRatings []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/Users/jf-user/Items" {
+				if anyProv := r.URL.Query().Get("AnyProviderIdEquals"); anyProv != "" {
+					providerLookups.Add(1)
+					if strings.Contains(anyProv, "tmdb.27205") {
+						w.Header().Set("Content-Type", "application/json")
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"Items": []map[string]any{{
+								"Id":          "jf-inception",
+								"Name":        "Inception",
+								"Type":        "Movie",
+								"ProviderIds": map[string]string{"Tmdb": "27205"},
+							}},
+						})
+						return
+					}
+					// Simulate unsupported direct provider lookup for other IDs to exercise shared catalog fallback cache
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				fullCatalogLookups.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{
+						{
+							"Id":          "jf-matrix",
+							"Name":        "The Matrix",
+							"Type":        "Movie",
+							"ProviderIds": map[string]string{"Tmdb": "603"},
+						},
+						{
+							"Id":          "jf-bb",
+							"Name":        "Breaking Bad",
+							"Type":        "Series",
+							"ProviderIds": map[string]string{"Tvdb": "81189"},
+						},
+					},
+				})
+				return
+			}
+			if r.Method == http.MethodPost {
+				pushedRatings = append(pushedRatings, r.URL.Path+"?"+r.URL.RawQuery)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
+
+		tx, err := db.Begin()
+		require.NoError(t, err)
+		sw := repository.NewSettingWriter(tx)
+		require.NoError(t, sw.Set(context.Background(), repository.SettingKeyJellyfinURL, server.URL))
+		require.NoError(t, sw.Set(context.Background(), repository.SettingKeyJellyfinAPIKey, "jf-key"))
+		require.NoError(t, sw.Set(context.Background(), repository.SettingKeyJellyfinUserID, "jf-user"))
+		require.NoError(t, tx.Commit())
+
+		r7, r8, r9 := 7, 8, 9
+		tmdbInception := int64(27205)
+		inceptionID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &r7, TMDBID: &tmdbInception,
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		tmdbMatrix := int64(603)
+		matrixID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 1999, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &r8, TMDBID: &tmdbMatrix,
+		}, []model.TitleName{{Name: "The Matrix", Language: "en", IsPrimary: true}})
+
+		tvdbBB := int64(81189)
+		bbID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeSeries, Year: 2008, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &r9, TVDBID: &tvdbBB,
+		}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
+
+		worker := service.NewTaskQueueWorker(tasks, titles, nil, nil, nil, service.NewNoopNotifier(), settings, t.TempDir(), titleSvc, db)
+		worker.SetAPILimiter(service.NewAPILimiter(100, 100))
+
+		// 1. Push Inception rating=7 (1 provider lookup + 1 POST)
+		p1, _ := json.Marshal(struct {
+			TitleID int64 `json:"title_id"`
+		}{TitleID: inceptionID})
+		testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, string(p1), nil)
+		queued, err := tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		worker.ProcessTask(context.Background(), queued[0])
+		assert.Equal(t, int32(1), providerLookups.Load())
+
+		// 2. Update Inception rating to 9 and push again -> hits shared worker cache (0 new GETs)
+		tx, err = db.Begin()
+		require.NoError(t, err)
+		require.NoError(t, repository.NewTitleWriter(tx).Update(context.Background(), inceptionID, repository.TitleUpdate{MyRating: &r9}))
+		require.NoError(t, tx.Commit())
+
+		testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, string(p1), nil)
+		queued, err = tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		worker.ProcessTask(context.Background(), queued[0])
+		assert.Equal(t, int32(1), providerLookups.Load(), "second push for same title must hit shared worker cache")
+
+		// 3. Push Matrix + Breaking Bad -> provider query returns 400, full catalog downloaded ONLY ONCE across both tasks
+		p2, _ := json.Marshal(struct {
+			TitleID int64 `json:"title_id"`
+		}{TitleID: matrixID})
+		p3, _ := json.Marshal(struct {
+			TitleID int64 `json:"title_id"`
+		}{TitleID: bbID})
+		testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, string(p2), nil)
+		testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, string(p3), nil)
+		queued, err = tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, queued, 2)
+		for _, task := range queued {
+			worker.ProcessTask(context.Background(), task)
+		}
+
+		assert.Equal(t, int32(1), fullCatalogLookups.Load(), "full catalog fallback must be shared across consecutive worker tasks")
+		assert.Equal(t, []string{
+			"/Users/jf-user/Items/jf-inception/Rating?rating=7&likes=true",
+			"/Users/jf-user/Items/jf-inception/Rating?rating=9&likes=true",
+			"/Users/jf-user/Items/jf-matrix/Rating?rating=8&likes=true",
+			"/Users/jf-user/Items/jf-bb/Rating?rating=9&likes=true",
+		}, pushedRatings)
+
+		pendingAfter, err := tasks.ListPending()
+		require.NoError(t, err)
+		assert.Empty(t, pendingAfter)
+	})
+
+	t.Run("injects APILimiter and handles invalid payload or unconfigured Jellyfin", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		tasks := repository.NewTaskRepository(db)
+		titles := repository.NewTitleRepository(db)
+		settings := repository.NewSettingRepository(db)
+		titleSvc := service.NewTitleService(db, titles, tasks, nil)
+
+		worker := service.NewTaskQueueWorker(tasks, titles, nil, nil, nil, service.NewNoopNotifier(), settings, t.TempDir(), titleSvc, db)
+		worker.SetJellyfinCache(cache.New(cache.DefaultMaxEntries, time.Minute))
+
+		// Invalid JSON payload -> fails task
+		badTaskID := testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, "{not-json", nil)
+		queued, err := tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		worker.ProcessTask(context.Background(), queued[0])
+		badTask, err := tasks.GetByID(badTaskID)
+		require.NoError(t, err)
+		require.NotNil(t, badTask.LastError)
+		assert.Contains(t, *badTask.LastError, "decode jellyfin_rating_push payload")
+		require.NoError(t, database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			return repository.NewTaskWriter(tx).Delete(context.Background(), badTaskID)
+		}))
+
+		// Unconfigured Jellyfin -> completes cleanly
+		r8 := 8
+		tmdb := int64(27205)
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2010, Status: model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed, MyRating: &r8, TMDBID: &tmdb,
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+		raw, _ := json.Marshal(struct {
+			TitleID int64 `json:"title_id"`
+		}{TitleID: titleID})
+		okTaskID := testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, string(raw), nil)
+		queued, err = tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		worker.ProcessTask(context.Background(), queued[0])
+		_, err = tasks.GetByID(okTaskID)
+		assert.Error(t, err, "task should complete and be deleted when Jellyfin is unconfigured")
+
+		// Configured Jellyfin + exhausted rate limiter with cancelled context -> fails with limiter error
+		var httpCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+		tx, err := db.Begin()
+		require.NoError(t, err)
+		sw := repository.NewSettingWriter(tx)
+		require.NoError(t, sw.Set(context.Background(), repository.SettingKeyJellyfinURL, server.URL))
+		require.NoError(t, sw.Set(context.Background(), repository.SettingKeyJellyfinAPIKey, "jf-key"))
+		require.NoError(t, sw.Set(context.Background(), repository.SettingKeyJellyfinUserID, "jf-user"))
+		require.NoError(t, tx.Commit())
+
+		limiter := service.NewAPILimiter(0.1, 1)
+		require.NoError(t, limiter.Wait(context.Background()))
+		worker.SetAPILimiter(limiter)
+
+		limitedTaskID := testutil.EnqueueTask(t, db, model.TaskTypeJellyfinRatingPush, string(raw), nil)
+		queued, err = tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+		defer cancel()
+		worker.ProcessTask(ctx, queued[0])
+
+		limitedTask, err := tasks.GetByID(limitedTaskID)
+		require.NoError(t, err)
+		require.NotNil(t, limitedTask.LastError)
+		assert.Contains(t, *limitedTask.LastError, "jellyfin rate limiter")
+		assert.Equal(t, int32(0), httpCalls.Load())
+	})
 }

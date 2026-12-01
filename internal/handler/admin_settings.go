@@ -590,8 +590,7 @@ func (h *AdminSettingsHandler) SyncJellyfinRatings(w http.ResponseWriter, r *htt
 	return nil
 }
 
-// SyncJellyfinMovies triggers an inbound sync of unwatched movies from Jellyfin.
-func (h *AdminSettingsHandler) SyncJellyfinMovies(w http.ResponseWriter, r *http.Request) error {
+func (h *AdminSettingsHandler) runJellyfinUnwatchedSync(w http.ResponseWriter, r *http.Request, includeSeries bool) error {
 	if h.writeDB == nil {
 		return httputil.InternalError("writeDB not configured", nil)
 	}
@@ -620,9 +619,74 @@ func (h *AdminSettingsHandler) SyncJellyfinMovies(w http.ResponseWriter, r *http
 		DryRun:  body.DryRun,
 	}, nil)
 
-	summary, err := syncSvc.SyncUnwatchedMovies(r.Context())
+	var (
+		summary service.JellyfinMovieSyncSummary
+		err     error
+	)
+	if includeSeries {
+		summary, err = syncSvc.SyncUnwatchedMedia(r.Context())
+		if err != nil {
+			return httputil.InternalError("Failed to sync unwatched media from Jellyfin", err)
+		}
+	} else {
+		summary, err = syncSvc.SyncUnwatchedMovies(r.Context())
+		if err != nil {
+			return httputil.InternalError("Failed to sync movies from Jellyfin", err)
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, summary)
+	return nil
+}
+
+// SyncJellyfinMovies triggers an inbound sync of unwatched movies from Jellyfin.
+func (h *AdminSettingsHandler) SyncJellyfinMovies(w http.ResponseWriter, r *http.Request) error {
+	return h.runJellyfinUnwatchedSync(w, r, false)
+}
+
+// SyncJellyfinUnwatched triggers an inbound sync of unwatched movies and series from Jellyfin.
+func (h *AdminSettingsHandler) SyncJellyfinUnwatched(w http.ResponseWriter, r *http.Request) error {
+	return h.runJellyfinUnwatchedSync(w, r, true)
+}
+
+// CatchupJellyfinWatched runs a manual catchup of already-watched Jellyfin movies and episodes.
+// Defaults dry_run to true when request body or dry_run field is omitted.
+func (h *AdminSettingsHandler) CatchupJellyfinWatched(w http.ResponseWriter, r *http.Request) error {
+	if h.writeDB == nil {
+		return httputil.InternalError("writeDB not configured", nil)
+	}
+
+	dryRun := true
+	var body struct {
+		DryRun *bool `json:"dry_run"`
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		if err := httputil.ReadJSON(r, &body, 4096); err != nil && !errors.Is(err, io.EOF) {
+			return httputil.BadRequest("Invalid JSON body")
+		}
+	}
+	if body.DryRun != nil {
+		dryRun = *body.DryRun
+	}
+
+	baseURL, apiKey, userID := h.resolveJellyfinConfig("", "", "")
+	baseURL = strings.TrimSpace(baseURL)
+	apiKey = strings.TrimSpace(apiKey)
+	userID = strings.TrimSpace(userID)
+	if baseURL == "" || apiKey == "" || userID == "" {
+		return httputil.BadRequest("Jellyfin URL, API Key, and User ID must be configured first")
+	}
+
+	syncSvc := service.NewJellyfinSyncService(h.writeDB, service.JellyfinSyncConfig{
+		BaseURL: baseURL,
+		APIKey:  apiKey,
+		UserID:  userID,
+		DryRun:  dryRun,
+	}, nil)
+
+	summary, err := syncSvc.CatchupWatchedMedia(r.Context())
 	if err != nil {
-		return httputil.InternalError("Failed to sync movies from Jellyfin", err)
+		return httputil.InternalError("Failed to catch up watched media from Jellyfin", err)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, summary)

@@ -13,7 +13,7 @@ Welcome to the **Trackarr User Guide**. This document explains how to navigate, 
 2. [Managing Titles & Episodes](#2-managing-titles--episodes)
 3. [Search, Live Discovery & Mobile Sharing](#3-search-live-discovery--mobile-sharing)
 4. [Match Review & Rematching](#4-match-review--rematching)
-5. [Season Audit & Title Merges](#5-season-audit--title-merges)
+5. [Duplicate & Season Audit & Title Merges](#5-duplicate--season-audit--title-merges)
 6. [Arr Stack (Radarr, Sonarr, Prowlarr)](#6-arr-stack-radarr-sonarr-prowlarr)
 7. [AniList Synchronization](#7-anilist-synchronization)
 8. [Comprehensive Q&A & Troubleshooting](#8-comprehensive-qa--troubleshooting)
@@ -201,9 +201,10 @@ Adding media to Trackarr is fast and versatile:
 2. **Direct URL & Identifier Paste**: Paste an IMDb (`https://imdb.com/title/tt...`), TMDB (`https://themoviedb.org/movie/...`), TVDB (`https://thetvdb.com/series/...`), or AniList (`https://anilist.co/anime/...`) link into the search bar to import the exact entry via the validation flow.
 3. **Native Mobile Share**: Trackarr registers as a Web Share Target on Android and iOS. Share a title link directly from your browser or streaming app into Trackarr.
 4. **Desktop Hotkeys**: Press `Cmd+K` / `Ctrl+K` or `/` from any page to focus search immediately.
-5. **Automatic Jellyfin Library Sync & `ItemAdded` Webhook**:
+5. **Automatic Jellyfin Library Sync, Watched Catchup & `ItemAdded` Webhook**:
    - **Real-Time Addition (`ItemAdded`)**: When **Item Added** is enabled in the Jellyfin Webhook plugin, newly added movies and TV series appear automatically in Trackarr under *Plan to Watch* (*À voir*)—with movies marked as available (`downloaded_at`) and without altering existing titles or watch history (`Episode` notifications are ignored).
-   - **Scheduled & Manual Unwatched Movie Sync**: Once Jellyfin API credentials (Server URL, API Key, User ID) are saved under **Admin ➔ Media Servers (`/admin/jellyfin`)**, Trackarr automatically checks Jellyfin on startup and every 24 hours for unwatched movies not yet in your collection, adding them as *Plan to Watch* (*À voir*). You can also trigger this sync on demand using the **Sync Unwatched Movies** button on `/admin/jellyfin`.
+   - **Scheduled & Manual Unwatched Media Sync**: Once Jellyfin API credentials (Server URL, API Key, User ID) are saved under **Admin ➔ Media Servers (`/admin/jellyfin`)**, Trackarr automatically checks Jellyfin on startup and every 24 hours for unwatched movies and TV series not yet in your collection, adding them as *Plan to Watch* (*À voir*). You can also trigger this sync on demand using **Sync Unwatched Media** on `/admin/jellyfin`.
+   - **Manual Watched-Media Catchup**: Click **Catch up Watched Media** on `/admin/jellyfin` to import movies and episodes already marked as watched in Jellyfin. Trackarr always runs a **Dry-Run Preview** first (`BottomSheet` displaying created/updated/skipped counts and an affected media sample) before applying changes on explicit confirmation—never duplicating watch events or overwriting your existing Trackarr ratings.
 
 > [!TIP]
 > **Fast-Track Mobile Addition Workflow**:
@@ -225,12 +226,15 @@ When Trackarr ingests a scrobble from Jellyfin/Plex or an imported title:
 
 ---
 
-## 5. Season Audit & Title Merges
+## 5. Duplicate & Season Audit & Title Merges
 
-Anime and split TV seasons frequently release under separate titles (e.g. *JoJo's Bizarre Adventure: Stone Ocean* or *Frieren Season 2*).
+Duplicate entries can appear across imports or unconfirmed matches (duplicate movies, duplicate series, or split anime/TV seasons such as *JoJo's Bizarre Adventure: Stone Ocean* or *Frieren Season 2*).
 
-- **Season Audit Tool (`/admin/season-audit`)**: Scans for titles sharing external IDs, pairs source strays with parent series, displays side-by-side poster comparisons, and suggests the correct destination season number. Merges and mass integrations are protected by `ConfirmationDrawer`.
-- **Manual Title Merge**: Open the title to discard ➔ **Actions ➔ More ➔ Merge** ➔ Search the destination parent title ➔ Choose destination season number. All episodes, watch timestamps, and ratings migrate seamlessly.
+- **Duplicate & Season Audit Tool (`/admin/season-audit`)**: Scans both **movies** and **series** across all match statuses (*Confirmed*, *Pending review*, *Unconfirmed*) using shared external IDs (`IMDb`, `TVDB`, `TMDB`, `AniList`) or accent-insensitive normalized title + release year. Displays side-by-side comparison cards with media type and match status badges:
+  - **Direct Merge**: Duplicate movies and non-split series duplicates merge directly in **1 click** without asking for a season number, preserving movie watch time, status, metadata, and watch history.
+  - **Split-Season Merge**: Split anime and multi-season entries suggest the target season number and open a season picker drawer (`BottomSheet`) when manual assignment is needed.
+  - **Dismiss & Merge All**: Dismiss false positives anytime, or use **Merge all** (guarded by `ConfirmationDrawer`, enabled whenever no split-season proposal requires manual season assignment).
+- **Manual Title Merge**: Open the title to discard ➔ **Actions ➔ More ➔ Merge** ➔ Search the destination parent title ➔ Choose destination season number (for split seasons). All episodes, watch timestamps, and ratings migrate seamlessly.
 
 ---
 
@@ -298,8 +302,9 @@ When AniList OAuth is connected:
 ### How do Jellyfin ratings sync with Trackarr?
 > **Answer**: Inbound ratings from Jellyfin are captured via the Jellyfin Webhook plugin configured with the `UserDataSaved` notification type and `"rating": "{{Rating}}"` in its JSON payload. Scores are clamped and normalized to Trackarr's 1–10 scale. To populate your Jellyfin library with ratings already saved in Trackarr, run `make jellyfin-sync-ratings` (supports dry-run mode via `DRY_RUN=1`) or use **Sync All Ratings to Jellyfin** in **Admin ➔ Media Servers (`/admin/jellyfin`)**.
 
-### How do unwatched Jellyfin movies and newly added media appear automatically in Trackarr?
-> **Answer**: Trackarr supports both real-time webhook additions and scheduled API sync:
+### How do unwatched and already-watched Jellyfin media appear in Trackarr?
+> **Answer**: Trackarr supports real-time webhook additions, scheduled unwatched sync, and manual watched catchup:
 > - **Webhook (`ItemAdded`)**: Check **Item Added** alongside **Playback Start**, **Playback Stop**, and **User Data Saved** in your Jellyfin Webhook destination. Newly added `Movie` and `Series` items are added to Trackarr as *Plan to Watch* (*À voir*) while `Episode` events and already-tracked titles are untouched.
-> - **Unwatched Movie Sync**: Configure your Jellyfin Server URL, API Key, and User ID in **Admin ➔ Media Servers (`/admin/jellyfin`)**. Trackarr automatically imports missing unwatched movies on startup and every 24 hours (or anytime you click **Sync Unwatched Movies**), never overwriting existing titles' watch status, ratings, or history.
+> - **Unwatched Media Sync**: Configure your Jellyfin Server URL, API Key, and User ID in **Admin ➔ Media Servers (`/admin/jellyfin`)**. Trackarr automatically imports missing unwatched movies and TV series on startup and every 24 hours (or anytime you click **Sync Unwatched Media**), never overwriting existing titles' watch status, ratings, or history.
+> - **Manual Watched Catchup**: To import movies and episodes already marked watched in Jellyfin, click **Catch up Watched Media** on `/admin/jellyfin`. Trackarr first shows a mandatory dry-run preview (`BottomSheet`) before writing anything, never duplicates watch events on repeat runs, and preserves your existing Trackarr ratings.
 

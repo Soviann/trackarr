@@ -1608,6 +1608,264 @@ func TestTitleRepository_Merge_NewestResolvedBySeasonNumber(t *testing.T) {
 	assert.Equal(t, model.TitleStatusWatching, got.Status)
 }
 
+func TestTitleRepository_Merge_MoviePreservesWatchMinutesAndNoSeasons(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewTitleRepository(db)
+
+	t.Run("preserves source watch_events and runtime watch minutes without creating seasons", func(t *testing.T) {
+		runtime := 120
+		destID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2010,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+			Runtime:     &runtime,
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+
+		sourceID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2010,
+			Status:            model.TitleStatusCompleted,
+			MatchStatus:       model.MatchStatusUnconfirmed,
+			Runtime:           &runtime,
+			TotalWatchMinutes: 120,
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+		_, err := db.Exec(`INSERT INTO watch_events (title_id, source, created_at) VALUES (?, 'jellyfin', '2026-01-10 20:00:00')`, sourceID)
+		require.NoError(t, err)
+
+		testutil.MergeTitles(t, db, destID, sourceID, 0)
+
+		got, err := repo.GetByID(destID)
+		require.NoError(t, err)
+		assert.Equal(t, model.TitleStatusCompleted, got.Status)
+		assert.Equal(t, 120, got.TotalWatchMinutes)
+		assert.Equal(t, 1, got.WatchCount)
+
+		var seasonCount int
+		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM seasons WHERE title_id = ?`, destID).Scan(&seasonCount))
+		assert.Equal(t, 0, seasonCount, "movie merge must never create season rows")
+	})
+
+	t.Run("preserves legacy total_watch_minutes when watch_events or runtime are absent", func(t *testing.T) {
+		destID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2014,
+			Status:            model.TitleStatusCompleted,
+			MatchStatus:       model.MatchStatusConfirmed,
+			TotalWatchMinutes: 169,
+		}, []model.TitleName{{Name: "Interstellar", Language: "en", IsPrimary: true}})
+
+		sourceID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2014,
+			Status:            model.TitleStatusPlanToWatch,
+			MatchStatus:       model.MatchStatusUnconfirmed,
+			TotalWatchMinutes: 0,
+		}, []model.TitleName{{Name: "Interstellar", Language: "en", IsPrimary: true}})
+
+		testutil.MergeTitles(t, db, destID, sourceID, 0)
+
+		got, err := repo.GetByID(destID)
+		require.NoError(t, err)
+		assert.Equal(t, 169, got.TotalWatchMinutes)
+	})
+
+	t.Run("uses max of combined watch_event minutes and stored totals", func(t *testing.T) {
+		runtime := 95
+		destID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2015,
+			Status:            model.TitleStatusCompleted,
+			MatchStatus:       model.MatchStatusConfirmed,
+			Runtime:           &runtime,
+			TotalWatchMinutes: 95,
+		}, []model.TitleName{{Name: "Movie Rewatched", Language: "en", IsPrimary: true}})
+		_, err := db.Exec(`INSERT INTO watch_events (title_id, source, created_at) VALUES (?, 'manual', '2025-01-01 20:00:00')`, destID)
+		require.NoError(t, err)
+
+		sourceID := testutil.CreateTitle(t, db, &model.Title{
+			Type:              model.TitleTypeMovie,
+			Year:              2015,
+			Status:            model.TitleStatusCompleted,
+			MatchStatus:       model.MatchStatusUnconfirmed,
+			Runtime:           &runtime,
+			TotalWatchMinutes: 95,
+		}, []model.TitleName{{Name: "Movie Rewatched", Language: "en", IsPrimary: true}})
+		_, err = db.Exec(`INSERT INTO watch_events (title_id, source, created_at) VALUES (?, 'jellyfin', '2026-01-01 20:00:00')`, sourceID)
+		require.NoError(t, err)
+
+		testutil.MergeTitles(t, db, destID, sourceID, 0)
+
+		got, err := repo.GetByID(destID)
+		require.NoError(t, err)
+		assert.Equal(t, 2, got.WatchCount)
+		assert.Equal(t, 190, got.TotalWatchMinutes)
+	})
+}
+
+func TestTitleRepository_Merge_MovieStatusReconciliation(t *testing.T) {
+	cases := []struct {
+		name string
+		dest model.TitleStatus
+		src  model.TitleStatus
+		want model.TitleStatus
+	}{
+		{"completed beats dropped", model.TitleStatusDropped, model.TitleStatusCompleted, model.TitleStatusCompleted},
+		{"completed beats plan_to_watch", model.TitleStatusCompleted, model.TitleStatusPlanToWatch, model.TitleStatusCompleted},
+		{"dropped beats watching", model.TitleStatusWatching, model.TitleStatusDropped, model.TitleStatusDropped},
+		{"watching beats plan_to_watch", model.TitleStatusPlanToWatch, model.TitleStatusWatching, model.TitleStatusWatching},
+		{"both plan_to_watch stays plan_to_watch", model.TitleStatusPlanToWatch, model.TitleStatusPlanToWatch, model.TitleStatusPlanToWatch},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTestDB(t)
+			repo := repository.NewTitleRepository(db)
+
+			destID := testutil.CreateTitle(t, db, &model.Title{
+				Type:        model.TitleTypeMovie,
+				Year:        2020,
+				Status:      tc.dest,
+				MatchStatus: model.MatchStatusConfirmed,
+			}, []model.TitleName{{Name: "Movie", Language: "en", IsPrimary: true}})
+			srcID := testutil.CreateTitle(t, db, &model.Title{
+				Type:        model.TitleTypeMovie,
+				Year:        2020,
+				Status:      tc.src,
+				MatchStatus: model.MatchStatusUnconfirmed,
+			}, []model.TitleName{{Name: "Movie", Language: "en", IsPrimary: true}})
+
+			testutil.MergeTitles(t, db, destID, srcID, 0)
+
+			got, err := repo.GetByID(destID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Status)
+		})
+	}
+}
+
+func TestTitleRepository_Merge_TransfersExtendedMetadataViaCoalesce(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewTitleRepository(db)
+
+	destID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2022,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Target Movie", Language: "en", IsPrimary: true}})
+
+	releaseDate := "2022-05-15"
+	credits := `[{"name":"Jane Doe","role":"Director"}]`
+	tmdbRating := 8.3
+	anilistRating := 85
+	simklID := int64(777001)
+	simklSlug := "target-movie-2022"
+	sourceID := testutil.CreateTitle(t, db, &model.Title{
+		Type:          model.TitleTypeMovie,
+		Year:          2022,
+		Status:        model.TitleStatusPlanToWatch,
+		MatchStatus:   model.MatchStatusUnconfirmed,
+		ReleaseDate:   &releaseDate,
+		Credits:       &credits,
+		TMDBRating:    &tmdbRating,
+		AniListRating: &anilistRating,
+		SimklID:       &simklID,
+		SimklSlug:     &simklSlug,
+	}, []model.TitleName{{Name: "Source Movie", Language: "en", IsPrimary: true}})
+	testutil.UpdateTitle(t, db, sourceID, repository.TitleUpdate{SetDownloadedAt: true})
+
+	testutil.MergeTitles(t, db, destID, sourceID, 0)
+
+	got, err := repo.GetByID(destID)
+	require.NoError(t, err)
+	require.NotNil(t, got.DownloadedAt)
+	require.NotNil(t, got.ReleaseDate)
+	assert.Equal(t, releaseDate, *got.ReleaseDate)
+	require.NotNil(t, got.Credits)
+	assert.Equal(t, credits, *got.Credits)
+	require.NotNil(t, got.TMDBRating)
+	assert.InDelta(t, tmdbRating, *got.TMDBRating, 0.001)
+	require.NotNil(t, got.AniListRating)
+	assert.Equal(t, anilistRating, *got.AniListRating)
+	require.NotNil(t, got.SimklID)
+	assert.Equal(t, simklID, *got.SimklID)
+	require.NotNil(t, got.SimklSlug)
+	assert.Equal(t, simklSlug, *got.SimklSlug)
+
+	// Preserves existing non-NULL dest values over source values.
+	destRelease := "2020-01-01"
+	destCredits := `[{"name":"Dest Director","role":"Director"}]`
+	destTMDB := 9.1
+	destAniList := 92
+	var destSimkl int64 = 111
+	destSlug := "dest-slug"
+	d2 := testutil.CreateTitle(t, db, &model.Title{
+		Type:          model.TitleTypeMovie,
+		Year:          2020,
+		Status:        model.TitleStatusCompleted,
+		MatchStatus:   model.MatchStatusConfirmed,
+		ReleaseDate:   &destRelease,
+		Credits:       &destCredits,
+		TMDBRating:    &destTMDB,
+		AniListRating: &destAniList,
+		SimklID:       &destSimkl,
+		SimklSlug:     &destSlug,
+	}, []model.TitleName{{Name: "Keep Dest", Language: "en", IsPrimary: true}})
+	srcRelease := "2020-12-31"
+	srcCredits := `[{"name":"Src Director","role":"Director"}]`
+	srcTMDB := 5.0
+	srcAniList := 50
+	var srcSimkl int64 = 222
+	srcSlug := "src-slug"
+	s2 := testutil.CreateTitle(t, db, &model.Title{
+		Type:          model.TitleTypeMovie,
+		Year:          2020,
+		Status:        model.TitleStatusPlanToWatch,
+		MatchStatus:   model.MatchStatusUnconfirmed,
+		ReleaseDate:   &srcRelease,
+		Credits:       &srcCredits,
+		TMDBRating:    &srcTMDB,
+		AniListRating: &srcAniList,
+		SimklID:       &srcSimkl,
+		SimklSlug:     &srcSlug,
+	}, []model.TitleName{{Name: "Keep Dest", Language: "en", IsPrimary: true}})
+	testutil.MergeTitles(t, db, d2, s2, 0)
+
+	got2, err := repo.GetByID(d2)
+	require.NoError(t, err)
+	assert.Equal(t, destRelease, *got2.ReleaseDate)
+	assert.Equal(t, destCredits, *got2.Credits)
+	assert.InDelta(t, destTMDB, *got2.TMDBRating, 0.001)
+	assert.Equal(t, destAniList, *got2.AniListRating)
+	assert.Equal(t, destSimkl, *got2.SimklID)
+	assert.Equal(t, destSlug, *got2.SimklSlug)
+}
+
+func TestTitleRepository_Merge_SeriesZeroSeasonsZeroOffsetDoesNotSynthesizeSeason(t *testing.T) {
+	db := setupTestDB(t)
+
+	destID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Dest Series", Language: "en", IsPrimary: true}})
+
+	sourceID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusUnconfirmed,
+	}, []model.TitleName{{Name: "Source Series", Language: "en", IsPrimary: true}})
+
+	testutil.MergeTitles(t, db, destID, sourceID, 0)
+
+	var seasonCount int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM seasons WHERE title_id = ?`, destID).Scan(&seasonCount))
+	assert.Equal(t, 0, seasonCount, "must not synthesize season row when source has 0 seasons, offset=0, and no AniList IDs")
+}
+
 func TestTitleRepository_SimklIDRoundTrip(t *testing.T) {
 	db := setupTestDB(t)
 	repo := repository.NewTitleRepository(db)

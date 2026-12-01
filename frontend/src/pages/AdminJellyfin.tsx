@@ -1,12 +1,18 @@
 import type { JSX } from 'preact'
 import { useState, useEffect } from 'preact/hooks'
+import clsx from 'clsx'
 import { useApi } from '../hooks/useApi'
 import { apiFetch } from '../api'
 import { PullToRefresh } from '../components/PullToRefresh'
 import { AdminHeader } from '../components/AdminHeader'
+import { BottomSheet } from '../components/BottomSheet'
 import { formatDateTime24h } from '../utils'
 import { useTranslation } from '../i18n'
-import type { Settings } from '../types'
+import type {
+  JellyfinUnwatchedSyncResult,
+  JellyfinWatchedCatchupResult,
+  Settings,
+} from '../types'
 import s from './AdminJellyfin.module.css'
 
 interface MediaServerSystemSettings {
@@ -29,15 +35,6 @@ interface JellyfinSyncResult {
   errors: number
 }
 
-interface JellyfinMovieSyncResult {
-  dry_run: boolean
-  fetched: number
-  unwatched: number
-  created: number
-  skipped: number
-  errors: number
-}
-
 export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
   const { t } = useTranslation()
   const { data: settings, mutate: refetchSettings } = useApi<Settings>('/settings')
@@ -54,8 +51,12 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
   const [syncingJf, setSyncingJf] = useState(false)
   const [dryRunJf, setDryRunJf] = useState(false)
   const [jfSyncResult, setJfSyncResult] = useState<JellyfinSyncResult | null>(null)
-  const [syncingMovies, setSyncingMovies] = useState(false)
-  const [jfMovieSyncResult, setJfMovieSyncResult] = useState<JellyfinMovieSyncResult | null>(null)
+  const [syncingUnwatched, setSyncingUnwatched] = useState(false)
+  const [jfUnwatchedSyncResult, setJfUnwatchedSyncResult] = useState<JellyfinUnwatchedSyncResult | null>(null)
+  const [previewingCatchup, setPreviewingCatchup] = useState(false)
+  const [executingCatchup, setExecutingCatchup] = useState(false)
+  const [catchupPreview, setCatchupPreview] = useState<JellyfinWatchedCatchupResult | null>(null)
+  const [catchupResult, setCatchupResult] = useState<JellyfinWatchedCatchupResult | null>(null)
   const [copiedKey, setCopiedKey] = useState<'jellyfin' | 'plex' | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -155,22 +156,71 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
     }
   }
 
-  const handleSyncJellyfinMovies = async () => {
-    setSyncingMovies(true)
-    setJfMovieSyncResult(null)
+  const handleSyncUnwatchedMedia = async () => {
+    setSyncingUnwatched(true)
+    setJfUnwatchedSyncResult(null)
     setErrorMsg(null)
     try {
-      const res = await apiFetch<JellyfinMovieSyncResult>('/admin/jellyfin/sync-movies', {
+      const res = await apiFetch<JellyfinUnwatchedSyncResult>('/admin/jellyfin/sync-unwatched', {
         method: 'POST',
         body: JSON.stringify({ dry_run: false }),
       })
-      setJfMovieSyncResult(res)
+      setJfUnwatchedSyncResult(res)
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
-      setSyncingMovies(false)
+      setSyncingUnwatched(false)
     }
   }
+
+  const handlePreviewCatchup = async () => {
+    setPreviewingCatchup(true)
+    setCatchupResult(null)
+    setErrorMsg(null)
+    try {
+      const res = await apiFetch<JellyfinWatchedCatchupResult>('/admin/jellyfin/catchup-watched', {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: true }),
+      })
+      setCatchupPreview(res)
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPreviewingCatchup(false)
+    }
+  }
+
+  const closeCatchupPreview = () => {
+    if (executingCatchup) return
+    setCatchupPreview(null)
+  }
+
+  const handleConfirmCatchup = async () => {
+    if (!catchupPreview || executingCatchup) return
+    setExecutingCatchup(true)
+    setErrorMsg(null)
+    try {
+      const res = await apiFetch<JellyfinWatchedCatchupResult>('/admin/jellyfin/catchup-watched', {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: false }),
+      })
+      setCatchupPreview(null)
+      setCatchupResult(res)
+    } catch (err: unknown) {
+      setCatchupPreview(null)
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setExecutingCatchup(false)
+    }
+  }
+
+  const hasCatchupChanges = Boolean(
+    catchupPreview &&
+      (catchupPreview.movies_created > 0 ||
+        catchupPreview.movies_updated > 0 ||
+        catchupPreview.series_created > 0 ||
+        catchupPreview.episodes_marked > 0)
+  )
 
   const isJellyfinConfigured = Boolean(jellyfinSecret || settings?.jellyfin_configured)
   const isPlexConfigured = Boolean(plexSecret || settings?.plex_last_scrobble_at)
@@ -186,7 +236,7 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
   const isLoading = !settings && !sysSettings
 
   return (
-    <PullToRefresh onRefresh={handleRefresh}>
+    <PullToRefresh onRefresh={handleRefresh} disabled={catchupPreview !== null}>
       <div className={s.page}>
         <AdminHeader title={t('mediaServers.title')}>
           <button
@@ -363,13 +413,21 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                     <button
                       type="button"
                       className={s.actionBtn}
-                      onClick={() => void handleSyncJellyfinMovies()}
-                      disabled={syncingMovies || !sysSettings?.jellyfin_api_configured}
+                      onClick={() => void handleSyncUnwatchedMedia()}
+                      disabled={syncingUnwatched || !sysSettings?.jellyfin_api_configured}
                     >
-                      {syncingMovies ? t('mediaServers.syncingMovies') : t('mediaServers.syncUnwatchedMovies')}
+                      {syncingUnwatched ? t('mediaServers.syncingUnwatchedMedia') : t('mediaServers.syncUnwatchedMedia')}
+                    </button>
+                    <button
+                      type="button"
+                      className={s.actionBtn}
+                      onClick={() => void handlePreviewCatchup()}
+                      disabled={previewingCatchup || executingCatchup || !sysSettings?.jellyfin_api_configured}
+                    >
+                      {previewingCatchup ? t('mediaServers.previewingCatchup') : t('mediaServers.catchupWatched')}
                     </button>
                   </div>
-                  <label className={s.label} style={{ marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <label className={clsx(s.label, s.dryRunToggle)}>
                     <input
                       type="checkbox"
                       checked={dryRunJf}
@@ -378,12 +436,15 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                     <span>{t('mediaServers.dryRunLabel')}</span>
                   </label>
                   {jfTestStatus && (
-                    <div role="status" className={jfTestStatus.ok ? s.alertSuccess : s.alertError} style={{ marginTop: '0.5rem' }}>
+                    <div
+                      role="status"
+                      className={clsx(jfTestStatus.ok ? s.alertSuccess : s.alertError, s.inlineAlert)}
+                    >
                       {jfTestStatus.ok ? `✅ ${jfTestStatus.text}` : `❌ ${jfTestStatus.text}`}
                     </div>
                   )}
                   {jfSyncResult && (
-                    <div role="status" className={s.alertSuccess} style={{ marginTop: '0.5rem' }}>
+                    <div role="status" className={clsx(s.alertSuccess, s.inlineAlert)}>
                       {t('mediaServers.syncSummary', {
                         matched: jfSyncResult.matched,
                         updated: jfSyncResult.updated,
@@ -393,14 +454,27 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                       })}
                     </div>
                   )}
-                  {jfMovieSyncResult && (
-                    <div role="status" className={s.alertSuccess} style={{ marginTop: '0.5rem' }}>
-                      {t('mediaServers.movieSyncSummary', {
-                        fetched: jfMovieSyncResult.fetched,
-                        unwatched: jfMovieSyncResult.unwatched,
-                        created: jfMovieSyncResult.created,
-                        skipped: jfMovieSyncResult.skipped,
-                        errors: jfMovieSyncResult.errors,
+                  {jfUnwatchedSyncResult && (
+                    <div role="status" className={clsx(s.alertSuccess, s.inlineAlert)}>
+                      {t('mediaServers.unwatchedSyncSummary', {
+                        fetched: jfUnwatchedSyncResult.fetched,
+                        unwatched: jfUnwatchedSyncResult.unwatched,
+                        created: jfUnwatchedSyncResult.created,
+                        skipped: jfUnwatchedSyncResult.skipped,
+                        errors: jfUnwatchedSyncResult.errors,
+                      })}
+                    </div>
+                  )}
+                  {catchupResult && (
+                    <div role="status" className={clsx(s.alertSuccess, s.inlineAlert)}>
+                      {t('mediaServers.catchupSummary', {
+                        moviesCreated: catchupResult.movies_created,
+                        moviesUpdated: catchupResult.movies_updated,
+                        moviesSkipped: catchupResult.movies_skipped,
+                        seriesCreated: catchupResult.series_created,
+                        episodesMarked: catchupResult.episodes_marked,
+                        episodesSkipped: catchupResult.episodes_skipped,
+                        errors: catchupResult.errors,
                       })}
                     </div>
                   )}
@@ -519,6 +593,126 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
             </div>
           </>
         )}
+
+        <BottomSheet
+          open={catchupPreview !== null}
+          onClose={closeCatchupPreview}
+          ariaLabel={t('mediaServers.catchupPreviewTitle')}
+        >
+          {catchupPreview && (
+            <div className={s.previewSheet}>
+              <div className={s.previewTitle}>{t('mediaServers.catchupPreviewTitle')}</div>
+              <div className={s.previewDesc}>{t('mediaServers.catchupPreviewDesc')}</div>
+
+              <div className={s.previewGrid}>
+                <div className={s.previewStatCard}>
+                  <span className={clsx(s.previewStatNum, s.previewStatCreated)}>
+                    {catchupPreview.movies_created}
+                  </span>
+                  <span className={s.previewStatLabel}>{t('mediaServers.catchupMoviesCreated')}</span>
+                </div>
+                <div className={s.previewStatCard}>
+                  <span className={clsx(s.previewStatNum, s.previewStatUpdated)}>
+                    {catchupPreview.movies_updated}
+                  </span>
+                  <span className={s.previewStatLabel}>{t('mediaServers.catchupMoviesUpdated')}</span>
+                </div>
+                <div className={s.previewStatCard}>
+                  <span className={clsx(s.previewStatNum, s.previewStatSkipped)}>
+                    {catchupPreview.movies_skipped}
+                  </span>
+                  <span className={s.previewStatLabel}>{t('mediaServers.catchupMoviesSkipped')}</span>
+                </div>
+                <div className={s.previewStatCard}>
+                  <span className={clsx(s.previewStatNum, s.previewStatCreated)}>
+                    {catchupPreview.series_created}
+                  </span>
+                  <span className={s.previewStatLabel}>{t('mediaServers.catchupSeriesCreated')}</span>
+                </div>
+                <div className={s.previewStatCard}>
+                  <span className={clsx(s.previewStatNum, s.previewStatUpdated)}>
+                    {catchupPreview.episodes_marked}
+                  </span>
+                  <span className={s.previewStatLabel}>{t('mediaServers.catchupEpisodesMarked')}</span>
+                </div>
+                <div className={s.previewStatCard}>
+                  <span className={clsx(s.previewStatNum, s.previewStatSkipped)}>
+                    {catchupPreview.episodes_skipped}
+                  </span>
+                  <span className={s.previewStatLabel}>{t('mediaServers.catchupEpisodesSkipped')}</span>
+                </div>
+              </div>
+
+              {catchupPreview.errors > 0 && (
+                <div className={s.previewWarning}>
+                  {t('mediaServers.catchupErrorsCount', { count: catchupPreview.errors })}
+                </div>
+              )}
+
+              {catchupPreview.preview_items.length > 0 ? (
+                <div className={s.previewListWrap}>
+                  <div className={s.previewListHeader}>
+                    {t('mediaServers.catchupSampleTitle', { count: catchupPreview.preview_items.length })}
+                  </div>
+                  <div className={s.previewList}>
+                    {catchupPreview.preview_items.map((item, idx) => (
+                      <div
+                        key={`${item.type}-${item.name}-${item.year ?? 0}-${item.action}-${idx}`}
+                        className={s.previewItem}
+                      >
+                        <div className={s.previewItemInfo}>
+                          <span className={s.previewItemName}>{item.name}</span>
+                          {item.year ? <span className={s.previewItemYear}>({item.year})</span> : null}
+                        </div>
+                        <div className={s.previewItemBadges}>
+                          <span className={s.previewBadge}>
+                            {item.type === 'movie' ? t('common.movie') : t('common.series')}
+                          </span>
+                          <span
+                            className={clsx(
+                              s.previewBadge,
+                              item.action === 'create' ? s.previewBadgeCreate : s.previewBadgeUpdate
+                            )}
+                          >
+                            {item.action === 'create'
+                              ? t('mediaServers.catchupActionCreate')
+                              : t('mediaServers.catchupActionUpdate')}
+                          </span>
+                          {item.type === 'series' && item.episodes_count && item.episodes_count > 0 ? (
+                            <span className={s.previewBadge}>
+                              {t('mediaServers.catchupEpisodesCount', { count: item.episodes_count })}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : !hasCatchupChanges ? (
+                <div className={s.previewEmpty}>{t('mediaServers.catchupNoChanges')}</div>
+              ) : null}
+
+              <div className={s.previewActions}>
+                <button
+                  type="button"
+                  className={s.cancelBtn}
+                  onClick={closeCatchupPreview}
+                  disabled={executingCatchup}
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="button"
+                  className={s.confirmBtn}
+                  onClick={() => void handleConfirmCatchup()}
+                  disabled={executingCatchup || !hasCatchupChanges}
+                >
+                  {executingCatchup ? t('mediaServers.catchingUp') : t('mediaServers.catchupConfirmBtn')}
+                </button>
+              </div>
+            </div>
+          )}
+        </BottomSheet>
       </div>
     </PullToRefresh>
   )

@@ -542,3 +542,240 @@ func TestSyncJellyfinMovies(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	})
 }
+
+func TestSyncJellyfinUnwatched(t *testing.T) {
+	t.Run("syncs unwatched movies and series, supports dry_run, and keeps downloaded_at movie-only", func(t *testing.T) {
+		db, _, _, h := setupAdminSettingsTestEnv(t)
+
+		var gotQuery string
+		jfServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.RawQuery
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Items": []map[string]any{
+					{
+						"Id": "jf-m1", "Name": "Arrival", "Type": "Movie", "ProductionYear": 2016,
+						"ProviderIds": map[string]string{"Tmdb": "329865"},
+						"UserData":    map[string]any{"Played": false},
+					},
+					{
+						"Id": "jf-s1", "Name": "Severance", "Type": "Series", "ProductionYear": 2022,
+						"ProviderIds": map[string]string{"Tmdb": "95396", "Tvdb": "371980"},
+					},
+					{
+						"Id": "jf-s2", "Name": "Watched Series", "Type": "Series", "ProductionYear": 2020,
+						"ProviderIds": map[string]string{"Tmdb": "111"},
+						"UserData":    map[string]any{"Played": true},
+					},
+				},
+			})
+		}))
+		defer jfServer.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinURL, jfServer.URL)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinAPIKey, "jf-secret-token")
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinUserID, "user-42")
+
+		// Dry run first
+		dryReq := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/sync-unwatched", strings.NewReader(`{"dry_run":true}`))
+		dryRR := httptest.NewRecorder()
+		httputil.WrapHandler(h.SyncJellyfinUnwatched)(dryRR, dryReq)
+		require.Equal(t, http.StatusOK, dryRR.Code)
+		assert.Equal(t, "includeItemTypes=Movie,Series&recursive=true&fields=ProviderIds", gotQuery)
+
+		var drySummary service.JellyfinMovieSyncSummary
+		require.NoError(t, json.NewDecoder(dryRR.Body).Decode(&drySummary))
+		assert.True(t, drySummary.DryRun)
+		assert.Equal(t, 3, drySummary.Fetched)
+		assert.Equal(t, 2, drySummary.Unwatched)
+		assert.Equal(t, 2, drySummary.Created)
+
+		titlesBefore, err := repository.NewTitleRepository(db).ListAll()
+		require.NoError(t, err)
+		assert.Empty(t, titlesBefore)
+
+		// Live run with empty body
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/sync-unwatched", nil)
+		rr := httptest.NewRecorder()
+		httputil.WrapHandler(h.SyncJellyfinUnwatched)(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+
+		var summary service.JellyfinMovieSyncSummary
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&summary))
+		assert.False(t, summary.DryRun)
+		assert.Equal(t, 2, summary.Created)
+
+		titleRepo := repository.NewTitleRepository(db)
+		movieType := model.TitleTypeMovie
+		movie, err := titleRepo.FindByExternalID(nil, ptr(int64(329865)), nil, nil, nil, &movieType)
+		require.NoError(t, err)
+		assert.NotNil(t, movie.DownloadedAt)
+
+		seriesType := model.TitleTypeSeries
+		series, err := titleRepo.FindByExternalID(nil, ptr(int64(95396)), nil, nil, nil, &seriesType)
+		require.NoError(t, err)
+		assert.Nil(t, series.DownloadedAt)
+		assert.Equal(t, model.TitleStatusPlanToWatch, series.Status)
+	})
+
+	t.Run("validation and sanitized errors", func(t *testing.T) {
+		db, _, _, h := setupAdminSettingsTestEnv(t)
+
+		// Missing config -> 400
+		reqMissing := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/sync-unwatched", nil)
+		rrMissing := httptest.NewRecorder()
+		httputil.WrapHandler(h.SyncJellyfinUnwatched)(rrMissing, reqMissing)
+		assert.Equal(t, http.StatusBadRequest, rrMissing.Code)
+
+		// Malformed JSON -> 400
+		reqBad := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/sync-unwatched", strings.NewReader(`{"dry_run":`))
+		rrBad := httptest.NewRecorder()
+		httputil.WrapHandler(h.SyncJellyfinUnwatched)(rrBad, reqBad)
+		assert.Equal(t, http.StatusBadRequest, rrBad.Code)
+
+		// Upstream failure -> 500 without leaking secret
+		secretKey := "unwatched-secret-999"
+		jfErrServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte("bad token " + r.Header.Get("X-Emby-Token")))
+		}))
+		defer jfErrServer.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinURL, jfErrServer.URL)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinAPIKey, secretKey)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinUserID, "u1")
+
+		reqErr := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/sync-unwatched", nil)
+		rrErr := httptest.NewRecorder()
+		httputil.WrapHandler(h.SyncJellyfinUnwatched)(rrErr, reqErr)
+		assert.Equal(t, http.StatusInternalServerError, rrErr.Code)
+		assert.Contains(t, rrErr.Body.String(), "Failed to sync unwatched media from Jellyfin")
+		assert.NotContains(t, rrErr.Body.String(), secretKey)
+		assert.NotContains(t, rrErr.Body.String(), jfErrServer.URL)
+	})
+}
+
+func TestCatchupJellyfinWatched(t *testing.T) {
+	t.Run("defaults dry_run to true when body or field is omitted and executes only on explicit false", func(t *testing.T) {
+		db, _, _, h := setupAdminSettingsTestEnv(t)
+
+		jfServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("includeItemTypes") == "Series" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{{
+						"Id": "jf-s1", "Name": "Andor", "Type": "Series", "ProductionYear": 2022,
+						"ProviderIds": map[string]string{"Tmdb": "83867"},
+					}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Items": []map[string]any{
+					{
+						"Id": "jf-m1", "Name": "Whiplash", "Type": "Movie", "ProductionYear": 2014,
+						"ProviderIds": map[string]string{"Tmdb": "244786"},
+						"UserData":    map[string]any{"Played": true, "LastPlayedDate": "2025-02-10T21:00:00Z"},
+					},
+					{
+						"Id": "jf-ep1", "Name": "Kassa", "Type": "Episode", "SeriesId": "jf-s1", "SeriesName": "Andor",
+						"ParentIndexNumber": 1, "IndexNumber": 1,
+						"UserData": map[string]any{"Played": true, "LastPlayedDate": "2025-02-11T21:00:00Z"},
+					},
+				},
+			})
+		}))
+		defer jfServer.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinURL, jfServer.URL)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinAPIKey, "jf-secret-token")
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinUserID, "user-42")
+
+		// Empty body, empty string, and {} all default to dry_run=true
+		for _, body := range []string{"", "{}"} {
+			var req *http.Request
+			if body == "" {
+				req = httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", nil)
+			} else {
+				req = httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", strings.NewReader(body))
+			}
+			rr := httptest.NewRecorder()
+			httputil.WrapHandler(h.CatchupJellyfinWatched)(rr, req)
+			require.Equal(t, http.StatusOK, rr.Code)
+
+			var sum service.JellyfinWatchedCatchupSummary
+			require.NoError(t, json.NewDecoder(rr.Body).Decode(&sum))
+			assert.True(t, sum.DryRun)
+			assert.Equal(t, 1, sum.MoviesCreated)
+			assert.Equal(t, 1, sum.SeriesCreated)
+			assert.Equal(t, 1, sum.EpisodesMarked)
+			assert.Len(t, sum.PreviewItems, 2)
+
+			titles, err := repository.NewTitleRepository(db).ListAll()
+			require.NoError(t, err)
+			assert.Empty(t, titles, "dry_run default must not write to DB")
+		}
+
+		// Explicit {"dry_run": false} executes live catchup
+		liveReq := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", strings.NewReader(`{"dry_run":false}`))
+		liveRR := httptest.NewRecorder()
+		httputil.WrapHandler(h.CatchupJellyfinWatched)(liveRR, liveReq)
+		require.Equal(t, http.StatusOK, liveRR.Code)
+
+		var liveSum service.JellyfinWatchedCatchupSummary
+		require.NoError(t, json.NewDecoder(liveRR.Body).Decode(&liveSum))
+		assert.False(t, liveSum.DryRun)
+		assert.Equal(t, 1, liveSum.MoviesCreated)
+		assert.Equal(t, 1, liveSum.SeriesCreated)
+		assert.Equal(t, 1, liveSum.EpisodesMarked)
+
+		titles, err := repository.NewTitleRepository(db).ListAll()
+		require.NoError(t, err)
+		assert.Len(t, titles, 2)
+	})
+
+	t.Run("validation and sanitized error responses", func(t *testing.T) {
+		db, _, _, h := setupAdminSettingsTestEnv(t)
+
+		// Missing config -> 400
+		reqMissing := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", nil)
+		rrMissing := httptest.NewRecorder()
+		httputil.WrapHandler(h.CatchupJellyfinWatched)(rrMissing, reqMissing)
+		assert.Equal(t, http.StatusBadRequest, rrMissing.Code)
+
+		// Wrong JSON type / malformed JSON -> 400
+		for _, badBody := range []string{`{"dry_run":"false"}`, `{"dry_run":`} {
+			reqBad := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", strings.NewReader(badBody))
+			rrBad := httptest.NewRecorder()
+			httputil.WrapHandler(h.CatchupJellyfinWatched)(rrBad, reqBad)
+			assert.Equal(t, http.StatusBadRequest, rrBad.Code)
+		}
+
+		// Upstream failure -> 500 without leaking secret or URL
+		secretKey := "catchup-secret-999"
+		jfErrServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("failed with token " + r.Header.Get("X-Emby-Token")))
+		}))
+		defer jfErrServer.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinURL, jfErrServer.URL)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinAPIKey, secretKey)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinUserID, "u1")
+
+		reqErr := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", strings.NewReader(`{"dry_run":false}`))
+		rrErr := httptest.NewRecorder()
+		httputil.WrapHandler(h.CatchupJellyfinWatched)(rrErr, reqErr)
+		assert.Equal(t, http.StatusInternalServerError, rrErr.Code)
+		assert.Contains(t, rrErr.Body.String(), "Failed to catch up watched media from Jellyfin")
+		assert.NotContains(t, rrErr.Body.String(), secretKey)
+		assert.NotContains(t, rrErr.Body.String(), jfErrServer.URL)
+
+		// Nil writeDB -> 500
+		nilH := handler.NewAdminSettingsHandler(nil, nil, nil)
+		reqNil := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", nil)
+		rrNil := httptest.NewRecorder()
+		httputil.WrapHandler(nilH.CatchupJellyfinWatched)(rrNil, reqNil)
+		assert.Equal(t, http.StatusInternalServerError, rrNil.Code)
+	})
+}

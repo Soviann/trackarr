@@ -51,8 +51,9 @@ Because `MaxOpenConns = 1`, acquiring a new write transaction while already hold
 
 ## Title Merge Invariants (`TitleWriter.Merge`)
 When merging a `sourceID` title into `destID`:
-1. **Metadata & Integrations**: `COALESCE` transfers non-null fields from source (`sonarr_id`, `radarr_id`, `sonarr_deleted_at`, `my_rating`, `cover_url`, `overview`, `origin_country`, `watch_providers`, etc.).
-2. **Arr Queue**: `arr_ignored = MIN(dest.arr_ignored, source.arr_ignored)` preserves queue membership.
-3. **Episode Collision Safety**: Colliding seasons preserve watched status (`watched = 1`, `external_source_id`), re-parent `watch_events.episode_id` to dest episode IDs, move uncollided episodes, and delete redundant source episode rows without history loss.
-4. **Genres & Analytics**: `title_genres` are merged (`INSERT OR IGNORE`) and `total_watch_minutes` is recalculated.
+1. **Type-Aware Season Safety**: Never synthesizes or migrates `seasons` rows when `dest` is a `movie` (nor when `dest` is a `series` with 0 source seasons, `seasonOffset == 0`, `sourceAniListID == 0`, and `destAniListID == 0`). `SeasonAuditService.Accept` enforces `source.Type == target.Type` (cross-type merges are rejected with `ErrMergeTypeMismatch`).
+2. **Metadata & Integrations**: `COALESCE` transfers non-null fields from source (`sonarr_id`, `radarr_id`, `sonarr_deleted_at`, `my_rating`, `cover_url`, `overview`, `origin_country`, `watch_providers`, `downloaded_at`, `release_date`, `credits`, `tmdb_rating`, `anilist_rating`, `simkl_id`, `simkl_slug`, etc.).
+3. **Arr Queue & Status Reconciliation**: `arr_ignored = MIN(dest.arr_ignored, source.arr_ignored)` preserves queue membership. Movie merges reconcile status (`completed` > `dropped` > `watching` > `plan_to_watch`), while series merges reconcile via `CombineMergedStatus` ordered by newest season block.
+4. **Episode Collision Safety & Watch Time Preservation**: Colliding series seasons preserve watched status (`watched = 1`, `external_source_id`), re-parent `watch_events.episode_id` to dest episode IDs, move uncollided episodes, and delete redundant source episode rows without history loss. For movies, `total_watch_minutes` preserves `max(watch_events * runtime, dest.total_watch_minutes, source.total_watch_minutes)` without running the episode-sum query.
+5. **Genres & Task Cleanup**: `title_genres` are merged (`INSERT OR IGNORE`) and orphan `arr_push_<sourceID>` queue tasks are removed.
 

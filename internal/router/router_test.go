@@ -245,6 +245,187 @@ func TestAdminJellyfinSyncMoviesRoute_AuthAndBehavior(t *testing.T) {
 	})
 }
 
+func TestAdminJellyfinUnwatchedAndCatchupRoutes_AuthAndBehavior(t *testing.T) {
+	t.Run("rejects unauthenticated, API-key-only, and invalid JWT requests with 401 on both endpoints", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		t.Cleanup(func() { database.SetInvalidator(nil) })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+		mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+		apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+		_, rawToken, err := apiKeySvc.CreateKey(ctx, "All Scopes Key", []string{
+			model.ScopeLibraryRead,
+			model.ScopeLibraryWrite,
+			model.ScopeLibraryDelete,
+			model.ScopeArrRead,
+			model.ScopeArrWrite,
+		})
+		require.NoError(t, err)
+
+		endpoints := []string{
+			"/api/admin/jellyfin/sync-unwatched",
+			"/api/admin/jellyfin/catchup-watched",
+		}
+		cases := []struct {
+			name  string
+			setup func(*http.Request)
+		}{
+			{
+				name:  "unauthenticated",
+				setup: func(r *http.Request) {},
+			},
+			{
+				name: "API key in Authorization Bearer header",
+				setup: func(r *http.Request) {
+					r.Header.Set("Authorization", "Bearer "+rawToken)
+				},
+			},
+			{
+				name: "API key in X-Api-Key header",
+				setup: func(r *http.Request) {
+					r.Header.Set("X-Api-Key", rawToken)
+				},
+			},
+			{
+				name: "expired JWT cookie",
+				setup: func(r *http.Request) {
+					expired := signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(-time.Hour))
+					r.AddCookie(&http.Cookie{Name: "token", Value: expired})
+				},
+			},
+			{
+				name: "wrong-secret JWT cookie",
+				setup: func(r *http.Request) {
+					wrong := signRouterTestJWT(t, "wrong-secret-0123456789abcdef0123456789", time.Now().Add(time.Hour))
+					r.AddCookie(&http.Cookie{Name: "token", Value: wrong})
+				},
+			},
+		}
+
+		for _, ep := range endpoints {
+			for _, tc := range cases {
+				t.Run(ep+"_"+tc.name, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, ep, nil)
+					tc.setup(req)
+					rr := httptest.NewRecorder()
+					mux.ServeHTTP(rr, req)
+					assert.Equal(t, http.StatusUnauthorized, rr.Code)
+				})
+			}
+		}
+	})
+
+	t.Run("sync-unwatched and catchup-watched work end-to-end with JWT cookie", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		t.Cleanup(func() { database.SetInvalidator(nil) })
+
+		jfServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			includeTypes := r.URL.Query().Get("includeItemTypes")
+			switch includeTypes {
+			case "Movie,Series":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{
+						{"Id": "jf-u-m", "Name": "Dune", "Type": "Movie", "ProductionYear": 2021, "ProviderIds": map[string]string{"Tmdb": "438631"}},
+						{"Id": "jf-u-s", "Name": "Andor", "Type": "Series", "ProductionYear": 2022, "ProviderIds": map[string]string{"Tmdb": "83867"}},
+					},
+				})
+			case "Movie,Episode":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{
+						{
+							"Id": "jf-w-m", "Name": "Arrival", "Type": "Movie", "ProductionYear": 2016,
+							"ProviderIds": map[string]string{"Tmdb": "329865"},
+							"UserData":    map[string]any{"Played": true, "LastPlayedDate": "2025-01-20T20:00:00Z"},
+						},
+						{
+							"Id": "jf-w-ep", "Name": "Pilot", "Type": "Episode", "SeriesId": "jf-w-s", "SeriesName": "Breaking Bad",
+							"ParentIndexNumber": 1, "IndexNumber": 1,
+							"UserData": map[string]any{"Played": true, "LastPlayedDate": "2025-01-21T20:00:00Z"},
+						},
+					},
+				})
+			case "Series":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Items": []map[string]any{
+						{"Id": "jf-w-s", "Name": "Breaking Bad", "Type": "Series", "ProductionYear": 2008, "ProviderIds": map[string]string{"Tvdb": "81189"}},
+					},
+				})
+			}
+		}))
+		defer jfServer.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinURL, jfServer.URL)
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinAPIKey, "router-jf-api-key")
+		testutil.SetSetting(t, db, repository.SettingKeyJellyfinUserID, "user-router-1")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+		mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+		jwtCookie := &http.Cookie{Name: "token", Value: signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(time.Hour))}
+
+		// 1. sync-unwatched
+		syncReq := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/sync-unwatched", nil)
+		syncReq.AddCookie(jwtCookie)
+		syncRR := httptest.NewRecorder()
+		mux.ServeHTTP(syncRR, syncReq)
+		require.Equal(t, http.StatusOK, syncRR.Code)
+		var syncSum service.JellyfinMovieSyncSummary
+		require.NoError(t, json.NewDecoder(syncRR.Body).Decode(&syncSum))
+		assert.Equal(t, 2, syncSum.Created)
+
+		// 2. catchup-watched with omitted body defaults to dry_run=true
+		dryReq := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", nil)
+		dryReq.AddCookie(jwtCookie)
+		dryRR := httptest.NewRecorder()
+		mux.ServeHTTP(dryRR, dryReq)
+		require.Equal(t, http.StatusOK, dryRR.Code)
+		var dryCatchup service.JellyfinWatchedCatchupSummary
+		require.NoError(t, json.NewDecoder(dryRR.Body).Decode(&dryCatchup))
+		assert.True(t, dryCatchup.DryRun)
+		assert.Equal(t, 1, dryCatchup.MoviesCreated)
+		assert.Equal(t, 1, dryCatchup.SeriesCreated)
+		assert.Equal(t, 1, dryCatchup.EpisodesMarked)
+
+		// 3. catchup-watched with dry_run=false executes live writes
+		liveReq := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", strings.NewReader(`{"dry_run":false}`))
+		liveReq.AddCookie(jwtCookie)
+		liveRR := httptest.NewRecorder()
+		mux.ServeHTTP(liveRR, liveReq)
+		require.Equal(t, http.StatusOK, liveRR.Code)
+		var liveCatchup service.JellyfinWatchedCatchupSummary
+		require.NoError(t, json.NewDecoder(liveRR.Body).Decode(&liveCatchup))
+		assert.False(t, liveCatchup.DryRun)
+		assert.Equal(t, 1, liveCatchup.MoviesCreated)
+		assert.Equal(t, 1, liveCatchup.SeriesCreated)
+		assert.Equal(t, 1, liveCatchup.EpisodesMarked)
+
+		titles, err := repository.NewTitleRepository(db).ListAll()
+		require.NoError(t, err)
+		assert.Len(t, titles, 4)
+
+		// 4. Repeat live catchup -> 0 created, 0 episodes marked
+		repeatReq := httptest.NewRequest(http.MethodPost, "/api/admin/jellyfin/catchup-watched", strings.NewReader(`{"dry_run":false}`))
+		repeatReq.AddCookie(jwtCookie)
+		repeatRR := httptest.NewRecorder()
+		mux.ServeHTTP(repeatRR, repeatReq)
+		require.Equal(t, http.StatusOK, repeatRR.Code)
+		var repeatSum service.JellyfinWatchedCatchupSummary
+		require.NoError(t, json.NewDecoder(repeatRR.Body).Decode(&repeatSum))
+		assert.Equal(t, 0, repeatSum.MoviesCreated)
+		assert.Equal(t, 0, repeatSum.SeriesCreated)
+		assert.Equal(t, 0, repeatSum.EpisodesMarked)
+		assert.Equal(t, 1, repeatSum.MoviesSkipped)
+		assert.Equal(t, 1, repeatSum.EpisodesSkipped)
+	})
+}
+
 func TestPeopleAndPersonRoleRoutes_AuthAndBehavior(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	t.Cleanup(func() { database.SetInvalidator(nil) })

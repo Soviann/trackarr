@@ -67,7 +67,7 @@ The `Scheduler` (`internal/service/scheduler.go`) orchestrates recurring backgro
 | Step | Operation | Target | Description |
 |---|---|---|---|
 | **0** | **Cover Fetch** | Missing covers | Scans library for titles without posters and calls `covers.FetchMissingCovers(ctx)` (initial startup pass). |
-| **0b** | **Jellyfin Movie Sync** | Unwatched Jellyfin movies | Before `RefreshTitles` on both initial and 24h scheduled passes, queries Jellyfin (`JellyfinSyncService.SyncUnwatchedMovies` using `APILimiter`) when `jellyfin_url`, `jellyfin_api_key`, and `jellyfin_user_id` are set, adding missing unwatched movies (`plan_to_watch`, `downloaded_at` set) and enqueuing `enrichment` tasks without holding SQLite write locks during HTTP I/O. |
+| **0b** | **Jellyfin Unwatched Media Sync** | Unwatched Jellyfin movies & series | Before `RefreshTitles` on both initial and 24h scheduled passes, queries Jellyfin (`JellyfinSyncService.SyncUnwatchedMedia` via `Scheduler.SetJellyfinMediaSyncer` using `APILimiter`) when `jellyfin_url`, `jellyfin_api_key`, and `jellyfin_user_id` are set, adding missing unwatched movies (`downloaded_at` set) and series (`downloaded_at = nil`) as `plan_to_watch` and enqueuing `enrichment` tasks without holding SQLite write locks during HTTP I/O. *(Manual watched catchup `CatchupWatchedMedia` is strictly user-initiated and never scheduled.)* |
 | **1a** | **TMDB Refresh** | Non-completed series/movies | Updates `series_status` (*Ended*, *Returning*, *Canceled*), genres, extended credits (`Director`, `Writer`, `Composer`, top-20 cast; stamping `credits_refreshed_at`), `next_air_date`, upcoming episode numbers, and syncs season/episode listings. |
 | **1b** | **AniList Fallback** | Niche anime (No TMDB ID) | Sourced directly from AniList GraphQL (names, synopsis, genres, score, runtime, cover). |
 | **1c** | **TheTVDB Enrichment** | Titles with TVDB link | Fetches community ratings, franchise relations, alternative covers, and cross-references `tvdb_id`. |
@@ -108,7 +108,7 @@ stateDiagram-v2
 
 | Task Type (`task_type`) | Payload Structure | Description & Triggers |
 |---|---|---|
-| `enrichment` | `EnrichmentPayload`<br>(`title_id`, `title_name`, `year`, `title_type`, `is_anime`, `imdb_id`, `tmdb_id`, `tvdb_id`, `anilist_id`, `locked_ids`, `preserve_match`) | Runs the full 5-step matching pipeline for a new title (Plex/Jellyfin scrobble or `ItemAdded` webhook, Jellyfin unwatched movie sync, manual add, URL import), stamping `credits_refreshed_at` when credits are extracted. Respects user-locked external IDs. |
+| `enrichment` | `EnrichmentPayload`<br>(`title_id`, `title_name`, `year`, `title_type`, `is_anime`, `imdb_id`, `tmdb_id`, `tvdb_id`, `anilist_id`, `locked_ids`, `preserve_match`) | Runs the full 5-step matching pipeline for a new title (Plex/Jellyfin scrobble or `ItemAdded` webhook, Jellyfin unwatched media sync or manual watched catchup, manual add, URL import), stamping `credits_refreshed_at` when credits are extracted. Respects user-locked external IDs. |
 | `refresh` | `RefreshPayload`<br>(`title_id`) | Retries a single-title metadata refresh after a network timeout or rate limit during the daily pass. |
 | `cover_fetch` | `CoverFetchPayload`<br>(`title_id`, `tmdb_id`, `anilist_id`, `title_type`) | Downloads high-resolution poster artwork to disk and triggers dominant accent color extraction (`colorextract/`). |
 | `anilist_push_season` | `AniListPushSeasonPayload`<br>(`season_id`) | Asynchronously pushes watched episode progress, completion status, and user ratings to AniList GraphQL for anime series seasons. |
@@ -117,7 +117,7 @@ stateDiagram-v2
 | `sonarr_push` | `ArrPushPayload`<br>(`title_id`) | Pushes a television series to the configured Sonarr instance download queue. |
 | `sonarr_delete` | `SonarrDeletePayload`<br>(`title_id`, `sonarr_id`, `tvdb_id`, `delete_files`, `add_import_list_exclusion`) | Asynchronously deletes a series from Sonarr (including disk files, clearing title/episode `downloaded_at`, and adding an import list exclusion) when marked as dropped in EditSheet. |
 | `arr_reconcile` | `ArrReconcilePayload`<br>(`title_id` optional) | Reconciles Radarr/Sonarr library links and episode/movie `downloaded_at` availability on demand (`POST /api/admin/arr/reconcile`). |
-| `jellyfin_rating_push` | `JellyfinRatingPushPayload`<br>(`title_id`, `rating`) | Asynchronously pushes an updated user rating to Jellyfin REST API after `TitleService.Update`. |
+| `jellyfin_rating_push` | `JellyfinRatingPushPayload`<br>(`title_id`) | Asynchronously pushes an updated user rating to Jellyfin REST API via `JellyfinSyncService.SyncSingleTitle` after `TitleService.Update`, resolving directly via `external_source_id` / `AnyProviderIdEquals` with a shared short-TTL `*cache.Cache` (`5m`, `256` entries) and `APILimiter` on `TaskQueueWorker` to avoid re-downloading the full library. |
 | `generate_wrapped` | `GenerateWrappedPayload`<br>(`year`) | Compiles and persists an annual Wrapped snapshot into `wrapped_snapshots` and triggers a Web Push notification (`notif_wrapped_ready`). Automatically enqueued at date (for the immediately elapsed year `now.Year() - 1` provided watch activity exists, strictly without retroactive backfilling), or manually triggered from Admin / Stats. Years with 0 titles are skipped. |
 
 > **Daily Automated Backups**: During `Scheduler.RunMaintenance` (at 04:30), `WriteAutomatedBackups` also writes compressed `.db.gz` and `.json.gz` snapshots to `<dataDir>/backups/` with a 7-day rolling retention.
@@ -149,4 +149,4 @@ To avoid SQLite corruption, `database is locked` panics, and orphaned `running` 
   - **Real-Time Status & Controls**: `GET /api/admin/refresh-all/status` exposes current progress and active title name; `POST /api/admin/refresh-all/cancel` pauses or cancels the job. The UI provides a live progress bar, pause/resume, and full restart controls (`?restart=true`).
 
 ### Environment & CLI Flags
-- `DISABLE_BACKGROUND_TASKS=true`: Disables the scheduler (24h ticker, 04:30 maintenance, and scheduled Jellyfin unwatched movie sync) as well as the task queue worker loop. Recommended during bulk imports (`trackarr import`) and automated database migrations.
+- `DISABLE_BACKGROUND_TASKS=true`: Disables the scheduler (24h ticker, 04:30 maintenance, and scheduled Jellyfin unwatched media sync) as well as the task queue worker loop. Recommended during bulk imports (`trackarr import`) and automated database migrations.
