@@ -395,6 +395,7 @@ type jellyfinTitleImport struct {
 	ExternalSourceID string
 	MatchSource      string
 	LookupTVDB       bool
+	Status           model.TitleStatus
 }
 
 func parseJellyfinWebhookExternalIDs(jf *model.JellyfinPayload) ExternalIDs {
@@ -478,85 +479,98 @@ func findExistingJellyfinTitle(
 	return nil, nil
 }
 
-func createJellyfinTitleIfMissing(ctx context.Context, db *sql.DB, item jellyfinTitleImport) (bool, error) {
+func createJellyfinTitleInTx(ctx context.Context, tx *sql.Tx, item jellyfinTitleImport, now time.Time) (int64, *model.Title, bool, error) {
 	imdbPtr, tmdbPtr, tvdbPtr, extIDPtr := optionalJellyfinIDPointers(item.IDs, item.ExternalSourceID)
 	var lookupTVDBPtr *int64
 	if item.LookupTVDB {
 		lookupTVDBPtr = tvdbPtr
 	}
 
+	txTitles := repository.NewTitleRepository(tx)
+	dup, err := findExistingJellyfinTitle(txTitles, item.TitleType, imdbPtr, tmdbPtr, lookupTVDBPtr, extIDPtr, item.OriginalName, item.Year)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	if dup != nil {
+		return dup.ID, dup, false, nil
+	}
+
+	status := item.Status
+	if status == "" {
+		status = model.TitleStatusPlanToWatch
+	}
+
+	matchStatus := model.MatchStatusPendingReview
+	if tmdbPtr != nil && *tmdbPtr > 0 {
+		matchStatus = model.MatchStatusConfirmed
+	}
+	matchSource := item.MatchSource
+	var origTitle *string
+	if item.OriginalName != "" {
+		orig := item.OriginalName
+		origTitle = &orig
+	}
+
+	title := &model.Title{
+		Type:             item.TitleType,
+		Year:             item.Year,
+		Status:           status,
+		ExternalSourceID: extIDPtr,
+		IMDBID:           imdbPtr,
+		TMDBID:           tmdbPtr,
+		TVDBID:           tvdbPtr,
+		MatchStatus:      matchStatus,
+		MatchSource:      &matchSource,
+		OriginalTitle:    origTitle,
+		ArrIgnored:       true,
+	}
+	names := []model.TitleName{{
+		Name:      item.TitleName,
+		Language:  "en",
+		IsPrimary: true,
+	}}
+
+	titleWriter := repository.NewTitleWriter(tx)
+	titleID, err := titleWriter.Create(ctx, title, names)
+	if err != nil {
+		return 0, nil, false, fmt.Errorf("create title: %w", err)
+	}
+	if item.TitleType == model.TitleTypeMovie {
+		if err := titleWriter.MarkDownloaded(ctx, titleID, now); err != nil {
+			return 0, nil, false, fmt.Errorf("mark title downloaded: %w", err)
+		}
+	}
+
+	payloadJSON, err := json.Marshal(EnrichmentPayload{
+		TitleID:       titleID,
+		TitleName:     item.TitleName,
+		Year:          item.Year,
+		TitleType:     item.TitleType,
+		IMDBID:        item.IDs.IMDB,
+		TMDBID:        item.IDs.TMDB,
+		TVDBID:        item.IDs.TVDB,
+		PreserveMatch: false,
+	})
+	if err != nil {
+		return 0, nil, false, fmt.Errorf("marshal enrichment payload: %w", err)
+	}
+	dedupKey := fmt.Sprintf("enrichment:%d", titleID)
+	if _, err := repository.NewTaskWriter(tx).Enqueue(ctx, model.TaskTypeEnrichment, string(payloadJSON), &dedupKey); err != nil {
+		return 0, nil, false, fmt.Errorf("enqueue enrichment: %w", err)
+	}
+
+	return titleID, nil, true, nil
+}
+
+func createJellyfinTitleIfMissing(ctx context.Context, db *sql.DB, item jellyfinTitleImport) (bool, error) {
 	var created bool
 	now := time.Now().UTC()
 	err := database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
-		txTitles := repository.NewTitleRepository(tx)
-		dup, err := findExistingJellyfinTitle(txTitles, item.TitleType, imdbPtr, tmdbPtr, lookupTVDBPtr, extIDPtr, item.OriginalName, item.Year)
+		_, _, c, err := createJellyfinTitleInTx(ctx, tx, item, now)
 		if err != nil {
 			return err
 		}
-		if dup != nil {
-			return nil
-		}
-
-		matchStatus := model.MatchStatusPendingReview
-		if tmdbPtr != nil && *tmdbPtr > 0 {
-			matchStatus = model.MatchStatusConfirmed
-		}
-		matchSource := item.MatchSource
-		var origTitle *string
-		if item.OriginalName != "" {
-			orig := item.OriginalName
-			origTitle = &orig
-		}
-
-		title := &model.Title{
-			Type:             item.TitleType,
-			Year:             item.Year,
-			Status:           model.TitleStatusPlanToWatch,
-			ExternalSourceID: extIDPtr,
-			IMDBID:           imdbPtr,
-			TMDBID:           tmdbPtr,
-			TVDBID:           tvdbPtr,
-			MatchStatus:      matchStatus,
-			MatchSource:      &matchSource,
-			OriginalTitle:    origTitle,
-			ArrIgnored:       true,
-		}
-		names := []model.TitleName{{
-			Name:      item.TitleName,
-			Language:  "en",
-			IsPrimary: true,
-		}}
-
-		titleWriter := repository.NewTitleWriter(tx)
-		titleID, err := titleWriter.Create(ctx, title, names)
-		if err != nil {
-			return fmt.Errorf("create title: %w", err)
-		}
-		if item.TitleType == model.TitleTypeMovie {
-			if err := titleWriter.MarkDownloaded(ctx, titleID, now); err != nil {
-				return fmt.Errorf("mark title downloaded: %w", err)
-			}
-		}
-
-		payloadJSON, err := json.Marshal(EnrichmentPayload{
-			TitleID:       titleID,
-			TitleName:     item.TitleName,
-			Year:          item.Year,
-			TitleType:     item.TitleType,
-			IMDBID:        item.IDs.IMDB,
-			TMDBID:        item.IDs.TMDB,
-			TVDBID:        item.IDs.TVDB,
-			PreserveMatch: false,
-		})
-		if err != nil {
-			return fmt.Errorf("marshal enrichment payload: %w", err)
-		}
-		dedupKey := fmt.Sprintf("enrichment:%d", titleID)
-		if _, err := repository.NewTaskWriter(tx).Enqueue(ctx, model.TaskTypeEnrichment, string(payloadJSON), &dedupKey); err != nil {
-			return fmt.Errorf("enqueue enrichment: %w", err)
-		}
-
-		created = true
+		created = c
 		return nil
 	})
 	return created, err
