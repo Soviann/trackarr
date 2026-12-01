@@ -79,7 +79,7 @@
 | `Genre` | `ListWithCounts` | `ReplaceForTitle` |
 | `Setting` | `Get` | `Set`, `Delete` |
 | `MatchEvent` | `ListRecent` (includes cover URL join) | `Create` |
-| `SeasonAudit` | `ListDismissals` | `Dismiss` |
+| `SeasonAudit` | `DuplicateGroups`, `DuplicateSeriesGroups`, `IsDismissed` | `Dismiss` |
 | `Stats` | `TotalWatchMinutes`, `TopGenres`, `TopActors`, `TopDirectors`, `TopWriters`, `TopComposers`, `CurrentStreak`, `BestStreak`, `GetWrappedData` | N/A (read-only) |
 | `People` | `Search` (Unicode NFD accent-tolerant, case-insensitive, partial & multi-token credit search over `titles.credits`) | N/A (read-only) |
 | `Wrapped` | `GetSnapshot`, `HasSnapshot`, `ListArchives` | `SaveSnapshot`, `DeleteSnapshot` |
@@ -95,7 +95,7 @@
 | `LibraryService` | `internal/service/library.go` | User scrobbles, auto-completion, rating prompts, notifications, manual rewatches, watch-event editing, deletion & undo restore | `docs/dev/database-model.md` |
 | `PlaybackHubService` | `internal/service/playback_hub.go` | In-memory singleton managing active media playback sessions with thread-safe RWMutex and 4h TTL | `docs/patterns.md` |
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
-| `JellyfinSyncService` | `internal/service/jellyfin_sync.go` | Outbound rating synchronization and scheduled/manual inbound unwatched movie synchronization with Jellyfin REST API | `docs/integrations.md` |
+| `JellyfinSyncService` | `internal/service/jellyfin_sync.go` | Outbound rating synchronization (with direct `external_source_id`/`AnyProviderIdEquals` resolution and short-TTL cache), scheduled/manual inbound unwatched movie & series sync, and manual idempotent watched-media catchup via Jellyfin REST API | `docs/integrations.md` |
 | `PlexService` | `internal/service/plex.go` | Plex webhook ingestion (`media.scrobble`, `media.rate`, `media.play`, `media.resume`, `media.stop`) | `docs/integrations.md` |
 | `ArrService` | `internal/service/arr.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, and Radarr/Sonarr deletion & exclusion cleanup | `docs/dev/arr-integration.md` |
 | `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, push alerts | `docs/integrations.md` |
@@ -107,10 +107,10 @@
 | `APILimiter` | `internal/service/ratelimiter.go` | Global 2 rps token bucket for external APIs | `docs/patterns.md` |
 | `CalendarService` | `internal/service/calendar.go` | RFC 5545 iCalendar generation (with configurable same-day episode grouping via `ical_group_same_day`), token rotation & range queries | `docs/user-guide.md` |
 | `BackgroundService` / `MetadataSyncService` | `internal/service/background.go` | Title metadata enrichment, synchronization (TMDB, AniList, TVDB), and incremental extended credits catch-up (`CatchUpExtendedCredits`) | `docs/background-jobs.md` |
-| `Scheduler` | `internal/service/scheduler.go` | Periodic cron orchestrator (Jellyfin unwatched movie sync, daily refresh, extended credits catch-up, cover maintenance, automated backups, wrapped checks) | `docs/background-jobs.md` |
-| `SeasonAuditService` | `internal/service/seasonaudit.go` | Split season detection and suggested merge engine | `docs/dev/anilist-sync.md` |
+| `Scheduler` | `internal/service/scheduler.go` | Periodic cron orchestrator (Jellyfin unwatched movie & series sync, daily refresh, extended credits catch-up, cover maintenance, automated backups, wrapped checks) | `docs/background-jobs.md` |
+| `SeasonAuditService` | `internal/service/seasonaudit.go` | Generalized duplicate movie/series and split anime season detection with direct or season-offset merge engine | `docs/dev/database-model.md` |
 | `SimklImporter` | `internal/service/simkl.go` | Simkl backup archive parser and database populator | `docs/deployment.md` |
-| `TaskQueueWorker` | `internal/service/taskqueue.go` | Asynchronous task execution engine with priority ordering (interactive pushes ahead of bulk enrichment) | `docs/background-jobs.md` |
+| `TaskQueueWorker` | `internal/service/taskqueue.go` | Asynchronous task execution engine with priority ordering (interactive pushes ahead of bulk enrichment) and shared short-TTL Jellyfin item cache | `docs/background-jobs.md` |
 | `APIKeyService` | `internal/service/api_key.go` | Labeled API Key authentication, format validation, memory-throttled usage tracking | `docs/patterns.md` |
 
 ### API Routes & Handlers (`internal/router/router.go`)
@@ -205,7 +205,9 @@
 | POST | `/api/admin/system-settings/test/jellyfin` | `adminSettings.TestJellyfin` | Test Jellyfin API connection |
 | POST | `/api/admin/system-settings/test/{app}` | `adminSettings.TestArr` | Test Radarr, Sonarr, Prowlarr connection |
 | POST | `/api/admin/jellyfin/sync-ratings` | `adminSettings.SyncJellyfinRatings` | Sync Trackarr ratings to Jellyfin (supports `dry_run`) |
-| POST | `/api/admin/jellyfin/sync-movies` | `adminSettings.SyncJellyfinMovies` | Sync unwatched movies from Jellyfin into Trackarr as `plan_to_watch` (supports `dry_run`) |
+| POST | `/api/admin/jellyfin/sync-movies` | `adminSettings.SyncJellyfinMovies` | Backwards-compatible unwatched movie-only sync from Jellyfin (`plan_to_watch`, supports `dry_run`) |
+| POST | `/api/admin/jellyfin/sync-unwatched` | `adminSettings.SyncJellyfinUnwatched` | Sync unwatched movies and series from Jellyfin into Trackarr as `plan_to_watch` (supports `dry_run`) |
+| POST | `/api/admin/jellyfin/catchup-watched` | `adminSettings.CatchupJellyfinWatched` | Manual idempotent catchup of already-watched Jellyfin movies and episodes (`dry_run` defaults to `true` when omitted) |
 | POST | `/api/admin/system-settings/vapid/generate` | `adminSettings.GenerateVAPIDKeys` | Generate NIST P-256 VAPID keypair |
 | POST | `/api/admin/refresh-all` | `admin.RefreshAll` | Trigger full library refresh (supports `?restart=true`) |
 | GET | `/api/admin/refresh-all/status` | `admin.GetRefreshAllStatus` | Query current library refresh progress and state |
@@ -215,9 +217,9 @@
 | GET | `/api/admin/export/csv` | `admin.ExportCSV` | 1-Click spreadsheet CSV library export download |
 | GET | `/api/admin/export/trakt` | `admin.ExportTrakt` | 1-Click Trakt.tv sync JSON export download |
 | POST | `/api/admin/import` | `admin.ImportBackup` | Upload and import backup (.zip, .gz, .json, .csv) with dry-run support |
-| GET | `/api/admin/season-audit` | `seasonAudit.List` | Suggested multi-season merges |
-| POST | `/api/admin/season-audit/accept` | `seasonAudit.Accept` | Execute suggested merge |
-| POST | `/api/admin/season-audit/dismiss` | `seasonAudit.Dismiss` | Dismiss suggested merge |
+| GET | `/api/admin/season-audit` | `seasonAudit.List` | Suggested duplicate movie/series and multi-season merge proposals (`merge_mode`: `direct` \| `season`) |
+| POST | `/api/admin/season-audit/accept` | `seasonAudit.Accept` | Execute direct duplicate merge (`season_number <= 0` or movie) or split-season attachment (`400` on cross-type mismatch) |
+| POST | `/api/admin/season-audit/dismiss` | `seasonAudit.Dismiss` | Dismiss suggested duplicate or season proposal |
 | GET | `/api/arr/{app}/rootfolder` | `arr.ProxyRootFolder` | Proxy root folder options from Radarr/Sonarr |
 | GET | `/api/arr/{app}/qualityprofile` | `arr.ProxyQualityProfile` | Proxy quality profile options from Radarr/Sonarr |
 | GET | `/api/arr/title/{id}` | `arr.GetTitleArr` | Get title Arr configuration, live status, episode counts, and Sonarr season details |
@@ -244,6 +246,7 @@
   - `TitleHandler.Countries`: key `countries:list:<rawQuery>`, tag `TagTitles`.
   - `TitleHandler.ReviewCount`: key `titles:review_count`, tag `TagTitles`.
 - **Deterministic Post-Commit Invalidation**: Mutating transactional writers (`TitleWriter`, `EpisodeWriter`, `SeasonWriter`, `WatchEventWriter`, `TitleRelationWriter`, `GenreWriter`, `SettingWriter`, `SeasonExternalIDWriter`) mark active transactions dirty via `database.MarkTxDirty(tx, ...)`. Upon successful commit via `database.WithTxContext` (or `CommitTx`), all cached keys matching the dirty tags are atomically evicted post-commit. Transactions that fail or roll back never invalidate, eliminating cache stampedes and preventing stale reads.
+- **Worker Jellyfin Item Cache (`TaskQueueWorker.jellyfinCache`)**: Separate bounded `cache.Cache` (`256` entries, `5m` TTL) shared across consecutive `jellyfin_rating_push` tasks to cache resolved Jellyfin items (and any fallback catalog fetch) without re-downloading the full Jellyfin library on every rating update.
 
 ---
 
@@ -355,9 +358,9 @@
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
 | `/admin/tasks` | `AdminTasks` | `pages/AdminTasks.tsx` | Background task queue & diagnostics: widescreen scannable layout (1200px), sticky AdminHeader, and centered floating batch action bar |
 | `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Web Push Notifications: VAPID key generation and admin contact subject, automatic configuration status, and notification triggers (rating reminder, failed task, series ended) |
-| `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched movie sync, and setup guides |
+| `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched media sync (movies & series), manual watched-media catchup with mandatory dry-run preview `BottomSheet`, and setup guides |
 | `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, live token refresh, disconnect confirmation modal, and sticky AdminHeader |
-| `/admin/season-audit` | `AdminSeasonAudit` | `pages/AdminSeasonAudit.tsx` | Split anime season audit: responsive visual diff connectors (1200px), sticky AdminHeader, and merge modal drawers |
+| `/admin/season-audit` | `AdminSeasonAudit` | `pages/AdminSeasonAudit.tsx` | Generalized duplicate & season audit: movie/series & match-status badges, responsive visual diff connectors (1200px), direct duplicate merge vs split-season modal drawer, and sticky AdminHeader |
 | `/admin/validate` | `Validate` | `pages/Validate.tsx` | Match validation & rematching workspace: interactive status picker, search drawer, and merge utilities |
 | `/admin/help` | `Help` | `pages/Help.tsx` | In-app user guides, FAQs, and setup instructions accordion |
 | `/anilist/callback` | `AnilistCallback` | `pages/AnilistCallback.tsx` | AniList OAuth authorization code return handler |
@@ -369,6 +372,6 @@
 1. **SQLite Single Writer**: SQLite connection pool is locked to `MaxOpenConns=1`. Never open nested transactions.
 2. **Frontend Re-Embed**: `dist/` is embedded in the Go binary. After editing frontend and running `make test-front`, run `touch main.go` so `air` re-embeds the assets.
 3. **PWA Cache Busting**: The service worker caches aggressively. When validating UI changes in the browser, append `?t=$(date +%s)` to the test URL.
-4. **Title Merge Semantics (`TitleWriter.Merge`)**: Consolidating source into dest transfers missing external IDs and metadata (`sonarr_id`, `radarr_id`, `sonarr_deleted_at`, `my_rating`, `cover_url`, `overview`, etc.) via `COALESCE`, maintains `arr_ignored = 0` if either was queued, preserves watched state (`watched = 1`, `external_source_id`) on colliding season episodes without dropping history, re-parents `watch_events.episode_id`, copies `title_genres`, recalculates `total_watch_minutes`, and purges orphan tasks.
+4. **Title Merge Semantics (`TitleWriter.Merge`)**: Consolidating source into dest skips season synthesis/migration on `movie` targets (and on 0-season `series` when `seasonOffset == 0 && sourceAniListID == 0 && destAniListID == 0`), transfers missing external IDs and metadata (`sonarr_id`, `radarr_id`, `sonarr_deleted_at`, `my_rating`, `cover_url`, `overview`, `downloaded_at`, `release_date`, `credits`, `tmdb_rating`, `anilist_rating`, `simkl_id`, `simkl_slug`, etc.) via `COALESCE`, maintains `arr_ignored = 0` if either was queued, preserves watched state (`watched = 1`, `external_source_id`) on colliding series season episodes without dropping history, re-parents `watch_events.episode_id`, copies `title_genres`, reconciles movie statuses (`completed` > `dropped` > `watching` > `plan_to_watch`), preserves movie `total_watch_minutes` (`max(watch_events*runtime, dest, source)`), recalculates series `total_watch_minutes`, and purges orphan `arr_push_<sourceID>` tasks.
 5. **Frontend i18n & Hardcoded Text Prevention**: English is the source language for all code, components, tests, and comments. Hardcoded French strings or French comments outside `locales/fr.ts` are forbidden and systematically enforced by both `make test-front` (`src/i18n/i18n-audit.test.ts`) and `make lint-front` (`npm run lint:i18n`). Exclusions for legitimate proper names or specific test assertions require an explicit `// i18n-ignore` inline annotation.
 6. **Responsive Ergonomics & Desktop Navigation**: Viewports ≥ 1024px engage `Sidebar` (collapsible rail persisted in `localStorage`) and fluid shelf grid (`auto-fill, minmax(105px..160px, 1fr)`). Navigation state follows contextual highlighting (`getActiveTab`) where `/add` and `/admin/validate` preserve the `Explore` tab context, `/continue-watching` and `/coming-up` preserve `Collection`, and `/releases` preserves `Calendar`.

@@ -21,7 +21,7 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 - Unified People & Title search (`/search`), search deduplication, full-card navigation, external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), and desktop sticky top header.
 - Single-line closed filter handle, scrolling dismissible chips, and compact filter drawer with selects.
 - Gestures & shortcuts: Power user shortcuts (`Cmd+K`, `/`, `W`, `1..9`, `Escape`, `Shift+Click`), Universal Undo snackbar, circular `+1` quick mark, multi-select mode, mobile swipe actions, pull-to-refresh.
-- Match Review, Rematching, and Season Audit.
+- Match Review, Rematching, and Duplicate & Season Audit.
 - Comprehensive Q&A and troubleshooting based on real-world edge cases.
 
 ### 3. [API Setup & Credentials Guide](api-setup.md)
@@ -29,7 +29,7 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 - Exact form fields, OAuth callback URLs, and permissions.
 
 ### 4. [Integrations & Webhooks](integrations.md)
-- Real-time scrobbling, rating sync, `ItemAdded` auto-addition, and scheduled/manual unwatched movie sync via **Jellyfin** & **Plex** (webhooks, API sync, template, deduplication, and CLI rating sync).
+- Real-time scrobbling, rating sync, `ItemAdded` auto-addition, scheduled/manual unwatched media sync (movies & series), and manual watched-media catchup via **Jellyfin** & **Plex** (webhooks, API sync, template, deduplication, and CLI rating sync).
 - Downstream **Radarr & Sonarr** download webhooks (`POST /api/webhook/arr/{secret}`) with emerald availability badges and Web Push notifications.
 - **AniList** bidirectional sync (progress, scores, multi-part season chaining).
 - **Radarr & Sonarr** (*arr) integration, Arr Queue, and Prowlarr releases.

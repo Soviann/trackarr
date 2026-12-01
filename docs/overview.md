@@ -9,13 +9,13 @@
 **Trackarr** is a fast, lightweight, and self-hosted personal media tracker for movies, TV shows, and anime.
 
 ### What Trackarr Does
-- **Automatic Scrobbling & Library Sync**: Automatically logs finished movies and episodes via Jellyfin and Plex webhooks, ingests newly added Jellyfin movies/series via `ItemAdded`, and syncs unwatched Jellyfin movies automatically.
+- **Automatic Scrobbling & Library Sync**: Automatically logs finished movies and episodes via Jellyfin and Plex webhooks, ingests newly added Jellyfin movies/series via `ItemAdded`, automatically syncs unwatched Jellyfin movies and series, and supports manual idempotent watched-media catchup with mandatory dry-run preview.
 - **Unified Library**: Track your media across standard statuses: *Watching*, *Caught up*, *Plan to Watch*, *Completed*, and *Dropped*.
 - **Instant Episode Progress**: One-tap progress tracking with episode counters, next episode hero actions, and upcoming air dates.
 - **Ratings & AniList Sync**: Native 1–10 scoring with automatic background synchronization to AniList (including multi-part season chaining).
 - ***arr Stack Integration**: Live checks with Radarr and Sonarr, colored status borders, and direct queue management.
 - **Prowlarr Releases Feed**: 1-click addition from your indexer releases into Trackarr.
-- **Smart Matching Engine**: Resolves external IDs across TMDB, TVDB, IMDb, and AniList with multi-candidate AI disambiguation and Gemini episode verification.
+- **Smart Matching Engine & Duplicate Audit**: Resolves external IDs across TMDB, TVDB, IMDb, and AniList with multi-candidate AI disambiguation and Gemini episode verification, and detects duplicate movies, series, and split anime seasons in **Duplicate & Season Audit** for safe merging.
 - **Dedicated Upcoming Airing Page & Multi-View Calendar**: Rapid at-a-glance view of all titles airing soon with next episodes and dates (`/coming-up`), alongside a multi-view interactive calendar (monthly grid, weekly timeline, and chronological lists at `/calendar`) with token-secured RFC 5545 calendar subscription feed.
 - **Sagas & Franchise Hub**: Chronological timeline ordering for movie collections, TV universes, and anime side stories with completion gauges, 1-click missing title additions, and Saga Smart Next-Up continuity across Continue Watching and hero cards.
 - **Configurable Streaming Providers**: Availability badges for active streaming subscriptions (Netflix, Prime Video, Disney+, Apple TV+, Max, etc.).
