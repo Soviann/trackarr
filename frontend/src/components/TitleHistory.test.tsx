@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { TitleHistory } from './TitleHistory'
+import { BottomSheet } from './BottomSheet'
 import { UndoProvider } from '../context/UndoContext'
 import { UndoSnackbar } from './UndoSnackbar'
 import { useApi } from '../hooks/useApi'
@@ -355,6 +356,65 @@ describe('TitleHistory', () => {
     })
     // Unmounted TitleHistory should not trigger a stale refetch, but still notifies TitleDetail + store
     expect(mockMutate).toHaveBeenCalledTimes(1)
+    expect(onMutate).toHaveBeenCalledWith(restoredTitle)
+    expect(mockInvalidate).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores deleted watch event via UndoSnackbar while TitleHistory remains open inside BottomSheet', async () => {
+    const afterDeleteTitle = makeMockTitle({ total_watch_minutes: 120, watch_count: 2 })
+    const restoredTitle = makeMockTitle({ total_watch_minutes: 240, watch_count: 3 })
+    const deleteResp: DeleteWatchEventResponse = {
+      title: afterDeleteTitle,
+      deleted_event: {
+        id: 101,
+        title_id: 42,
+        episode_id: null,
+        source: 'manual',
+        raw_payload: null,
+        created_at: '2026-10-15T12:00:00Z',
+      },
+      previous_status: 'completed',
+    }
+
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(deleteResp)
+      .mockResolvedValueOnce(restoredTitle)
+
+    const onClose = vi.fn()
+    const onMutate = vi.fn()
+    render(
+      <UndoProvider>
+        <BottomSheet open onClose={onClose} ariaLabel="Watch History">
+          <TitleHistory titleId={42} onClose={onClose} onMutate={onMutate} />
+        </BottomSheet>
+        <UndoSnackbar />
+      </UndoProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete watch event' })[0])
+
+    await waitFor(() => {
+      expect(screen.getByText('Removed watch event (Movie)')).toBeTruthy()
+    })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/titles/42/history/restore', {
+        method: 'POST',
+        body: JSON.stringify({
+          episode_id: null,
+          source: 'manual',
+          created_at: '2026-10-15T12:00:00Z',
+          raw_payload: null,
+          previous_status: 'completed',
+        }),
+      })
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(mockMutate).toHaveBeenCalledTimes(2)
     expect(onMutate).toHaveBeenCalledWith(restoredTitle)
     expect(mockInvalidate).toHaveBeenCalledTimes(2)
   })

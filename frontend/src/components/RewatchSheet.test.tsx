@@ -293,4 +293,40 @@ describe('RewatchSheet', () => {
     expect(onSuccess).not.toHaveBeenCalled()
     expect(mockInvalidate).not.toHaveBeenCalled()
   })
+
+  it('supports arrow, Home, and End keys for radiogroup scope navigation', () => {
+    const series = makeSeries()
+    render(<RewatchSheet open onClose={vi.fn()} title={series} />)
+
+    const fullRadio = screen.getByRole('radio', { name: 'Full series' })
+    const seasonRadio = screen.getByRole('radio', { name: 'Specific season' })
+    const episodeRadio = screen.getByRole('radio', { name: 'Single episode' })
+
+    fullRadio.focus()
+    expect(fullRadio.getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.keyDown(fullRadio, { key: 'ArrowRight' })
+    expect(seasonRadio.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(seasonRadio)
+
+    fireEvent.keyDown(seasonRadio, { key: 'ArrowDown' })
+    expect(episodeRadio.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(episodeRadio)
+
+    fireEvent.keyDown(episodeRadio, { key: 'ArrowRight' })
+    expect(fullRadio.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(fullRadio)
+
+    fireEvent.keyDown(fullRadio, { key: 'ArrowLeft' })
+    expect(episodeRadio.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(episodeRadio)
+
+    fireEvent.keyDown(episodeRadio, { key: 'Home' })
+    expect(fullRadio.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(fullRadio)
+
+    fireEvent.keyDown(fullRadio, { key: 'End' })
+    expect(episodeRadio.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(episodeRadio)
+  })
 })

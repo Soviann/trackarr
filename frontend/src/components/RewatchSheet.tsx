@@ -70,6 +70,26 @@ export function RewatchSheet({ open, onClose, title, onSuccess }: RewatchSheetPr
 
   const seasonsRef = useRef(seasonsWithEpisodes)
   seasonsRef.current = seasonsWithEpisodes
+  const scopeBtnRefs = useRef<(HTMLButtonElement | null)[]>([])
+
+  const handleScopeKeyDown = (e: KeyboardEvent, idx: number) => {
+    if (saving) return
+    let nextIdx: number | null = null
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (idx + 1) % SCOPE_OPTIONS.length
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + SCOPE_OPTIONS.length) % SCOPE_OPTIONS.length
+    } else if (e.key === 'Home') {
+      nextIdx = 0
+    } else if (e.key === 'End') {
+      nextIdx = SCOPE_OPTIONS.length - 1
+    }
+    if (nextIdx === null) return
+    e.preventDefault()
+    setError(null)
+    setScope(SCOPE_OPTIONS[nextIdx].value)
+    scopeBtnRefs.current[nextIdx]?.focus()
+  }
 
   useEffect(() => {
     if (!open) return
@@ -185,16 +205,20 @@ export function RewatchSheet({ open, onClose, title, onSuccess }: RewatchSheetPr
                   role="radiogroup"
                   aria-labelledby="rewatch-scope-label"
                 >
-                  {SCOPE_OPTIONS.map((opt) => {
+                  {SCOPE_OPTIONS.map((opt, idx) => {
                     const active = scope === opt.value
                     return (
                       <button
                         key={opt.value}
+                        ref={(el) => {
+                          scopeBtnRefs.current[idx] = el
+                        }}
                         type="button"
                         role="radio"
                         aria-checked={active}
                         className={clsx(s.scopeBtn, active && s.scopeBtnActive)}
                         disabled={saving}
+                        onKeyDown={(e) => handleScopeKeyDown(e, idx)}
                         onClick={() => {
                           setError(null)
                           setScope(opt.value)

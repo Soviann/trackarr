@@ -322,3 +322,23 @@
 .cancelBtn:hover:not(:disabled) {
   background: var(--border-strong);
 }
+
+@media (max-width: 767px), (pointer: coarse) {
+  .closeBtn {
+    width: 44px;
+    height: 44px;
+    font-size: 14px;
+  }
+
+  .iconBtn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .dateInput,
+  .saveBtn,
+  .cancelBtn {
+    min-height: 44px;
+    height: 44px;
+  }
+}
