@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/model"
@@ -155,10 +156,28 @@ type arrDeleteRequest struct {
 	AddImportExclusion *bool `json:"add_import_exclusion"`
 }
 
-// DeleteTitleArr removes a movie from Radarr and clears local radarr_id and downloaded_at.
-func (h *ArrHandler) DeleteTitleArr(w http.ResponseWriter, r *http.Request) error {
+func (h *ArrHandler) ensureConfigured() error {
 	if h.titles == nil || h.arrSvc == nil {
 		return httputil.InternalError("Arr handler not properly configured", fmt.Errorf("missing dependencies"))
+	}
+	return nil
+}
+
+func (h *ArrHandler) loadTitle(titleID int64) (*model.Title, error) {
+	title, err := h.titles.GetByID(titleID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, httputil.NotFound("Title not found")
+		}
+		return nil, httputil.InternalError("Failed to get title", err)
+	}
+	return title, nil
+}
+
+// DeleteTitleArr removes a movie from Radarr or a series from Sonarr and clears local Arr and download state.
+func (h *ArrHandler) DeleteTitleArr(w http.ResponseWriter, r *http.Request) error {
+	if err := h.ensureConfigured(); err != nil {
+		return err
 	}
 
 	titleID, err := httputil.ParseIDParam(r, "id")
@@ -166,16 +185,13 @@ func (h *ArrHandler) DeleteTitleArr(w http.ResponseWriter, r *http.Request) erro
 		return httputil.BadRequest("Invalid ID")
 	}
 
-	title, err := h.titles.GetByID(titleID)
+	title, err := h.loadTitle(titleID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return httputil.NotFound("Title not found")
-		}
-		return httputil.InternalError("Failed to get title", err)
+		return err
 	}
 
-	if title.Type != model.TitleTypeMovie {
-		return httputil.BadRequest("Only movie titles can be deleted from Radarr")
+	if title.Type != model.TitleTypeMovie && title.Type != model.TitleTypeSeries {
+		return httputil.BadRequest("Only movie and series titles can be deleted from Arr")
 	}
 
 	var req arrDeleteRequest
@@ -194,15 +210,121 @@ func (h *ArrHandler) DeleteTitleArr(w http.ResponseWriter, r *http.Request) erro
 		addImportExclusion = *req.AddImportExclusion
 	}
 
-	err = h.arrSvc.DeleteMovieFromRadarr(r.Context(), service.RadarrDeletePayload{
-		TitleID:            title.ID,
-		RadarrID:           title.RadarrID,
-		TMDBID:             title.TMDBID,
-		DeleteFiles:        deleteFiles,
-		AddImportExclusion: addImportExclusion,
+	switch title.Type {
+	case model.TitleTypeMovie:
+		err = h.arrSvc.DeleteMovieFromRadarr(r.Context(), service.RadarrDeletePayload{
+			TitleID:            title.ID,
+			RadarrID:           title.RadarrID,
+			TMDBID:             title.TMDBID,
+			DeleteFiles:        deleteFiles,
+			AddImportExclusion: addImportExclusion,
+		})
+		if err != nil {
+			return httputil.InternalError("Failed to delete from Radarr", err)
+		}
+	case model.TitleTypeSeries:
+		err = h.arrSvc.DeleteSeriesFromSonarr(r.Context(), service.SonarrDeletePayload{
+			TitleID:                title.ID,
+			SonarrID:               title.SonarrID,
+			TVDBID:                 title.TVDBID,
+			DeleteFiles:            deleteFiles,
+			AddImportListExclusion: addImportExclusion,
+		})
+		if err != nil {
+			return httputil.InternalError("Failed to delete from Sonarr", err)
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{
+		"status": "ok",
 	})
+	return nil
+}
+
+type arrSeasonMonitoringRequest struct {
+	Monitored *bool `json:"monitored"`
+}
+
+// UpdateSeasonMonitoring toggles the monitored state of a single Sonarr season.
+func (h *ArrHandler) UpdateSeasonMonitoring(w http.ResponseWriter, r *http.Request) error {
+	if err := h.ensureConfigured(); err != nil {
+		return err
+	}
+
+	titleID, err := httputil.ParseIDParam(r, "id")
 	if err != nil {
-		return httputil.InternalError("Failed to delete from Radarr", err)
+		return httputil.BadRequest("Invalid ID")
+	}
+
+	seasonNumber, err := strconv.Atoi(chi.URLParam(r, "seasonNumber"))
+	if err != nil || seasonNumber < 0 {
+		return httputil.BadRequest("Invalid season number")
+	}
+
+	if r.Body == nil {
+		return httputil.BadRequest("Invalid JSON")
+	}
+	var req arrSeasonMonitoringRequest
+	if err := httputil.ReadJSON(r, &req, 1<<20); err != nil {
+		return httputil.BadRequest("Invalid JSON")
+	}
+	if req.Monitored == nil {
+		return httputil.BadRequest("monitored is required")
+	}
+
+	title, err := h.loadTitle(titleID)
+	if err != nil {
+		return err
+	}
+	if title.Type != model.TitleTypeSeries {
+		return httputil.BadRequest("Season monitoring is only supported for series titles")
+	}
+
+	details, err := h.arrSvc.UpdateSonarrSeasonMonitoring(r.Context(), title.ID, seasonNumber, *req.Monitored)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return httputil.NotFound("Title not found")
+		}
+		if errors.Is(err, service.ErrArrEntryNotFound) {
+			return httputil.NotFound("Series not found in Sonarr")
+		}
+		if errors.Is(err, service.ErrArrSeasonNotFound) {
+			return httputil.NotFound("Season not found in Sonarr")
+		}
+		return httputil.InternalError("Failed to update season monitoring in Sonarr", err)
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, details)
+	return nil
+}
+
+// SearchTitleArr triggers a Radarr MoviesSearch or Sonarr SeriesSearch command for the title.
+func (h *ArrHandler) SearchTitleArr(w http.ResponseWriter, r *http.Request) error {
+	if err := h.ensureConfigured(); err != nil {
+		return err
+	}
+
+	titleID, err := httputil.ParseIDParam(r, "id")
+	if err != nil {
+		return httputil.BadRequest("Invalid ID")
+	}
+
+	title, err := h.loadTitle(titleID)
+	if err != nil {
+		return err
+	}
+	if title.Type != model.TitleTypeMovie && title.Type != model.TitleTypeSeries {
+		return httputil.BadRequest("Only movie and series titles can be searched in Arr")
+	}
+
+	if err := h.arrSvc.SearchTitleInArr(r.Context(), title.ID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return httputil.NotFound("Title not found")
+		}
+		if errors.Is(err, service.ErrArrEntryNotFound) {
+			return httputil.NotFound("Title not found in Arr")
+		}
+		return httputil.InternalError("Failed to trigger Arr search", err)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
