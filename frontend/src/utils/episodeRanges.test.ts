@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { groupIntoRanges, formatRangeLabel, type RangableEpisode, type EpisodeRangeGroup } from './episodeRanges'
+import { describe, it, expect, afterEach } from 'vitest'
+import { groupIntoRanges, formatRangeLabel, type RangableEpisode } from './episodeRanges'
+import { setLocale } from '../i18n'
 
 function ep(season: number | null, episode: number | null, name: string | null = null): RangableEpisode {
   return { season_number: season, episode_number: episode, episode_name: name }
@@ -106,8 +107,25 @@ describe('groupIntoRanges', () => {
 })
 
 describe('formatRangeLabel', () => {
-  it('returns "Movie" for null season/episode', () => {
+  afterEach(() => {
+    setLocale('en')
+  })
+
+  it('returns localized movie label for null season/episode in English and French', () => {
+    setLocale('en')
     expect(formatRangeLabel({ seasonNumber: null, startEp: null, endEp: null, episodeName: null, items: [] })).toBe('Movie')
+
+    setLocale('fr')
+    expect(formatRangeLabel({ seasonNumber: null, startEp: null, endEp: null, episodeName: null, items: [] })).toBe('Film')
+  })
+
+  it('uses explicit movieLabel override when provided', () => {
+    expect(
+      formatRangeLabel(
+        { seasonNumber: null, startEp: null, endEp: null, episodeName: null, items: [] },
+        'Feature Film'
+      )
+    ).toBe('Feature Film')
   })
 
   it('returns single episode label', () => {
