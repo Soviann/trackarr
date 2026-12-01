@@ -24,6 +24,14 @@ type SortOrderType = 'timeline' | 'release'
 
 const DEFAULT_VISIBLE_COUNT = 3
 
+export function clearRelationArrIds(relations: TitleRelation[], titleId: number): TitleRelation[] {
+  return relations.map((r) =>
+    r.matched_title_id === titleId
+      ? { ...r, matched_radarr_id: null, matched_sonarr_id: null }
+      : r
+  )
+}
+
 export function FranchiseRelationsSection({
   relations: initialRelations = [],
   accentHex,
@@ -696,23 +704,13 @@ export function FranchiseRelationsSection({
             setArrPushTitle(null)
           }}
           onUnlinked={() => {
-            setRelations((prev) =>
-              prev.map((r) =>
-                r.matched_title_id === arrPushTitle.id
-                  ? { ...r, matched_radarr_id: null, matched_sonarr_id: null }
-                  : r
-              )
-            )
+            const targetId = arrPushTitle.id
+            setRelations((prev) => clearRelationArrIds(prev, targetId))
             void invalidate()
           }}
           onDeleted={() => {
-            setRelations((prev) =>
-              prev.map((r) =>
-                r.matched_title_id === arrPushTitle.id
-                  ? { ...r, matched_radarr_id: null }
-                  : r
-              )
-            )
+            const targetId = arrPushTitle.id
+            setRelations((prev) => clearRelationArrIds(prev, targetId))
             void invalidate()
             setShowArrPush(false)
             setArrPushTitle(null)

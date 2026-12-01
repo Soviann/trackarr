@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useState } from 'preact/hooks'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/preact'
-import { TitleDetail } from './TitleDetail'
+import { TitleDetail, applyArrDeletedToTitle } from './TitleDetail'
 import { useApi } from '../hooks/useApi'
 import { apiFetch } from '../api'
 import { setLocale } from '../i18n'
@@ -542,6 +542,314 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       })
       expect(setDataMock).not.toHaveBeenCalled()
       expect(mockInvalidate).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Sonarr deletion wiring', () => {
+    function buildLinkedSeries(overrides: Partial<Title> = {}): Title {
+      return {
+        ...mockNormalSeries,
+        id: 65,
+        type: 'series',
+        tvdb_id: 81189,
+        sonarr_id: 42,
+        sonarr_deleted_at: null,
+        downloaded_at: '2026-01-15T10:00:00Z',
+        status: 'watching',
+        my_rating: 9,
+        personal_notes: 'Keep watching season one',
+        watch_count: 2,
+        first_watched_at: '2025-11-01T10:00:00Z',
+        last_watched_at: '2026-01-10T10:00:00Z',
+        total_watch_minutes: 90,
+        original_title: 'Breaking Bad',
+        names: [{ id: 1, title_id: 65, name: 'Breaking Bad', language: 'en', is_primary: true }],
+        seasons: [
+          {
+            id: 651,
+            title_id: 65,
+            season_number: 1,
+            total_episodes: 2,
+            episode_count: 2,
+            watched_count: 1,
+            episodes: [
+              {
+                id: 6501,
+                season_id: 651,
+                episode: 1,
+                name: 'Pilot',
+                air_date: '2008-01-20',
+                watched: true,
+                first_watched_at: '2025-11-01T10:00:00Z',
+                last_watched_at: '2025-11-01T10:00:00Z',
+                downloaded_at: '2026-01-15T10:00:00Z',
+              },
+              {
+                id: 6502,
+                season_id: 651,
+                episode: 2,
+                name: "Cat's in the Bag...",
+                air_date: '2008-01-27',
+                watched: false,
+                first_watched_at: null,
+                last_watched_at: null,
+                downloaded_at: '2026-01-15T10:00:00Z',
+              },
+            ],
+          },
+          {
+            id: 652,
+            title_id: 65,
+            season_number: 2,
+            total_episodes: 1,
+            episode_count: 1,
+            watched_count: 0,
+            episodes: [
+              {
+                id: 6503,
+                season_id: 652,
+                episode: 1,
+                name: 'Seven Thirty-Seven',
+                air_date: '2009-03-08',
+                watched: false,
+                first_watched_at: null,
+                last_watched_at: null,
+                downloaded_at: '2026-01-16T10:00:00Z',
+              },
+            ],
+          },
+        ],
+        next_episode: {
+          id: 6502,
+          season_id: 651,
+          episode: 2,
+          season_number: 1,
+          name: "Cat's in the Bag...",
+          air_date: '2008-01-27',
+          downloaded_at: '2026-01-15T10:00:00Z',
+          is_tba: false,
+        },
+        ...overrides,
+      }
+    }
+
+    function mockSonarrApis(opts?: { deleteError?: Error }) {
+      vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+        if (path === '/settings') return {}
+        if (path === '/admin/arr') return { sonarr_std_root_folder: '/tv', sonarr_std_quality_profile: '1' }
+        if (path.includes('/rootfolder')) return [{ id: 1, path: '/tv' }]
+        if (path.includes('/qualityprofile')) return [{ id: 1, name: 'HD-1080p' }]
+        if (path === '/arr/title/65' && (!init || !init.method || init.method === 'GET')) {
+          return {
+            app: 'sonarr',
+            exists: true,
+            arr_id: 42,
+            status: 'continuing',
+            monitored: true,
+            quality_profile_id: 1,
+            root_folder_path: '/tv',
+            has_file: true,
+            episode_file_count: 3,
+            total_episode_count: 3,
+            size_on_disk: 4 * 1024 ** 3,
+            seasons: [
+              { season_number: 1, monitored: true, episode_file_count: 2, total_episode_count: 2, size_on_disk: 2 * 1024 ** 3 },
+              { season_number: 2, monitored: true, episode_file_count: 1, total_episode_count: 1, size_on_disk: 2 * 1024 ** 3 },
+            ],
+          }
+        }
+        if (path === '/arr/title/65' && init?.method === 'DELETE') {
+          if (opts?.deleteError) throw opts.deleteError
+          return { status: 'ok' }
+        }
+        return {}
+      })
+    }
+
+    it('clears sonarr_id and all downloaded_at fields, sets sonarr_deleted_at when exclusion is checked, preserves metadata, and invalidates store', async () => {
+      const initialSeries = buildLinkedSeries()
+      mockSonarrApis()
+
+      let latestSeries: Title | null = initialSeries
+      function StatefulSeriesDetail() {
+        const [series, setSeries] = useState<Title | null>(initialSeries)
+        latestSeries = series
+        vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+          if (endpoint === '/settings') {
+            return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
+          return {
+            data: series,
+            loading: false,
+            error: null,
+            mutate: vi.fn(),
+            setData: (updater: unknown) => {
+              setSeries((prev) =>
+                typeof updater === 'function' ? (updater as (p: Title | null) => Title | null)(prev) : (updater as Title | null)
+              )
+            },
+          }
+        })
+        return <TitleDetail id="65" />
+      }
+
+      render(<StatefulSeriesDetail />)
+
+      expect(screen.getAllByText('Manage in Sonarr').length).toBeGreaterThanOrEqual(1)
+      expect(screen.getByText(/✓ Available/)).toBeTruthy()
+      expect(screen.getAllByLabelText('Available').length).toBe(2)
+      expect(screen.getByText('Watching')).toBeTruthy()
+      expect(screen.getByText('9')).toBeTruthy()
+      expect(screen.getByText('×2')).toBeTruthy()
+      expect((screen.getByLabelText('Personal Notes') as HTMLTextAreaElement).value).toBe('Keep watching season one')
+
+      fireEvent.click(screen.getAllByText('Manage in Sonarr')[0])
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete from Sonarr' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm permanent deletion' }))
+
+      await waitFor(() => {
+        expect(mockInvalidate).toHaveBeenCalledOnce()
+        expect(screen.getAllByText('Re-add to Sonarr').length).toBeGreaterThanOrEqual(1)
+      })
+
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/arr/title/65',
+        expect.objectContaining({
+          method: 'DELETE',
+          body: JSON.stringify({ delete_files: true, add_import_exclusion: true }),
+        })
+      )
+      expect(screen.getByText('Deleted')).toBeTruthy()
+      expect(screen.queryByText('Manage in Sonarr')).toBeNull()
+      expect(screen.queryByText('Send to Sonarr')).toBeNull()
+      expect(screen.queryByText(/Available/)).toBeNull()
+      expect(screen.queryAllByLabelText('Available')).toEqual([])
+
+      expect(screen.getByText('Watching')).toBeTruthy()
+      expect(screen.getByText('9')).toBeTruthy()
+      expect(screen.getByText('×2')).toBeTruthy()
+      expect((screen.getByLabelText('Personal Notes') as HTMLTextAreaElement).value).toBe('Keep watching season one')
+
+      expect(latestSeries?.sonarr_id).toBeNull()
+      expect(latestSeries?.downloaded_at).toBeNull()
+      expect(latestSeries?.sonarr_deleted_at).toBeTruthy()
+      expect(Number.isNaN(Date.parse(latestSeries?.sonarr_deleted_at ?? ''))).toBe(false)
+      expect(latestSeries?.next_episode?.downloaded_at).toBeNull()
+      expect(latestSeries?.seasons.flatMap((ss) => ss.episodes).every((ep) => ep.downloaded_at === null)).toBe(true)
+      expect(latestSeries?.watch_count).toBe(2)
+      expect(latestSeries?.last_watched_at).toBe('2026-01-10T10:00:00Z')
+    })
+
+    it('clears sonarr_deleted_at and transitions to "Send to Sonarr" when add_import_exclusion is unchecked', async () => {
+      const initialSeries = buildLinkedSeries({ sonarr_deleted_at: '2025-12-01T00:00:00Z' })
+      mockSonarrApis()
+
+      let latestSeries: Title | null = initialSeries
+      function StatefulSeriesDetail() {
+        const [series, setSeries] = useState<Title | null>(initialSeries)
+        latestSeries = series
+        vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+          if (endpoint === '/settings') {
+            return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
+          return {
+            data: series,
+            loading: false,
+            error: null,
+            mutate: vi.fn(),
+            setData: (updater: unknown) => {
+              setSeries((prev) =>
+                typeof updater === 'function' ? (updater as (p: Title | null) => Title | null)(prev) : (updater as Title | null)
+              )
+            },
+          }
+        })
+        return <TitleDetail id="65" />
+      }
+
+      render(<StatefulSeriesDetail />)
+
+      fireEvent.click(screen.getAllByText('Manage in Sonarr')[0])
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete from Sonarr' }))
+
+      const exclusionCheckbox = screen.getByRole('checkbox') as HTMLInputElement
+      expect(exclusionCheckbox.checked).toBe(true)
+      fireEvent.click(exclusionCheckbox)
+      expect(exclusionCheckbox.checked).toBe(false)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm permanent deletion' }))
+
+      await waitFor(() => {
+        expect(mockInvalidate).toHaveBeenCalledOnce()
+        expect(screen.getAllByText('Send to Sonarr').length).toBeGreaterThanOrEqual(1)
+      })
+
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/arr/title/65',
+        expect.objectContaining({
+          method: 'DELETE',
+          body: JSON.stringify({ delete_files: true, add_import_exclusion: false }),
+        })
+      )
+      expect(screen.queryByText('Re-add to Sonarr')).toBeNull()
+      expect(screen.queryByText('Deleted')).toBeNull()
+      expect(screen.queryByText(/Available/)).toBeNull()
+      expect(screen.queryAllByLabelText('Available')).toEqual([])
+
+      expect(latestSeries?.sonarr_id).toBeNull()
+      expect(latestSeries?.sonarr_deleted_at).toBeNull()
+      expect(latestSeries?.downloaded_at).toBeNull()
+      expect(latestSeries?.next_episode?.downloaded_at).toBeNull()
+      expect(latestSeries?.seasons.flatMap((ss) => ss.episodes).every((ep) => ep.downloaded_at === null)).toBe(true)
+    })
+
+    it('keeps series state intact and does not call invalidate when Sonarr deletion fails', async () => {
+      const initialSeries = buildLinkedSeries()
+      const setDataMock = vi.fn()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: initialSeries, loading: false, error: null, mutate: vi.fn(), setData: setDataMock }
+      })
+      mockSonarrApis({ deleteError: new Error('Sonarr error 500') })
+
+      render(<TitleDetail id="65" />)
+      fireEvent.click(screen.getAllByText('Manage in Sonarr')[0])
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete from Sonarr' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm permanent deletion' }))
+
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Sonarr error 500')
+      })
+      expect(setDataMock).not.toHaveBeenCalled()
+      expect(mockInvalidate).not.toHaveBeenCalled()
+      expect(screen.getAllByLabelText('Available').length).toBe(2)
+    })
+
+    it('handles boundary series payloads without next_episode or episodes in applyArrDeletedToTitle', () => {
+      const bareSeries: Title = {
+        ...mockNormalSeries,
+        id: 66,
+        sonarr_id: 99,
+        downloaded_at: '2026-01-15T10:00:00Z',
+        seasons: [
+          {
+            id: 1,
+            title_id: 66,
+            season_number: 1,
+            total_episodes: 0,
+            episodes: undefined as unknown as Title['seasons'][number]['episodes'],
+          },
+        ],
+      }
+
+      const cleared = applyArrDeletedToTitle(bareSeries, false)
+      expect(cleared.sonarr_id).toBeNull()
+      expect(cleared.sonarr_deleted_at).toBeNull()
+      expect(cleared.downloaded_at).toBeNull()
+      expect(cleared.seasons[0].episodes).toEqual([])
+      expect('next_episode' in cleared).toBe(false)
     })
   })
 

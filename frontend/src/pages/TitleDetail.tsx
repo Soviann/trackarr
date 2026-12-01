@@ -49,6 +49,32 @@ function toggleEpisodeWatched(title: Title, episodeId: number): Title {
   }
 }
 
+export function applyArrDeletedToTitle(prev: Title, addImportExclusion: boolean): Title {
+  if (prev.type === 'movie') {
+    return {
+      ...prev,
+      radarr_id: null,
+      downloaded_at: null,
+    }
+  }
+  return {
+    ...prev,
+    sonarr_id: null,
+    sonarr_deleted_at: addImportExclusion ? new Date().toISOString() : null,
+    downloaded_at: null,
+    seasons: (prev.seasons ?? []).map((season) => ({
+      ...season,
+      episodes: (season.episodes ?? []).map((ep) => ({
+        ...ep,
+        downloaded_at: null,
+      })),
+    })),
+    ...(prev.next_episode
+      ? { next_episode: { ...prev.next_episode, downloaded_at: null } }
+      : {}),
+  }
+}
+
 function formatSeriesStatus(st: string | null) {
   if (!st) return ''
   return st.charAt(0).toUpperCase() + st.slice(1).replace('_', ' ')
@@ -381,6 +407,12 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         ? { ...prev, radarr_id: arrId }
         : { ...prev, sonarr_id: arrId, sonarr_deleted_at: null }
     })
+  }
+
+  const handleArrDeleted = (opts?: { addImportExclusion: boolean }) => {
+    const addImportExclusion = opts?.addImportExclusion ?? true
+    setData((prev) => (prev ? applyArrDeletedToTitle(prev, addImportExclusion) : prev))
+    void invalidate()
   }
 
   // Deleting removes the whole title (seasons, episodes, history). We can't stay
@@ -1204,10 +1236,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         onUnlinked={() => {
           setData((prev) => (prev ? { ...prev, sonarr_id: undefined, radarr_id: undefined } : prev))
         }}
-        onDeleted={() => {
-          setData((prev) => (prev ? { ...prev, radarr_id: null, downloaded_at: null } : prev))
-          void invalidate()
-        }}
+        onDeleted={handleArrDeleted}
       />
 
       <RatingPrompt
