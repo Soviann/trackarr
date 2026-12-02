@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.36.3] — 2026-12-02
+
+### Corrigé
+- **Migrations & i18n (`054_jellyfin_exclusions`, `en.ts`/`fr.ts`)** : Renommage de la migration `053_jellyfin_exclusions` en `054_jellyfin_exclusions` pour éviter la collision avec `053_titles_credits_refreshed_at`, et inclusion des clés de traduction `mediaServers.unwatchedSyncSummary` / `catchup*` manquantes.
+
 ## [v1.36.2] — 2026-12-02
 
 ### Ajouté
