@@ -58,7 +58,7 @@ export function FilterDatesTab({ filter, actions }: FilterDatesTabProps) {
         >
           {decadeOptions.map((opt) => (
             <option key={opt.value} value={opt.value}>
-              {opt.value === '' ? t('search.decadeAll') : opt.label}
+              {opt.value === '' ? t('search.decadeAll') : t('search.decadeLabel', { decade: opt.value })}
             </option>
           ))}
         </select>

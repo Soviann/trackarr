@@ -3,7 +3,7 @@ import { route } from 'preact-router'
 import { routeTo } from '../routes'
 import { apiFetch } from '../api'
 import { getCoverUrl, formatWatchtime } from '../utils'
-import { useTranslation, type TranslationKey } from '../i18n'
+import { useTranslation, getLocaleTag, type TranslationKey } from '../i18n'
 import type { WrappedResponse, WrappedTitleItem, TitleType } from '../types'
 import s from './Wrapped.module.css'
 
@@ -402,12 +402,12 @@ function SlideOverview({
         </div>
 
         <div className={s.overviewMiniCard}>
-          <div className={s.overviewMiniValue}>{data.overview.total_titles.toLocaleString()}</div>
+          <div className={s.overviewMiniValue}>{data.overview.total_titles.toLocaleString(getLocaleTag())}</div>
           <div className={s.overviewMiniLabel}>{t('wrapped.titlesWatched')}</div>
         </div>
 
         <div className={s.overviewMiniCard}>
-          <div className={s.overviewMiniValue}>{data.overview.episodes_watched.toLocaleString()}</div>
+          <div className={s.overviewMiniValue}>{data.overview.episodes_watched.toLocaleString(getLocaleTag())}</div>
           <div className={s.overviewMiniLabel}>{t('wrapped.episodesWatched')}</div>
         </div>
 
@@ -651,7 +651,7 @@ function SlideCastAndGenres({
             {actors.slice(0, 4).map((a) => (
               <div key={a.name} className={s.castItem}>
                 <span className={s.castName}>{a.name}</span>
-                <span className={s.castCount}>{a.count} titles</span>
+                <span className={s.castCount}>{t('wrapped.titlesCount', { count: a.count })}</span>
               </div>
             ))}
           </div>
@@ -664,7 +664,7 @@ function SlideCastAndGenres({
             {directors.slice(0, 4).map((d) => (
               <div key={d.name} className={s.castItem}>
                 <span className={s.castName}>{d.name}</span>
-                <span className={s.castCount}>{d.count} titles</span>
+                <span className={s.castCount}>{t('wrapped.titlesCount', { count: d.count })}</span>
               </div>
             ))}
           </div>
@@ -751,7 +751,7 @@ function SlidePersona({
 
         {createdAt && (
           <div className={s.archivedDateLabel}>
-            {t('wrapped.archivedOn', { date: new Date(createdAt).toLocaleDateString() })}
+            {t('wrapped.archivedOn', { date: new Date(createdAt).toLocaleDateString(getLocaleTag()) })}
           </div>
         )}
       </div>

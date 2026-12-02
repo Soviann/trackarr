@@ -315,7 +315,7 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                       type="text"
                       readOnly
                       value={sysSettings?.jellyfin_webhook_url || ''}
-                      placeholder="https://<your-domain>/api/webhook/jellyfin/<secret>"
+                      placeholder={t('mediaServers.jellyfinWebhookPlaceholder')}
                       className={`${s.input} ${s.inputCode}`}
                     />
                     {sysSettings?.jellyfin_webhook_url && (
@@ -486,7 +486,7 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                   <p className={s.helpText}>{t('mediaServers.jellyfinHelpStep1')}</p>
                   <div className={s.helpCode}>
                     <strong>{t('mediaServers.webhookUrlLabel')}:</strong>{' '}
-                    {sysSettings?.jellyfin_webhook_url || 'https://<your-domain>/api/webhook/jellyfin/<secret>'}
+                    {sysSettings?.jellyfin_webhook_url || t('mediaServers.jellyfinWebhookPlaceholder')}
                     <br />
                     {t('mediaServers.jellyfinNotificationType')}
                     <br />
@@ -545,7 +545,7 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                       type="text"
                       readOnly
                       value={sysSettings?.plex_webhook_url || ''}
-                      placeholder="https://<your-domain>/api/webhook/plex/<secret>"
+                      placeholder={t('mediaServers.plexWebhookPlaceholder')}
                       className={`${s.input} ${s.inputCode}`}
                     />
                     {sysSettings?.plex_webhook_url && (
@@ -584,7 +584,7 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                   <p className={s.helpText}>{t('mediaServers.plexHelpStep1')}</p>
                   <div className={s.helpCode}>
                     <strong>{t('mediaServers.webhookUrlLabel')}:</strong>{' '}
-                    {sysSettings?.plex_webhook_url || 'https://<your-domain>/api/webhook/plex/<secret>'}
+                    {sysSettings?.plex_webhook_url || t('mediaServers.plexWebhookPlaceholder')}
                     <br />
                     {t('mediaServers.plexPayloadDesc')}
                   </div>

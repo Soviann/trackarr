@@ -1,6 +1,6 @@
 import { Title, TitleType, TitleStatus } from './types'
 import type { SortField } from './store'
-import { getLocale, translate, type Locale, type TranslationKey } from './i18n'
+import { getLocale, getLocaleTag, translate, type Locale, type TranslationKey } from './i18n'
 
 /** Convert "#RRGGBB" to "rgba(R, G, B, alpha)". Returns empty string for invalid input. */
 export function hexToRgba(hex: string | null | undefined, alpha: number): string {
@@ -144,7 +144,7 @@ export function formatDate(dateStr: string | null | undefined, locale: Locale = 
   if (!dateStr) return ''
   const d = new Date(dateStr)
   if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return d.toLocaleDateString(getLocaleTag(locale), { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 /**
@@ -172,7 +172,7 @@ export function formatRelativeTime(dateStr: string, locale: Locale = getLocale()
       ? translate(locale, 'common.inHours', { n: hours })
       : translate(locale, 'common.hoursAgo', { n: hours })
   }
-  return d.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', { day: 'numeric', month: 'short' })
+  return d.toLocaleDateString(getLocaleTag(locale), { day: 'numeric', month: 'short' })
 }
 
 /** Full date + time for tooltips. */
@@ -180,7 +180,7 @@ export function formatDateTime(dateStr: string | null | undefined, locale: Local
   if (!dateStr) return ''
   const d = new Date(dateStr)
   if (isNaN(d.getTime())) return ''
-  return d.toLocaleString(locale === 'fr' ? 'fr-FR' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleString(getLocaleTag(locale), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 /** Formats a date string to "DD/MM/YYYY, HH:mm" (24h format). */
@@ -234,7 +234,7 @@ export function totalEpisodes(title: Title): number {
  * Natural decomposition of watch time into years, days, hours, minutes.
  * E.g. "3 ans 87 j 16 h" (FR) / "3 yrs 87 d 16 h" (EN).
  */
-export function formatHumanWatchtime(minutes: number | null | undefined, locale = 'fr'): string {
+export function formatHumanWatchtime(minutes: number | null | undefined, locale: string = getLocale()): string {
   if (!minutes || minutes <= 0) return '0 h'
   const totalMins = Math.round(minutes)
   const years = Math.floor(totalMins / (365 * 24 * 60))

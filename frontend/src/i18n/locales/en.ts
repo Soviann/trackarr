@@ -87,6 +87,8 @@ export const en = {
     notFound: 'Not found',
     retry: 'Retry',
     openExternal: 'Open on {source}',
+    anime: 'Anime',
+    dialog: 'Dialog',
   },
   add: {
     placeholder: 'Title name or URL...',
@@ -156,6 +158,7 @@ export const en = {
     dismiss: 'Dismiss',
     openCompanion: 'Open Live Companion',
     seasonEpisode: 'S{season}E{episode}',
+    liveBadge: 'LIVE',
   },
   search: {
     placeholder: 'Search titles or people...',
@@ -199,6 +202,7 @@ export const en = {
     tmdbRatingAny: 'TMDB: any',
     tmdbRatingMin: 'TMDB ≥ {n}',
     decadeAll: 'Decade: All',
+    decadeLabel: '{decade}s',
     releaseDate: 'Release date',
     dateFrom: 'From',
     dateTo: 'To',
@@ -957,6 +961,7 @@ export const en = {
     loadingMessage: 'Generating your annual retrospective with Gemini AI...',
     loadingError: 'Unable to load Wrapped retrospective',
     retry: 'Try Again',
+    titlesCount: '{count} titles',
   },
   undo: {
     undo: 'Undo',
@@ -1085,6 +1090,7 @@ export const en = {
     anilistIdSeason: 'AniList ID (S{season})',
     autoFindOtherIds: 'Auto-find the other IDs',
     autoFindHint: 'Leave blank to remove an ID. Tick the box to let matching fill the empty ones.',
+    episodesCount: '{count} eps',
   },
   anilistSheet: {
     heading: 'AniList Match',
@@ -1201,6 +1207,8 @@ export const en = {
     secretLabel: '{server} Webhook Secret',
     secretPlaceholder: 'Secret token for {server} URL',
     webhookUrlLabel: 'Webhook URL',
+    jellyfinWebhookPlaceholder: 'https://<your-domain>/api/webhook/jellyfin/<secret>',
+    plexWebhookPlaceholder: 'https://<your-domain>/api/webhook/plex/<secret>',
     copyUrl: 'Copy URL',
     copied: '✅ Copied!',
     lastScrobbleLabel: 'Last scrobble received',

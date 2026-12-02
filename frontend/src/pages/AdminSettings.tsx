@@ -19,6 +19,17 @@ export const METADATA_LANGUAGES = [
   { id: 'ja', flag: '🇯🇵', name: 'Japanese', nativeName: '日本語' },
 ] as const
 
+function getLocalizedLanguageName(langId: string, activeLocale: Locale, fallback: string): string {
+  try {
+    const displayNames = new Intl.DisplayNames([activeLocale], { type: 'language' })
+    const name = displayNames.of(langId)
+    if (name) return name.charAt(0).toUpperCase() + name.slice(1)
+  } catch {
+    // Fallback to static English name if Intl.DisplayNames is unavailable
+  }
+  return fallback
+}
+
 interface SystemSettings {
   tmdb_api_key?: string
   tmdb_configured?: boolean
@@ -311,7 +322,7 @@ export function AdminSettings({ path }: { path?: string }): JSX.Element {
                 <div className={s.dropdownSelected}>
                   <span className={s.flagIcon}>{currentLocale.flag}</span>
                   <span className={s.dropdownSelectedTitle}>{currentLocale.nativeName}</span>
-                  <span className={s.dropdownSelectedSub}>{currentLocale.name}</span>
+                  <span className={s.dropdownSelectedSub}>{getLocalizedLanguageName(currentLocale.id, locale, currentLocale.name)}</span>
                 </div>
                 <ChevronIcon isOpen={openDropdown === 'locale'} />
               </button>
@@ -335,7 +346,7 @@ export function AdminSettings({ path }: { path?: string }): JSX.Element {
                           <span className={s.flagIcon}>{loc.flag}</span>
                           <div className={s.dropdownItemInfo}>
                             <span className={s.dropdownItemTitle}>{loc.nativeName}</span>
-                            <span className={s.dropdownItemSub}>{loc.name}</span>
+                            <span className={s.dropdownItemSub}>{getLocalizedLanguageName(loc.id, locale, loc.name)}</span>
                           </div>
                         </div>
                         {isSelected && <span className={s.checkMark}>✓</span>}
@@ -367,7 +378,7 @@ export function AdminSettings({ path }: { path?: string }): JSX.Element {
                 <div className={s.dropdownSelected}>
                   <span className={s.flagIcon}>{currentMetaLang.flag}</span>
                   <span className={s.dropdownSelectedTitle}>{currentMetaLang.nativeName}</span>
-                  <span className={s.dropdownSelectedSub}>{currentMetaLang.name}</span>
+                  <span className={s.dropdownSelectedSub}>{getLocalizedLanguageName(currentMetaLang.id, locale, currentMetaLang.name)}</span>
                 </div>
                 <ChevronIcon isOpen={openDropdown === 'metadataLanguage'} />
               </button>
@@ -391,7 +402,7 @@ export function AdminSettings({ path }: { path?: string }): JSX.Element {
                           <span className={s.flagIcon}>{lang.flag}</span>
                           <div className={s.dropdownItemInfo}>
                             <span className={s.dropdownItemTitle}>{lang.nativeName}</span>
-                            <span className={s.dropdownItemSub}>{lang.name}</span>
+                            <span className={s.dropdownItemSub}>{getLocalizedLanguageName(lang.id, locale, lang.name)}</span>
                           </div>
                         </div>
                         {isSelected && <span className={s.checkMark}>✓</span>}

@@ -185,7 +185,7 @@
 - `seasons`: Season entries (`title_id`, `season_number`, `total_episodes`).
 - `episodes`: Episode entries (`season_id`, `episode`, `name`, `air_date`, `watched`, `watched_at`, `external_source_id`, `downloaded_at`).
 - `watch_events`: Watch history logs (`title_id`, `episode_id`, `source: 'manual'|'jellyfin'|'plex'|'emby'|'simkl'|'backfill'`, `raw_payload`, `created_at`).
-- `task_queue`: Asynchronous background jobs (`task_type`, `payload`, `status: 'pending'|'running'|'completed'|'failed'|'dead'`, `attempts`, `run_at`, `dedup_key`).
+- `task_queue`: Asynchronous background jobs (`task_type`, `payload`, `status: 'pending'|'running'|'sleeping'|'dead'`, `attempts`, `run_at`, `day`, `dedup_key`).
 - `match_events`: Match audit trail (`title_id`, `kind`, `detail`, `created_at`).
 - `season_external_ids`: Per-part AniList season mappings (`season_id`, `provider: 'anilist'`, `external_id`, `anilist_episode_count`, `anilist_start_date`, `anilist_average_score`, `sort_order`).
 - `title_relations`: Side stories, sagas, and franchise relations (`title_id`, `season_id`, `provider: 'anilist'|'tmdb'|'tvdb'`, `external_id`, `relation_type: 'PREQUEL'|'SEQUEL'|'SPIN_OFF'|'SIDE_STORY'|'ALTERNATIVE'|'COLLECTION'`, `format`, `title`, `cover_url`, `year`, `score`, `overview`, `sort_order`).
@@ -193,7 +193,7 @@
 - `wrapped_snapshots`: Immutable annual retrospective snapshots (`year`, `data_json`, `created_at`, migrations 044–046; empty snapshots are purged).
 - `api_keys`: Machine-to-machine authentication tokens (`id`, `name`, `key_hash`, `key_prefix`, `scopes`, `created_at`, `last_used_at`, `revoked_at`, migration 049).
 - `title_names_fts` & `title_names_trigram_fts`: FTS5 full-text search index tables on `title_names.name` (`unicode61 remove_diacritics 2` for prefix search, and `tokenize='trigram'` for fuzzy typo and substring matching, migration 051).
-- `settings`: Key-value config store (`radarr_url`, `sonarr_url`, `prowlarr_url`, `jellyfin_url`, `jellyfin_api_key`, `jellyfin_user_id`, `jellyfin_webhook_secret`, `plex_webhook_secret`, `admin_password_hash`, `admin_recovery_key_hash`, `jwt_secret`, `vapid_public_key`, `vapid_private_key`, `push_subscription`, `metadata_language`, `enabled_watch_providers`, `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`, `calendar_token`, notification preferences). Sessions use signed JWT in HTTP cookies.
+- `settings`: Key-value config store (`radarr_url`, `sonarr_url`, `prowlarr_url`, `jellyfin_url`, `jellyfin_api_key`, `jellyfin_user_id`, `jellyfin_webhook_secret`, `plex_webhook_secret`, `arr_webhook_secret`, `admin_password_hash`, `admin_recovery_key_hash`, `jwt_secret`, `vapid_public_key`, `vapid_private_key`, `push_subscription`, `metadata_language`, `enabled_watch_providers`, `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`, `calendar_token`, notification preferences). Sessions use signed JWT in HTTP cookies.
 
 ---
 

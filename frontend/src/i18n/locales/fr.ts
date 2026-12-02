@@ -89,6 +89,8 @@ export const fr: TranslationSchema = {
     notFound: 'Introuvable',
     retry: 'Réessayer',
     openExternal: 'Ouvrir sur {source}',
+    anime: 'Animé',
+    dialog: 'Boîte de dialogue',
   },
   add: {
     placeholder: 'Nom du média ou URL...',
@@ -158,6 +160,7 @@ export const fr: TranslationSchema = {
     dismiss: 'Masquer',
     openCompanion: 'Ouvrir le compagnon de lecture',
     seasonEpisode: 'S{season}E{episode}',
+    liveBadge: 'EN DIRECT',
   },
   search: {
     placeholder: 'Rechercher un titre ou une personne...',
@@ -201,6 +204,7 @@ export const fr: TranslationSchema = {
     tmdbRatingAny: 'TMDB : indifférent',
     tmdbRatingMin: 'TMDB ≥ {n}',
     decadeAll: 'Décennie : Toutes',
+    decadeLabel: 'Années {decade}',
     releaseDate: 'Date de sortie',
     dateFrom: 'Du',
     dateTo: 'Au',
@@ -851,7 +855,7 @@ export const fr: TranslationSchema = {
     imdbProfileLink: 'IMDb',
   },
   releases: {
-    title: 'Releases',
+    title: 'Sorties',
     backToLibrary: 'Retour à la bibliothèque',
     refresh: 'Rafraîchir les releases',
     typeAll: 'Tous',
@@ -959,6 +963,7 @@ export const fr: TranslationSchema = {
     loadingMessage: 'Génération de votre rétrospective annuelle avec l’IA Gemini...',
     loadingError: 'Impossible de charger la rétrospective Wrapped',
     retry: 'Réessayer',
+    titlesCount: '{count} titres',
   },
   undo: {
     undo: 'Annuler',
@@ -1087,6 +1092,7 @@ export const fr: TranslationSchema = {
     anilistIdSeason: 'ID AniList (S{season})',
     autoFindOtherIds: 'Rechercher automatiquement les autres IDs',
     autoFindHint: 'Laissez vide pour supprimer un ID. Cochez la case pour laisser la correspondance remplir les champs vides.',
+    episodesCount: '{count} ép.',
   },
   anilistSheet: {
     heading: 'Correspondance AniList',
@@ -1203,6 +1209,8 @@ export const fr: TranslationSchema = {
     secretLabel: 'Secret du webhook {server}',
     secretPlaceholder: 'Jeton secret pour l’URL {server}',
     webhookUrlLabel: 'URL du webhook',
+    jellyfinWebhookPlaceholder: 'https://<votre-domaine>/api/webhook/jellyfin/<secret>',
+    plexWebhookPlaceholder: 'https://<votre-domaine>/api/webhook/plex/<secret>',
     copyUrl: 'Copier l’URL',
     copied: '✅ Copié !',
     lastScrobbleLabel: 'Dernier scrobble reçu',

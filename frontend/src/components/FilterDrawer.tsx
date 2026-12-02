@@ -206,7 +206,7 @@ export function FilterDrawer(props: FilterDrawerProps) {
   if (filter.decade) {
     activeChips.push({
       id: 'decade',
-      label: decadeOptions.find((o) => o.value === filter.decade)?.label ?? filter.decade,
+      label: t('search.decadeLabel', { decade: filter.decade }),
       onDismiss: () => actions.onDecadeChange(null),
     })
   } else if (filter.releaseFrom || filter.releaseTo) {

@@ -150,7 +150,7 @@ export function CalendarWeekTimeline({ events }: Props) {
                           <div className={s.epBadgeRow}>
                             {epTag && <span className={s.epBadge}>{epTag}</span>}
                             <span className={s.typeBadge}>
-                              {ev.is_anime ? 'Anime' : ev.type === 'movie' ? t('franchise.movies') : t('franchise.series')}
+                              {ev.is_anime ? t('common.anime') : ev.type === 'movie' ? t('common.movie') : t('common.series')}
                             </span>
                           </div>
                           {ev.episode_name && (

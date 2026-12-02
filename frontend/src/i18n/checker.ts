@@ -7,9 +7,13 @@ export interface I18nIssue {
   filePath: string
   line: number
   col: number
-  kind: 'accent' | 'french-word' | 'missing-key' | 'extra-key' | 'param-mismatch'
+  kind: 'accent' | 'french-word' | 'missing-key' | 'extra-key' | 'param-mismatch' | 'english-jsx'
   message: string
   snippet: string
+}
+
+export interface ScanOptions {
+  checkEnglishJsx?: boolean
 }
 
 // French diacritics and typography regex
@@ -24,7 +28,7 @@ function isIgnoredLine(lineContent: string): boolean {
   return lineContent.includes('i18n-ignore')
 }
 
-export function scanSourceFile(filePath: string, code: string): I18nIssue[] {
+export function scanSourceFile(filePath: string, code: string, options: ScanOptions = {}): I18nIssue[] {
   const issues: I18nIssue[] = []
   const lines = code.split('\n')
 
@@ -171,6 +175,15 @@ export function scanSourceFile(filePath: string, code: string): I18nIssue[] {
               col: lineText.indexOf(m) + 1,
               kind: 'french-word',
               message: 'JSX text contains hardcoded French keyword',
+              snippet: text,
+            })
+          } else if (options.checkEnglishJsx && /[a-zA-Z]{2,}/.test(text)) {
+            issues.push({
+              filePath,
+              line: lineNum,
+              col: lineText.indexOf(m) + 1,
+              kind: 'english-jsx',
+              message: 'JSX text contains untranslated literal text',
               snippet: text,
             })
           }

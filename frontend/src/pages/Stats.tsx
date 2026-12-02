@@ -810,7 +810,7 @@ function WrappedArchivesSection({
                 <div className={s.archivePersonaTitle}>{a.persona_title}</div>
                 <div className={s.archiveMetaRow}>
                   <span>⏱️ {watchTimeStr}</span>
-                  <span>🎬 {a.total_titles} titles</span>
+                  <span>🎬 {t('wrapped.titlesCount', { count: a.total_titles })}</span>
                 </div>
                 {a.persona_badges && a.persona_badges.length > 0 && (
                   <div className={s.archiveBadges}>

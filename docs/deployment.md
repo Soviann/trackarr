@@ -89,13 +89,15 @@ When launching Trackarr for the first time with a fresh database:
 | `PROWLARR_URL` / `PROWLARR_API_KEY` | Prowlarr instance URL and API Key | — | Optional |
 | `JELLYFIN_WEBHOOK_SECRET` | Secret token for Jellyfin webhook authentication | — | Optional |
 | `PLEX_WEBHOOK_SECRET` | Secret token for Plex webhook authentication | — | Optional |
-| `ARR_WEBHOOK_SECRET` | Secret token for Radarr/Sonarr (`On Download`/`On Upgrade`) webhook authentication | — | Optional |
+| `ARR_WEBHOOK_SECRET` | Secret token for Radarr/Sonarr (`On Download`/`On Upgrade` and deletion events: `MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`) webhook authentication | — | Optional |
 | `WEBHOOK_SECRET` | Fallback webhook secret token (checked when `COOKIE_SECURE=true` if service-specific secrets are unset) | — | Optional |
 | `COOKIE_SECURE` | Enforce HTTPS Secure flag on session cookies (`true`/`false`) | `false` | Recommended on HTTPS |
 | `METADATA_LANGUAGE` | Preferred language code for title metadata | `fr` | No |
 | `DISABLE_BACKGROUND_TASKS` | Disable 24h cron ticker and background task queue worker | `false` | No |
 
 > ℹ️ *Tip: All API keys and integration URLs (TMDB, AniList, Radarr, Sonarr, Prowlarr) can also be configured dynamically at runtime from the **Admin Dashboard** (`/admin`).*
+>
+> **CLI-only environment variables**: `TRACKARR_ADMIN_PASSWORD` (for non-interactive `reset-password` without passing `--password` on the command line) and `JELLYFIN_URL` / `JELLYFIN_API_KEY` / `JELLYFIN_USER_ID` (used by `sync-jellyfin-ratings`, see [Integrations](integrations.md)).
 
 ---
 
@@ -162,10 +164,14 @@ echo "[$(date '+%Y-%m-%d %H:%M:%S')] === Starting Trackarr Update ==="
 echo "Pulling latest image from GHCR..."
 docker compose pull trackarr
 
-# 2. Backup database before deployment
+# 2. Backup database safely (SQLite WAL-safe online backup)
 if [ -f "$APP_DIR/data/trackarr.db" ]; then
     echo "Creating pre-update database backup..."
-    cp -f "$APP_DIR/data/trackarr.db" "$APP_DIR/data/trackarr.db.pre-update.bak"
+    if docker ps --format '{{.Names}}' | grep -qx trackarr; then
+        docker exec trackarr sqlite3 /data/trackarr.db ".backup '/data/trackarr.db.pre-update.bak'"
+    else
+        cp -f "$APP_DIR/data/trackarr.db" "$APP_DIR/data/trackarr.db.pre-update.bak"
+    fi
 fi
 
 # 3. Restart container with wait/healthcheck
@@ -179,6 +185,8 @@ if docker compose up -d --remove-orphans trackarr; then
 else
     echo "ERROR: Container startup failed! Rolling back database..."
     if [ -f "$APP_DIR/data/trackarr.db.pre-update.bak" ]; then
+        docker compose stop trackarr || true
+        rm -f "$APP_DIR/data/trackarr.db-wal" "$APP_DIR/data/trackarr.db-shm"
         cp -f "$APP_DIR/data/trackarr.db.pre-update.bak" "$APP_DIR/data/trackarr.db"
     fi
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] === Update Failed (Rollback applied) ==="

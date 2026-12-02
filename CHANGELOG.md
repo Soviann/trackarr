@@ -6,6 +6,21 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.36.1] — 2026-12-02
+
+### Ajouté
+- **Serveur MCP (`cmd/trackarr-mcp`)** : Prise en charge de la variable d'environnement `TRACKARR_TIMEOUT` (avec repli sécurisé à 30 s et priorité au flag `-timeout`).
+- **Audit i18n (`frontend/src/i18n/checker.ts`)** : Ajout de l'option `checkEnglishJsx` permettant de détecter les textes JSX littéraux non traduits (avec support de `i18n-ignore`).
+
+### Corrigé
+- **Internationalisation & formatage des locales (`frontend/src/`)** :
+  - Localisation des chaînes anglaises résiduelles dans `Stats.tsx` / `Wrapped.tsx` (`{count} titres`), `CalendarWeekTimeline.tsx` (libellé `Animé` et singulier `Film`/`Série`), `LivePlaybackDrawer.tsx` (`EN DIRECT`), `RematchSheet.tsx` (`{count} ép.`), `FilterDatesTab.tsx` / `FilterDrawer.tsx` (`Années {decade}`), `BottomSheet.tsx` (`ariaLabel` par défaut), `AdminJellyfin.tsx` (placeholders webhook) et `AdminSettings.tsx` (noms de langues localisés via `Intl.DisplayNames`), ainsi que `releases.title` (`Sorties`) en français.
+  - Centralisation de la balise de locale (`getLocaleTag`) pour les appels `.toLocaleDateString()` / `.toLocaleString()` (`Admin.tsx`, `AdminAuth.tsx`, `MatchReview.tsx`, `Wrapped.tsx`, `utils.ts`), alignement de `formatHumanWatchtime` sur `getLocale()`, et synchronisation dynamique de `<html lang="...">` à l'initialisation et au changement de langue.
+- **Documentation & fiabilité opérationnelle (`docs/`, `AGENTS.md`)** :
+  - Alignement du schéma `task_queue` (`sleeping`, colonne `day`) et de la clé `arr_webhook_secret` dans `docs/llm.md` et `docs/dev/database-model.md`.
+  - Documentation complète des événements de suppression `*arr` (`ARR_WEBHOOK_SECRET`), des variables CLI (`TRACKARR_ADMIN_PASSWORD`, `JELLYFIN_*`), des cibles `Makefile` manquantes dans `AGENTS.md`, et sécurisation SQLite WAL (`sqlite3 ".backup ..."`) du script `update.sh` dans `docs/deployment.md`.
+  - Clôture et mise à jour de `docs/roadmap-2026-q4.md` (`app.tsx`, statut archivé).
+
 ## [v1.36.0] — 2026-12-02
 
 ### Ajouté

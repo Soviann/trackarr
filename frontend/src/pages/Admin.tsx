@@ -3,7 +3,7 @@ import { route } from 'preact-router'
 import { useApi } from '../hooks/useApi'
 import { apiFetch } from '../api'
 import { routeTo } from '../routes'
-import { useTranslation } from '../i18n'
+import { useTranslation, getLocaleTag } from '../i18n'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
 import { BottomSheet } from '../components/BottomSheet'
 import type { RefreshAllProgress, Settings } from '../types'
@@ -549,7 +549,7 @@ export function Admin({ path }: { path?: string }) {
                 ) : refreshProgress?.status === 'completed' ? (
                   refreshProgress.completed_at ? (
                     `${t('admin.refreshCompleted', { total: refreshProgress.total_titles })} — ${t('admin.refreshCompletedAt', {
-                      date: new Date(refreshProgress.completed_at).toLocaleDateString(),
+                      date: new Date(refreshProgress.completed_at).toLocaleDateString(getLocaleTag()),
                     })}`
                   ) : (
                     t('admin.refreshCompleted', { total: refreshProgress.total_titles })

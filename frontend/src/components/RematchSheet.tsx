@@ -361,7 +361,7 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
                     <div className={s.resultMeta}>
                       {r.format && <span className={s.formatBadge}>{r.format}</span>}
                       {r.year != null && <span>{r.year}</span>}
-                      {r.episodes != null && <span>{r.episodes} eps</span>}
+                      {r.episodes != null && <span>{t('rematch.episodesCount', { count: r.episodes })}</span>}
                       <span className={s.resultID}>#{r.id}</span>
                     </div>
                   </div>

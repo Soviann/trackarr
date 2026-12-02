@@ -1,8 +1,8 @@
 # Roadmap d'Évolution & Performance Trackarr (Q4 2026)
 
 Date de cadrage : 2026-10-11  
-Statut : **Validé (Prêt pour exécution séquentielle)**  
-Philosophie : **Chaque lot dispose de son plan d'implémentation dédié et fait l'objet d'une session de travail indépendante.**
+Statut : **Terminé / Archivé** (Lots 1 à 5 livrés)  
+Philosophie : **Chaque lot dispose de son plan d'implémentation dédié et fait l'objet d'une session de travail indépendante.** *(Note : les fichiers de plans d'octobre 2026 ont été archivés/supprimés après livraison.)*
 
 ---
 
@@ -55,7 +55,7 @@ Cette roadmap rassemble les arbitrages issus de l'analyse multi-agents et des re
 - **Périmètre & Livrables** :
   1. *SQLite WAL I/O* : Ajout de `_synchronous=NORMAL&_cache_size=-32000&_temp_store=MEMORY` dans `internal/database/database.go`.
   2. *Maintenance & Purge DB* : Méthode `PurgeCompletedTasks(olderThan)` dans `internal/repository/task_writer.go` et exécution planifiée quotidienne dans `internal/service/scheduler.go` suivie de `PRAGMA wal_checkpoint(PASSIVE)`.
-  3. *Lazy-loading Frontend* : Chargement différé des 8 pages d'administration (`Admin*.tsx`) et de `Stats.tsx` dans `frontend/src/App.tsx` (allègement initial de ~256 Ko JS/CSS).
+  3. *Lazy-loading Frontend* : Chargement différé des 8 pages d'administration (`Admin*.tsx`) et de `Stats.tsx` dans `frontend/src/app.tsx` (allègement initial de ~256 Ko JS/CSS).
   4. *En-têtes HTTP Cache* : Configuration de `Cache-Control: public, max-age=31536000, immutable` pour `/assets/*` et `no-cache` pour `index.html` dans `internal/handler/spa.go`.
 - **Validation** : `make test`, `make test-front`, vérification de la taille des bundles et des pragmas SQLite.
 

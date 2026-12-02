@@ -14,7 +14,7 @@ import clsx from 'clsx'
 import { PullToRefresh } from '../components/PullToRefresh'
 import { route } from 'preact-router'
 import { routeTo } from '../routes'
-import { useTranslation } from '../i18n'
+import { useTranslation, getLocaleTag } from '../i18n'
 import s from './MatchReview.module.css'
 
 export function MatchReview({ path }: { path?: string }) {
@@ -186,7 +186,7 @@ export function MatchReview({ path }: { path?: string }) {
                 />
                 <div className={s.eventBody}>
                   <div className={s.eventDetail}>{ev.detail}</div>
-                  <div className={s.eventDate}>{new Date(ev.created_at).toLocaleDateString()}</div>
+                  <div className={s.eventDate}>{new Date(ev.created_at).toLocaleDateString(getLocaleTag())}</div>
                 </div>
                 {ev.title_id != null && (
                   <button

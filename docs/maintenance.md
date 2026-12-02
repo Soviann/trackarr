@@ -80,7 +80,7 @@ Trackarr runs an automatic daily maintenance cycle at 04:30 (and during schedule
 
 The `trackarr` binary includes emergency maintenance subcommands (database migrations run automatically on startup):
 ```bash
-# Emergency Password Reset
+# Emergency Password Reset (or pass TRACKARR_ADMIN_PASSWORD env var)
 docker exec -t trackarr trackarr reset-password --password="MyNewPassword"
 
 # Backfill Poster Accent Colors

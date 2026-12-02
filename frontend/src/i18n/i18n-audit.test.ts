@@ -39,6 +39,23 @@ describe('i18n hardcoded text & comments audit', () => {
     expect(issues).toEqual([])
   })
 
+  it('detects untranslated JSX text literals when checkEnglishJsx is enabled and respects i18n-ignore', () => {
+    const sample = `
+      export function Sample() {
+        return (
+          <div>
+            <span>Hello world</span>
+            <span>Trackarr</span> {/* i18n-ignore */}
+          </div>
+        )
+      }
+    `
+    const issues = scanSourceFile('/src/components/Sample.tsx', sample, { checkEnglishJsx: true })
+    expect(issues).toHaveLength(1)
+    expect(issues[0].kind).toBe('english-jsx')
+    expect(issues[0].snippet).toBe('Hello world')
+  })
+
   it('finds no hardcoded French strings or comments across all frontend source files', () => {
     const srcDir = path.resolve(__dirname, '..')
     const issues = scanAllSourceFiles(srcDir)

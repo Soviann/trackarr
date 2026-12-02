@@ -40,11 +40,15 @@ All build, test, and lint commands run inside the Docker container via `Makefile
 - `make lint-front` : Run TypeScript compiler type check (`tsc`).
 - `make fmt` : Format Go source code with `gofmt`.
 - `make build` : Build the standalone Go production binary.
+- `make build-mcp` : Build the standalone MCP server binary (`./tmp/trackarr-mcp`).
+- `make version` : Show application version and build metadata.
 - `make dev-frontend` : Run Vite development server with Hot Module Replacement (HMR).
 - `make reset-password` : Reset admin password via CLI (`PASSWORD=...`, `USERNAME=admin`).
 - `make backfill-accents` : Backfill poster dominant accent colors (`FORCE=1`).
+- `make jellyfin-sync-ratings` : Sync Trackarr user ratings to Jellyfin (`DRY_RUN=1`, `JELLYFIN_URL=...`, `JELLYFIN_API_KEY=...`, `JELLYFIN_USER_ID=...`).
 - `make import` / `make import-dry` : Import data from backup archive (`BACKUP_FILE=...`).
 - `make db-reset` : Reset local development SQLite database and restart.
+- `make reset-import` : Reset local database then re-import backup (`BACKUP_FILE=...`).
 
 ---
 

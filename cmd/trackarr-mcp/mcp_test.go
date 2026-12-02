@@ -578,3 +578,24 @@ func TestTools_NewExtensions(t *testing.T) {
 	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "S01E02")
 	assert.Equal(t, []int64{101, 102}, markedIDs)
 }
+
+func TestParseTimeoutEnv(t *testing.T) {
+	tests := []struct {
+		name     string
+		raw      string
+		fallback int
+		want     int
+	}{
+		{name: "nominal positive integer", raw: "45", fallback: 30, want: 45},
+		{name: "nominal with whitespace", raw: " 60 ", fallback: 30, want: 60},
+		{name: "boundary empty string", raw: "", fallback: 30, want: 30},
+		{name: "boundary zero", raw: "0", fallback: 30, want: 30},
+		{name: "boundary negative", raw: "-5", fallback: 30, want: 30},
+		{name: "error non-numeric", raw: "abc", fallback: 30, want: 30},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseTimeoutEnv(tt.raw, tt.fallback))
+		})
+	}
+}

@@ -101,7 +101,7 @@ export function LivePlaybackDrawer({
             className={s.cover}
           />
           <div className={s.meta}>
-            <span className={s.liveBadge}>{session.source} • LIVE</span>
+            <span className={s.liveBadge}>{session.source} • {t('playback.liveBadge')}</span>
             <a href={routeTo.title(session.title_id)} className={s.titleLink} onClick={onClose}>
               {session.year > 0 ? `${session.title_name} (${session.year})` : session.title_name}
             </a>

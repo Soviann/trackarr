@@ -5,12 +5,25 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Soviann/trackarr/internal/version"
 	"github.com/mark3labs/mcp-go/server"
 )
+
+func parseTimeoutEnv(raw string, fallback int) int {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(trimmed)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
 
 func main() {
 	// Stdio Hygiene: Stdio MCP transports use stdin/stdout for JSON-RPC messages.
@@ -25,9 +38,11 @@ func main() {
 		showVer    bool
 	)
 
+	defaultTimeout := parseTimeoutEnv(os.Getenv("TRACKARR_TIMEOUT"), 30)
+
 	flag.StringVar(&rawURL, "url", "", "Trackarr server base URL (or env TRACKARR_URL)")
 	flag.StringVar(&apiKey, "api-key", "", "Trackarr secret API key (or env TRACKARR_API_KEY)")
-	flag.IntVar(&timeoutSec, "timeout", 30, "HTTP request timeout in seconds")
+	flag.IntVar(&timeoutSec, "timeout", defaultTimeout, "HTTP request timeout in seconds (or env TRACKARR_TIMEOUT)")
 	flag.BoolVar(&showVer, "version", false, "Print version and exit")
 	flag.BoolVar(&showVer, "v", false, "Print version and exit (shorthand)")
 

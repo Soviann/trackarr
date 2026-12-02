@@ -1,5 +1,6 @@
 import { useRef, useEffect, useLayoutEffect } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
+import { useTranslation } from '../i18n'
 import s from './BottomSheet.module.css'
 
 interface BottomSheetProps {
@@ -20,7 +21,9 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
 
-export function BottomSheet({ open, onClose, ariaLabel = 'Dialog', children }: BottomSheetProps) {
+export function BottomSheet({ open, onClose, ariaLabel, children }: BottomSheetProps) {
+  const { t } = useTranslation()
+  const resolvedAriaLabel = ariaLabel ?? t('common.dialog')
   const dragYRef = useRef(0)
   const startYRef = useRef<number | null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
@@ -197,7 +200,7 @@ export function BottomSheet({ open, onClose, ariaLabel = 'Dialog', children }: B
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
         tabIndex={-1}
         onClick={(e: Event) => e.stopPropagation()}
         className={s.sheet}

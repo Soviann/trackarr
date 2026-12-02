@@ -27,8 +27,21 @@ export function getStoredLocale(): Locale {
 let currentLocale: Locale = getStoredLocale()
 const listeners = new Set<() => void>()
 
+function syncDocumentLang(locale: Locale): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = locale
+  }
+}
+
+syncDocumentLang(currentLocale)
+
+export function getLocaleTag(locale: Locale = currentLocale): string {
+  return locale === 'fr' ? 'fr-FR' : 'en-US'
+}
+
 export function setLocale(locale: Locale): void {
   currentLocale = locale
+  syncDocumentLang(locale)
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(LOCALE_STORAGE_KEY, locale)
   }

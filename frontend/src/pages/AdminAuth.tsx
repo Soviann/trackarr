@@ -2,7 +2,7 @@ import type { JSX } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { apiFetch } from '../api'
 import { AdminHeader } from '../components/AdminHeader'
-import { useTranslation } from '../i18n'
+import { useTranslation, getLocaleTag } from '../i18n'
 import type { APIKey, APIKeyScope, CreateAPIKeyResponse } from '../types'
 import s from './AdminAuth.module.css'
 
@@ -523,10 +523,10 @@ export function AdminAuth({ path }: { path?: string }): JSX.Element {
                             ))}
                           </div>
                         </td>
-                        <td>{new Date(k.created_at).toLocaleDateString()}</td>
+                        <td>{new Date(k.created_at).toLocaleDateString(getLocaleTag())}</td>
                         <td>
                           {k.last_used_at
-                            ? new Date(k.last_used_at).toLocaleDateString()
+                            ? new Date(k.last_used_at).toLocaleDateString(getLocaleTag())
                             : t('adminAuth.neverUsed')}
                         </td>
                         <td>
