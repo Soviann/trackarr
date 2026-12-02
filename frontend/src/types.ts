@@ -236,7 +236,9 @@ export interface Episode {
 
 // Stats & People
 export type PersonRole = 'actor' | 'director' | 'writer' | 'composer'
-export type PersonRoleFilter = 'all' | PersonRole
+export type PersonRadarRole = PersonRole | 'crew'
+export type PersonRoleFilter = 'all' | PersonRadarRole
+export type PersonRadarSort = 'year_desc' | 'year_asc' | 'rating_desc' | 'popularity_desc' | 'title_asc'
 
 export interface PersonStat {
   name: string
@@ -247,6 +249,66 @@ export interface PersonSearchResult {
   name: string
   roles: PersonRole[]
   title_count: number
+}
+
+export interface PersonProfile {
+  tmdb_id: number
+  name: string
+  biography?: string
+  birthday?: string
+  deathday?: string
+  place_of_birth?: string
+  known_for_department?: string
+  imdb_id?: string
+  profile_url: string | null
+}
+
+export interface PersonRadarStats {
+  total_works: number
+  owned_count: number
+  completed_count: number
+  completion_pct: number
+  rated_count: number
+  average_rating: number | null
+}
+
+export interface PersonCollectionItem {
+  title: Title
+  roles: PersonRadarRole[]
+  characters?: string[]
+  jobs?: string[]
+  vote_average?: number
+  popularity?: number
+  release_date?: string
+}
+
+export interface PersonMissingWork {
+  tmdb_id: number
+  media_type: 'movie' | 'tv'
+  type: TitleType
+  title: string
+  original_title?: string
+  release_date?: string
+  year: number
+  cover_url: string | null
+  overview?: string
+  vote_average: number
+  popularity: number
+  is_anime: boolean
+  roles: PersonRadarRole[]
+  characters?: string[]
+  jobs?: string[]
+  episode_count?: number
+}
+
+export interface PersonRadarResponse {
+  query: string
+  person: PersonProfile | null
+  tmdb_configured: boolean
+  tmdb_available: boolean
+  stats: PersonRadarStats
+  collection: PersonCollectionItem[]
+  missing: PersonMissingWork[]
 }
 
 export interface StatsResponse {

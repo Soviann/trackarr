@@ -68,7 +68,7 @@
 
 | Repository | Reader Methods (`DBTX`) | Writer Methods (`*sql.Tx`) |
 |---|---|---|
-| `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
+| `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListByTMDBIDs` (500-ID chunked lookup with light relation hydration), `ListByPersonNames` (accent-tolerant `titles.credits` match without pagination cap), `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
 | `Season` | `GetByID`, `ListByTitleID` | `GetOrCreate`, `UpdateRating`, `UpdateTotalEpisodes`, `Upsert` |
@@ -91,7 +91,7 @@
 | Service | File | Purpose | Deep Spec |
 |---|---|---|---|
 | `TitleService` | `internal/service/title.go` | Title CRUD, matching orchestration, rematching, merges | `docs/dev/matching-pipeline.md` |
-| `Pipeline` | `internal/service/matching/pipeline.go` | Multi-source media matching pipeline with AI candidate disambiguation and verification | `docs/dev/matching-pipeline.md` |
+| `Pipeline` | `internal/service/matching/pipeline.go` | Multi-source media matching pipeline with AI candidate disambiguation/verification and TMDB person/TV external IDs client (`tmdb_person.go`) | `docs/dev/matching-pipeline.md` |
 | `LibraryService` | `internal/service/library.go` | User scrobbles, auto-completion, rating prompts, notifications, manual rewatches, watch-event editing, deletion & undo restore | `docs/dev/database-model.md` |
 | `PlaybackHubService` | `internal/service/playback_hub.go` | In-memory singleton managing active media playback sessions with thread-safe RWMutex and 4h TTL | `docs/patterns.md` |
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
@@ -141,7 +141,7 @@
 | GET | `/covers/{filename}` | `covers.Serve` | Legacy top-level cover route without `/api` prefix |
 | GET | `/api/titles` | `titles.List` | Paginated library list with filters (including `person` and `role`) and search |
 | GET | `/api/playback/active` | `playbackHandler.GetActivePlayback` | Active playback session (204 No Content if idle, 200 OK with session payload) |
-| POST | `/api/titles` | `titles.Create` | Manually create a new title |
+| POST | `/api/titles` | `titles.Create` | Manually create a new title (supports optional `resolve_external_ids` for synchronous TMDB TV `tvdb_id`/`imdb_id` resolution and dedup backfill) |
 | POST | `/api/titles/batch` | `titles.BatchCreate` | Bulk ingest titles (up to 100) with local regex URL parsing, deduplication, and task prioritization |
 | GET | `/api/titles/review-count` | `titles.ReviewCount` | Badge count for review/unconfirmed titles |
 | GET | `/api/titles/resolve` | `titles.Resolve` | Preview external metadata before creating a title |
@@ -180,6 +180,7 @@
 | GET | `/api/match-events` | `matchEvents.List` | Audit trail of auto-matches |
 | GET | `/api/genres` | `genres.List` | List genres with counts |
 | GET | `/api/people` | `people.Search` | Search cast & crew across `titles.credits` with aggregated roles (`director`, `writer`, `composer`, `actor`) and distinct title counts |
+| GET | `/api/person/{name}` | `personRadar.GetRadar` | Person filmography radar: cached TMDB profile & `combined_credits` reconciled live against `readDB` library (`ScopeLibraryRead`, graceful fallback when TMDB unconfigured/unavailable/unmatched) |
 | GET | `/api/countries` | `titles.Countries` | List origin countries with counts |
 | GET | `/api/settings` | `settings.Get` | User and app settings |
 | GET | `/api/anilist/auth` | `anilistAuth.Authorize` | Generate AniList OAuth authorize URL |
@@ -245,6 +246,7 @@
   - `PeopleHandler.Search`: key `people:search:<rawQuery>`, tag `TagTitles`.
   - `TitleHandler.Countries`: key `countries:list:<rawQuery>`, tag `TagTitles`.
   - `TitleHandler.ReviewCount`: key `titles:review_count`, tag `TagTitles`.
+  - `PersonHandler.GetRadar` (upstream TMDB only): key `tmdb:person:<lang>:<normalized_name>`, `30m` TTL via `SetWithTTL` **without** `TagTitles` so local library writes never re-trigger TMDB fetches while live `readDB` reconciliation executes per request.
 - **Deterministic Post-Commit Invalidation**: Mutating transactional writers (`TitleWriter`, `EpisodeWriter`, `SeasonWriter`, `WatchEventWriter`, `TitleRelationWriter`, `GenreWriter`, `SettingWriter`, `SeasonExternalIDWriter`) mark active transactions dirty via `database.MarkTxDirty(tx, ...)`. Upon successful commit via `database.WithTxContext` (or `CommitTx`), all cached keys matching the dirty tags are atomically evicted post-commit. Transactions that fail or roll back never invalidate, eliminating cache stampedes and preventing stale reads.
 - **Worker Jellyfin Item Cache (`TaskQueueWorker.jellyfinCache`)**: Separate bounded `cache.Cache` (`256` entries, `5m` TTL) shared across consecutive `jellyfin_rating_push` tasks to cache resolved Jellyfin items (and any fallback catalog fetch) without re-downloading the full Jellyfin library on every rating update.
 
@@ -253,7 +255,7 @@
 ## Frontend (Preact)
 
 ### Routing Conventions (`frontend/src/routes.ts`)
-- **Single Source of Truth**: All route patterns live in `ROUTE_PATHS`, route builders in `routeTo` (including `routeTo.person(name, role?)` with optional `?role=` query parameter).
+- **Single Source of Truth**: All route patterns live in `ROUTE_PATHS`, route builders in `routeTo` (including `routeTo.person(name, role?)` accepting `PersonRoleFilter`: `'all' | 'actor' | 'director' | 'writer' | 'composer' | 'crew'` with optional `?role=` query parameter).
 - **API URL Rule**: `apiFetch` and `useApi` automatically prepend `/api`. Never write `apiFetch('/api/...')`.
 - **Naming Rule**: SPA routes are singular (`/title/:id`), API routes are plural (`/api/titles/:id`).
 - **Contextual Active Tab Highlighting (`getActiveTab` in `components/navItems.tsx`)**: Bottom navigation bar and lateral sidebar evaluate `getActiveTab(currentPath)` to preserve active tab context across nested workflows: `/admin/validate` and `/add` map to `/search` (`Explore`), `/continue-watching` and `/coming-up` map to `/` (`Collection`), `/releases` maps to `/calendar` (`Calendar`), while `/admin/*` subroutes remain mapped to `/admin`.
@@ -347,7 +349,7 @@
 | `/add` | `Add` | `pages/Add.tsx` | Instant live discovery and addition: debounced search across TMDB & AniList with discrete external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), local library cross-checking (`In Library ↗`), full-card clickable links to owned titles, optional hide-in-library filter toggle, 1-tap tracking status buttons (`+ Plan to Watch`, `+ Watching`) with universal undo, and URL/share-target routing |
 | `/stats` | `Stats` | `pages/Stats.tsx` | Decomposed watch metrics, unified 4-role Top Cast & Crew selector (*Actors*, *Directors*, *Writers*, *Composers*), and genre charts with responsive desktop Bento grid and accessible ARIA meters |
 | `/title/:id` | `TitleDetail` | `pages/TitleDetail.tsx` | Detailed title page with responsive Studio Bento (`UX-2`), zero-reflow GPU ambient glow mesh (`.ambientMesh` with `--cover-accent-glow`, `--cover-accent-wash` dual radial gradients), full-bleed cover hero on mobile (<640px), centered single-column (<1024px), and 2-column Studio Sidebar & Bento Box on desktop (>=1024px) with `×N` watch count badge, `+ Rewatch` action (`RewatchSheet`) on `completed` titles, synchronized seasons rail, internal episodes scroll (max-height 520px), expandable Cast & Crew section with separated localized key crew (`Director`, `Writer`, `Composer`) and actors clamped to 10 entries with progressive toggle and `/person/:name?role=...` deep links, and keyboard shortcuts (`W` for next episode, `1..9` for seasons) |
-| `/person/:name` | `PersonTitles` | `pages/PersonTitles.tsx` | Interactive filmography list for cast and crew with 5 role filter pills (`All`, `Actor`, `Director`, `Writer`, `Composer`) synced via `?role=` (`history.replaceState`) |
+| `/person/:name` | `PersonTitles` | `pages/PersonTitles.tsx` | Person Filmography Radar fetching `GET /api/person/{name}`: artist hero (portrait with fallback, localized department, bio toggle, TMDB/IMDb links), completion `progressbar` gauge, personal average rating, degraded TMDB notices, `?role=` filter pills (`All`, `Actor`, `Director`, `Writer`, `Composer`, dynamic `Crew`) via `history.replaceState`, 5-mode sort selector (undated last), split "In My Collection" (`TitleCard`) and "Missing to Discover" sections, and 1-click `+ Plan to Watch` (`UndoSnackbar`) + `Radarr`/`Sonarr` (`resolve_external_ids: true` -> `ArrPushSheet`) |
 | `/wrapped`, `/wrapped/:year` | `Wrapped` | `pages/Wrapped.tsx` | Annual retrospective stories player and historical archives gallery |
 | `/login` | `Login` | `pages/Login.tsx` | Local password login and Google OAuth authentication |
 | `/setup` | `Setup` | `pages/Setup.tsx` | Initial administrative setup and emergency recovery key generation |

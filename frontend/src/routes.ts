@@ -56,8 +56,8 @@ export const routeTo = {
   setup: () => '/setup',
   matchReview: () => '/match-review',
   title: (id: number | string) => `/title/${id}`,
-  person: (name: string, role?: PersonRoleFilter) => {
-    const base = `/person/${encodeURIComponent(name)}`
+  person: (name: string, role?: PersonRoleFilter): string => {
+    const base = `/person/${encodeURIComponent(name.trim())}`
     if (role && role !== 'all') {
       return `${base}?role=${encodeURIComponent(role)}`
     }

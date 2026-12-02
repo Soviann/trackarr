@@ -13,6 +13,7 @@ import (
 
 	"github.com/Soviann/trackarr/internal/config"
 	"github.com/Soviann/trackarr/internal/database"
+	"github.com/Soviann/trackarr/internal/handler"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/router"
@@ -514,6 +515,37 @@ func TestPeopleAndPersonRoleRoutes_AuthAndBehavior(t *testing.T) {
 	rrBadRole := httptest.NewRecorder()
 	mux.ServeHTTP(rrBadRole, reqBadRole)
 	assert.Equal(t, http.StatusBadRequest, rrBadRole.Code)
+
+	// GET /api/person/{name}: auth scopes, blank name 400, and live collection reconciliation
+	reqPersonUnauth := httptest.NewRequest(http.MethodGet, "/api/person/Denis%20Villeneuve", nil)
+	rrPersonUnauth := httptest.NewRecorder()
+	mux.ServeHTTP(rrPersonUnauth, reqPersonUnauth)
+	assert.Equal(t, http.StatusUnauthorized, rrPersonUnauth.Code)
+
+	reqPersonForbidden := httptest.NewRequest(http.MethodGet, "/api/person/Denis%20Villeneuve", nil)
+	reqPersonForbidden.Header.Set("Authorization", "Bearer "+arrOnlyToken)
+	rrPersonForbidden := httptest.NewRecorder()
+	mux.ServeHTTP(rrPersonForbidden, reqPersonForbidden)
+	assert.Equal(t, http.StatusForbidden, rrPersonForbidden.Code)
+
+	reqPersonRead := httptest.NewRequest(http.MethodGet, "/api/person/Denis%20Villeneuve", nil)
+	reqPersonRead.Header.Set("Authorization", "Bearer "+readToken)
+	rrPersonRead := httptest.NewRecorder()
+	mux.ServeHTTP(rrPersonRead, reqPersonRead)
+	require.Equal(t, http.StatusOK, rrPersonRead.Code)
+	var radar handler.PersonRadarResponse
+	require.NoError(t, json.NewDecoder(rrPersonRead.Body).Decode(&radar))
+	assert.Equal(t, "Denis Villeneuve", radar.Query)
+	assert.False(t, radar.TMDBConfigured)
+	require.Len(t, radar.Collection, 1)
+	assert.Equal(t, "Dune", radar.Collection[0].Title.PrimaryName())
+	assert.Equal(t, []string{"director"}, radar.Collection[0].Roles)
+
+	reqPersonCookie := httptest.NewRequest(http.MethodGet, "/api/person/%20%20", nil)
+	reqPersonCookie.AddCookie(jwtCookie)
+	rrPersonCookie := httptest.NewRecorder()
+	mux.ServeHTTP(rrPersonCookie, reqPersonCookie)
+	assert.Equal(t, http.StatusBadRequest, rrPersonCookie.Code)
 }
 
 func TestWatchHistoryAndRewatchRoutes_AuthAndBehavior(t *testing.T) {

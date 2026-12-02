@@ -40,6 +40,7 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 
 	// Repositories (reads — use readDB so list queries don't block on background writes)
 	titleReadRepo := repository.NewTitleRepository(readDB)
+	settingReadRepo := repository.NewSettingRepository(readDB)
 	apiKeyReadRepo := repository.NewAPIKeyRepository(readDB)
 
 	// Services
@@ -116,6 +117,11 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 	stats := handler.NewStatsHandler(writeDB, statsRepo, wrappedRepo, pipeline)
 	genres := handler.NewGenreHandler(genreReadRepo)
 	people := handler.NewPeopleHandler(peopleReadRepo)
+	defaultLang := ""
+	if cfg != nil {
+		defaultLang = cfg.MetadataLanguage
+	}
+	personRadar := handler.NewPersonHandler(titleReadRepo, settingReadRepo, pipeline, defaultLang)
 	activity := handler.NewActivityHandler(activityRepo)
 	history := handler.NewHistoryHandler(historyRepo, libSvc)
 	matchEvents := handler.NewMatchEventHandler(matchEventRepo)
@@ -135,6 +141,7 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 	calendarHandler.SetCache(readCache)
 	genres.SetCache(readCache)
 	people.SetCache(readCache)
+	personRadar.SetCache(readCache)
 
 	reloader := service.NewDynamicConfigReloader(
 		cfg, writeDB, settingRepo, pipeline, bgSvc, nil, nil, realPushSvc,
@@ -272,6 +279,7 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 				r.Get("/match-events", httputil.WrapHandler(matchEvents.List))
 				r.Get("/genres", httputil.WrapHandler(genres.List))
 				r.Get("/people", httputil.WrapHandler(people.Search))
+				r.Get("/person/{name}", httputil.WrapHandler(personRadar.GetRadar))
 				r.Get("/countries", httputil.WrapHandler(titles.Countries))
 				r.Get("/settings", httputil.WrapHandler(settings.Get))
 			})
