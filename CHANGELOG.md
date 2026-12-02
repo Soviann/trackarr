@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.36.0] — 2026-12-02
+
 ### Ajouté
 - **Radar de filmographie par personnalité (`/person/:name`, `GET /api/person/{name}`)** :
   - **Client TMDB Personnalités & IDs externes (`internal/service/matching/tmdb_person.go`)** : ajout de `SearchPerson` (`/search/person`), `SelectBestPersonMatch` (correspondance exacte tolérante aux accents via `NormalizePersonName` avec repli sur le premier résultat TMDB), `GetPersonWithCredits` (`/person/{id}?append_to_response=combined_credits`), `ResolvePersonWithCredits`, mappage de langue `MapTMDBLanguage` (`fr` → `fr-FR`, `en` → `en-US`, etc.), déduplication stricte de `combined_credits` par `(media_type, tmdb_id)` fusionnant rôles multiples (`actor`, `director`, `writer`, `composer`, `crew` avec conservation des personnages/postes et détection `is_anime`), et `GetTVExternalIDs` (`/tv/{id}/external_ids`).
