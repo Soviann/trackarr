@@ -15,7 +15,7 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 ### 2. [User Guide & Troubleshooting](user-guide.md)
 - Complete UI walkthrough: Library statuses (*Watching*, *Caught up*, *Completed*, *Plan*, *Dropped*), responsive fluid grid, and collapsible desktop sidebar.
 - Dedicated Upcoming Airing Page with at-a-glance next air dates and episode tags (`/coming-up`), and Multi-View Calendar (Month, Week, List) with RFC 5545 iCal subscription feed (`/calendar`).
-- Filterable Stats insights, decomposed watch time, Year/Media filters, 4-role Top Cast & Crew selector (*Actors*, *Directors*, *Writers*, *Composers*), role-filtered filmography drawer & `/person/:name` view (`/stats`).
+- Filterable Stats insights, decomposed watch time, Year/Media filters, 4-role Top Cast & Crew selector (*Actors*, *Directors*, *Writers*, *Composers*), role-filtered filmography drawer (`/stats`) & Person Filmography Radar (`/person/:name`).
 - Trackarr Wrapped annual retrospective story player and immutable archives gallery (`/wrapped`).
 - Unified Franchise & History Hub Bar with slide-up bottom sheets, editable watch logs with undo, manual `+ Rewatch` tracking, Next Episode Hero, and Binge Estimator.
 - Unified People & Title search (`/search`), search deduplication, full-card navigation, external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), and desktop sticky top header.
