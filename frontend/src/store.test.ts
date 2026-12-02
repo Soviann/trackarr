@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useSearchStore, hasActiveFilters, type TitleFilter } from './store'
 import { routeTo } from './routes'
 import { apiFetch } from './api'
+import { translate } from './i18n'
+import type { PersonRadarResponse, PersonRadarSort, PersonRoleFilter } from './types'
 
 vi.mock('./api', () => ({
   apiFetch: vi.fn(),
@@ -123,9 +125,72 @@ describe('routeTo.person', () => {
     expect(routeTo.person('Denis Villeneuve', 'all')).toBe('/person/Denis%20Villeneuve')
   })
 
-  it('appends ?role= when a specific role is provided', () => {
+  it('appends ?role= for every specific PersonRoleFilter including crew', () => {
+    const roles: Exclude<PersonRoleFilter, 'all'>[] = ['actor', 'director', 'writer', 'composer', 'crew']
+    for (const role of roles) {
+      expect(routeTo.person('Christopher Nolan', role)).toBe(`/person/Christopher%20Nolan?role=${role}`)
+    }
     expect(routeTo.person('Hans Zimmer', 'composer')).toBe('/person/Hans%20Zimmer?role=composer')
-    expect(routeTo.person('Christopher Nolan', 'writer')).toBe('/person/Christopher%20Nolan?role=writer')
+  })
+
+  it('trims surrounding whitespace and encodes special characters', () => {
+    expect(routeTo.person('  Denis Villeneuve  ')).toBe('/person/Denis%20Villeneuve')
+    expect(routeTo.person('Joel & Ethan Coen', 'director')).toBe('/person/Joel%20%26%20Ethan%20Coen?role=director')
+    expect(routeTo.person('Céline Sciamma', 'director')).toBe('/person/C%C3%A9line%20Sciamma?role=director') // i18n-ignore
+  })
+})
+
+describe('Person Radar types & i18n keys', () => {
+  it('supports typed PersonRadarResponse payloads and PersonRadarSort values', () => {
+    const sort: PersonRadarSort = 'year_desc'
+    const payload: PersonRadarResponse = {
+      query: 'Denis Villeneuve',
+      person: {
+        tmdb_id: 137427,
+        name: 'Denis Villeneuve',
+        known_for_department: 'Directing',
+        profile_url: null,
+      },
+      tmdb_configured: true,
+      tmdb_available: true,
+      stats: {
+        total_works: 2,
+        owned_count: 1,
+        completed_count: 1,
+        completion_pct: 50,
+        rated_count: 1,
+        average_rating: 9.0,
+      },
+      collection: [],
+      missing: [
+        {
+          tmdb_id: 329865,
+          media_type: 'movie',
+          type: 'movie',
+          title: 'Arrival',
+          year: 2016,
+          cover_url: null,
+          vote_average: 7.6,
+          popularity: 42.5,
+          is_anime: false,
+          roles: ['director', 'crew'],
+          jobs: ['Executive Producer'],
+        },
+      ],
+    }
+
+    expect(sort).toBe('year_desc')
+    expect(payload.stats.completion_pct).toBe(50)
+    expect(payload.missing[0].roles).toEqual(['director', 'crew'])
+  })
+
+  it('resolves person radar translations in en and fr with interpolation', () => {
+    expect(translate('en', 'person.roleCrew')).toBe('Crew')
+    expect(translate('fr', 'person.roleCrew')).toBe('Équipe') // i18n-ignore
+    expect(translate('en', 'person.completionProgress', { completed: 3, total: 10 })).toBe('3 / 10 seen')
+    expect(translate('fr', 'person.completionProgress', { completed: 3, total: 10 })).toBe('3 / 10 vus')
+    expect(translate('en', 'person.addedToWatchlist', { title: 'Arrival' })).toBe('Added "Arrival" to Plan to Watch')
+    expect(translate('fr', 'person.addedToWatchlist', { title: 'Arrival' })).toBe('« Arrival » ajouté à la liste À voir') // i18n-ignore
   })
 })
 
