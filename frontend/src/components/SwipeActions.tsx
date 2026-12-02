@@ -230,32 +230,13 @@ export function SwipeActions({ actions, children, disabled = false, threshold }:
     const currentX = currentOffsetRef.current
 
     if (Math.abs(currentX) >= threshold) {
-      // Past threshold: full reveal or auto-execute primary action
-      const actionsWidth = getActionsWidth()
-      if (Math.abs(currentX) >= actionsWidth * 1.1) {
-        // Far drag — execute primary action automatically
-        const primary = actions[0]
-        if (primary && !primary.disabled) {
-          if (animationTimerRef.current !== null) clearTimeout(animationTimerRef.current)
-          animatingRef.current = true
-          applyOffset(-actionsWidth)
-          updatePhase('open')
-          animationTimerRef.current = setTimeout(() => {
-            animatingRef.current = false
-            executeAction(primary)
-          }, 220)
-        } else {
-          open()
-        }
-      } else {
-        // Snap to reveal
-        open()
-      }
+      // Past threshold: snap to reveal actions (explicit tap required to execute)
+      open()
     } else {
       // Below threshold — snap back
       close(true)
     }
-  }, [getThreshold, getActionsWidth, actions, applyOffset, updatePhase, open, close, executeAction])
+  }, [getThreshold, open, close])
 
   const handlePointerCancel = useCallback((e: PointerEvent) => {
     if (activePointerRef.current !== e.pointerId) return

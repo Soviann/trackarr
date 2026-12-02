@@ -1,6 +1,7 @@
 .page {
   padding: var(--space-lg);
-  min-height: calc(100vh - 108px);
+  padding-bottom: calc(var(--space-lg) + var(--live-playback-height, 0px));
+  min-height: calc(100vh - 108px - var(--live-playback-height, 0px));
   display: flex;
   flex-direction: column;
 }
@@ -196,7 +197,75 @@
   border-radius: var(--radius-card);
   padding: var(--space-lg);
   border: 1px solid var(--border-strong);
-  margin-top: auto;
+}
+
+.tmdbSection {
+  margin-bottom: 20px;
+}
+
+.tmdbHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
+.tmdbTypeToggle {
+  display: flex;
+  gap: 6px;
+}
+
+.tmdbTypeBtn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--ink-dim);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tmdbTypeBtnActive {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+.tmdbHint {
+  font-size: 11px;
+  color: var(--ink-dim);
+  margin-bottom: var(--space-sm);
+}
+
+.tmdbResultsList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.tmdbResultBtn {
+  display: flex;
+  gap: var(--space-md);
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: var(--bg-elev);
+  border-radius: var(--radius-button);
+  padding: var(--radius-button) var(--space-md);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+
+.tmdbResultBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--bg-elev2);
+}
+
+.tmdbResultBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .addCardTitle {

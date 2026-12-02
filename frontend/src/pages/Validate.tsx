@@ -50,6 +50,7 @@ export function Validate({ path }: { path?: string }) {
   const searchPath = query && !isUrl(query) ? `/titles?search=${encodeURIComponent(query)}` : null
   const { data: resultsData, loading: loadingSearch, mutate: mutateSearch } = useApi<PaginatedResponse>(searchPath)
   const results = resultsData?.titles ?? []
+  const filteredResults = id ? results.filter((tItem) => tItem.id !== Number(id)) : results
 
   const { data: currentTitle, loading: loadingCurrent, mutate: mutateCurrent } = useApi<Title>(id ? `/titles/${id}` : null)
   
@@ -58,13 +59,43 @@ export function Validate({ path }: { path?: string }) {
   const [selectedStatus, setSelectedStatus] = useState<TitleStatus>('plan_to_watch')
   const [resolved, setResolved] = useState<MatchResult | null>(null)
   const [loadingResolve, setLoadingResolve] = useState(false)
+  const [tmdbType, setTmdbType] = useState<'movie' | 'tv'>('movie')
+  const [tmdbResults, setTmdbResults] = useState<Array<{ id: number; title: string; year: number; poster_url: string | null }>>([])
+  const [loadingTmdb, setLoadingTmdb] = useState(false)
 
   // Merge state
   const [mergeTarget, setMergeTarget] = useState<Title | null>(null)
 
   useEffect(() => {
     setSelectedStatus(currentTitle?.status ?? 'plan_to_watch')
+    if (currentTitle?.type) {
+      setTmdbType(currentTitle.type === 'movie' ? 'movie' : 'tv')
+    }
   }, [currentTitle])
+
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (!trimmed || isUrl(trimmed)) {
+      setTmdbResults([])
+      setLoadingTmdb(false)
+      return
+    }
+    let cancelled = false
+    setLoadingTmdb(true)
+    apiFetch<Array<{ id: number; title: string; year: number; poster_url: string | null }>>(
+      `/tmdb/search?query=${encodeURIComponent(trimmed)}&type=${tmdbType}`
+    )
+      .then((data) => {
+        if (!cancelled) setTmdbResults(Array.isArray(data) ? data : [])
+      })
+      .catch(() => {
+        if (!cancelled) setTmdbResults([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTmdb(false)
+      })
+    return () => { cancelled = true }
+  }, [query, tmdbType])
 
   useEffect(() => {
     if (isUrl(query)) {
@@ -179,6 +210,40 @@ export function Validate({ path }: { path?: string }) {
     }
   }
 
+  const handleSelectTmdb = async (tmdb: { id: number; title: string; year: number; poster_url: string | null }) => {
+    if (adding) return
+    setAdding(true)
+    try {
+      const mappedType: TitleType = tmdbType === 'tv' ? 'series' : 'movie'
+      if (id) {
+        await apiFetch(`/titles/${id}/rematch`, {
+          method: 'POST',
+          body: JSON.stringify({
+            tmdb_id: tmdb.id,
+            type: mappedType,
+          }),
+        })
+        history.back()
+      } else {
+        const created = await apiFetch<Title>('/titles', {
+          method: 'POST',
+          body: JSON.stringify({
+            type: mappedType,
+            year: tmdb.year,
+            status: selectedStatus,
+            match_status: 'confirmed',
+            names: [{ name: tmdb.title, language: 'en', is_primary: true }],
+            cover_url: tmdb.poster_url,
+            tmdb_id: tmdb.id,
+          }),
+        })
+        route(`/title/${created.id}`)
+      }
+    } finally {
+      setAdding(false)
+    }
+  }
+
   const handleRefresh = useCallback(() => { mutateSearch(); mutateCurrent() }, [mutateSearch, mutateCurrent])
 
   return (
@@ -247,12 +312,12 @@ export function Validate({ path }: { path?: string }) {
       )}
 
       {/* Existing results (search) */}
-      {results.length > 0 && (
+      {filteredResults.length > 0 && (
         <div className={s.resultsSection}>
           <div className={s.sectionLabel}>
             {t('validate.alreadyInLibrary')}
           </div>
-          {results.map((tItem) => (
+          {filteredResults.map((tItem) => (
             <div
               key={tItem.id}
               onClick={() => route(`/title/${tItem.id}`)}
@@ -290,6 +355,61 @@ export function Validate({ path }: { path?: string }) {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* TMDB Live Search (when searching by name) */}
+      {query.trim() && !isUrl(query) && (
+        <div className={s.tmdbSection}>
+          <div className={s.tmdbHeaderRow}>
+            <div className={s.sectionLabel} style={{ marginBottom: 0 }}>
+              {t('validate.tmdbSearchTitle')}
+            </div>
+            <div className={s.tmdbTypeToggle}>
+              {(['movie', 'tv'] as const).map((tp) => (
+                <button
+                  key={tp}
+                  type="button"
+                  onClick={() => setTmdbType(tp)}
+                  className={clsx(s.tmdbTypeBtn, tmdbType === tp && s.tmdbTypeBtnActive)}
+                >
+                  {tp === 'movie' ? t('common.movie') : t('common.tv')}
+                </button>
+              ))}
+            </div>
+          </div>
+          {loadingTmdb && <div className={s.tmdbHint}>{t('validate.tmdbSearching')}</div>}
+          {!loadingTmdb && tmdbResults.length === 0 && (
+            <div className={s.tmdbHint}>{t('validate.tmdbNoResults')}</div>
+          )}
+          {!loadingTmdb && tmdbResults.length > 0 && (
+            <>
+              {id && <div className={s.tmdbHint}>{t('validate.tmdbSelectHint')}</div>}
+              <div className={s.tmdbResultsList}>
+                {tmdbResults.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={adding}
+                    onClick={() => void handleSelectTmdb(r)}
+                    className={s.tmdbResultBtn}
+                  >
+                    <CoverImage
+                      coverUrl={r.poster_url}
+                      type={tmdbType === 'tv' ? 'series' : 'movie'}
+                      alt={r.title}
+                      className={s.resultCover}
+                      iconSize="18px"
+                    />
+                    <div className={s.resultInfo}>
+                      <div className={s.resultName}>{r.title}</div>
+                      {r.year > 0 && <div className={s.resultMeta}>{r.year}</div>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 

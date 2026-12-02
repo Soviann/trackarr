@@ -67,33 +67,6 @@ describe('SwipeActions', () => {
     document.dispatchEvent(new CustomEvent('swipe-actions-close', { detail: { id: '__cleanup__' } }))
   })
 
-  it('swipe left past threshold reveals actions and auto-executes primary action on far drag', async () => {
-    const { container } = render(
-      <SwipeActions actions={actions}>
-        <div>card content</div>
-      </SwipeActions>
-    )
-    const wrapper = container.firstChild as HTMLElement
-    mockContainerWidth(wrapper)
-    mockActionsWidth(container)
-
-    act(() => {
-      wrapper.dispatchEvent(makePointerEvent('pointerdown', { clientX: 300, clientY: 0 }))
-    })
-    // Drag well past threshold (> 1.1 × ACTIONS_WIDTH = 176px)
-    act(() => {
-      dispatchOnWindow(makePointerEvent('pointermove', { clientX: 300 - 200, clientY: 0 }))
-    })
-    await act(async () => {
-      dispatchOnWindow(makePointerEvent('pointerup', { clientX: 300 - 200, clientY: 0 }))
-    })
-
-    // Primary action should have been called (after animation timeout)
-    await vi.waitFor(() => {
-      expect(onConfirm).toHaveBeenCalledOnce()
-    }, { timeout: 500 })
-  })
-
   it('swipe left partial reveals action buttons', async () => {
     const { container } = render(
       <SwipeActions actions={actions}>
@@ -302,6 +275,31 @@ describe('SwipeActions', () => {
     })
 
     // After rejection, containerExiting is removed and content is restored
+    expect(wrapper.className).not.toContain('containerExiting')
+  })
+
+  it('far drag past actions width reveals actions without auto-executing primary action', async () => {
+    const { container } = render(
+      <SwipeActions actions={actions}>
+        <div>card content</div>
+      </SwipeActions>
+    )
+    const wrapper = container.firstChild as HTMLElement
+    mockContainerWidth(wrapper, CONTAINER_WIDTH)
+    mockActionsWidth(container, ACTIONS_WIDTH)
+
+    act(() => {
+      wrapper.dispatchEvent(makePointerEvent('pointerdown', { clientX: 350, clientY: 0 }))
+    })
+    act(() => {
+      dispatchOnWindow(makePointerEvent('pointermove', { clientX: 350 - 250, clientY: 0 }))
+    })
+    await act(async () => {
+      dispatchOnWindow(makePointerEvent('pointerup', { clientX: 350 - 250, clientY: 0 }))
+    })
+
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(onFix).not.toHaveBeenCalled()
     expect(wrapper.className).not.toContain('containerExiting')
   })
 })

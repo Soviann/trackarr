@@ -494,7 +494,7 @@ export function Search({
             </section>
           )}
 
-          {results.length > 0 && (
+          {filteredResults.length > 0 && (
             <>
               <div className={s.resultCount}>
                 <span className={s.resultCountText}>

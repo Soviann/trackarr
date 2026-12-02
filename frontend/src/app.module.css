@@ -40,10 +40,10 @@
   }
 
   .withNavbar {
-    padding-bottom: 0;
+    padding-bottom: var(--live-playback-height, 0px);
   }
 
   .withSearchBar {
-    padding-bottom: 0;
+    padding-bottom: var(--live-playback-height, 0px);
   }
 }
