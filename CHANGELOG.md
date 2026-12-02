@@ -6,6 +6,20 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.36.2] — 2026-12-02
+
+### Ajouté
+- **Exclusions Jellyfin (`jellyfin_exclusions`, `POST /api/titles/{id}/ignore`, `/admin/jellyfin`)** :
+  - Ajout de la migration `054_jellyfin_exclusions` et du suivi persistant des identifiants Jellyfin (`external_source_id`) ignorés depuis la file de validation (`MatchReview` / `MatchReviewCard`).
+  - Filtrage des éléments ignorés lors des synchronisations Jellyfin (`SyncUnwatchedMovies` / `SyncUnwatchedMedia`) ainsi que sur les webhooks `ItemAdded`, `PlaybackStart` et `PlaybackStop` afin qu'ils ne soient plus recréés.
+  - Ajout des endpoints `GET /api/admin/jellyfin/exclusions` et `DELETE /api/admin/jellyfin/exclusions/{id}` avec liste et bouton **Restaurer** dans **Admin ➔ Serveurs multimédia (`/admin/jellyfin`)**.
+- **Recherche TMDB en direct dans la correction de correspondance (`/admin/validate`)** : Recherche TMDB intégrée (bascule Film / Série) pour réassocier directement un titre sans passer par une URL.
+
+### Corrigé
+- **Validation & Lecture en cours (`SwipeActions`, `Validate`, `Search`, `app.module.css`)** :
+  - Suppression de l'exécution automatique de la première action lors d'un glissement prolongé vers la gauche sur `SwipeActions` (un appui explicite sur le bouton d'action est désormais requis).
+  - Exclusion du titre en cours de correction dans les résultats locaux de `/admin/validate`, correction du compteur de résultats en mode fusion dans `Search.tsx`, et prise en compte de `--live-playback-height` sur desktop et `/admin/validate` pour éviter le chevauchement avec la barre *En cours de lecture*.
+
 ## [v1.36.1] — 2026-12-02
 
 ### Ajouté
