@@ -738,6 +738,23 @@ func (w *TitleWriter) Merge(ctx context.Context, destID, sourceID int64, seasonO
 		return fmt.Errorf("move watch events: %w", err)
 	}
 
+	// 3b. Preserve any discarded Jellyfin external_source_id in jellyfin_exclusions
+	// when dest already holds a different external_source_id, so future Jellyfin
+	// syncs do not re-create the merged-away source item.
+	if _, err := w.tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO jellyfin_exclusions (external_source_id, title_name, title_type, tmdb_id, imdb_id)
+		SELECT src.external_source_id, COALESCE(src.original_title, ''), src.type, src.tmdb_id, src.imdb_id
+		FROM titles src
+		JOIN titles dst ON dst.id = ?
+		WHERE src.id = ?
+		  AND src.external_source_id IS NOT NULL
+		  AND TRIM(src.external_source_id) != ''
+		  AND dst.external_source_id IS NOT NULL
+		  AND TRIM(dst.external_source_id) != ''
+		  AND src.external_source_id != dst.external_source_id`, destID, sourceID); err != nil {
+		return fmt.Errorf("record discarded external_source_id exclusion: %w", err)
+	}
+
 	// 4. Transfer metadata and external IDs NULL-only.
 	if _, err := w.tx.ExecContext(ctx, `UPDATE titles SET
 		imdb_id            = COALESCE(titles.imdb_id,            src.imdb_id),

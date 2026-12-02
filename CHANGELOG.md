@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.36.4] — 2026-12-02
+
+### Corrigé
+- **Fusion de titres & exclusions Jellyfin (`TitleWriter.Merge`)** : Lors de la fusion d'un titre source disposant de son propre `external_source_id` vers une cible qui en possède déjà un différent, l'identifiant Jellyfin écarté est désormais enregistré automatiquement dans `jellyfin_exclusions` afin d'éviter sa réimportation lors des synchronisations suivantes.
+
 ## [v1.36.3] — 2026-12-02
 
 ### Corrigé

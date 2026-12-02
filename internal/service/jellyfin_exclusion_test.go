@@ -178,3 +178,47 @@ func TestJellyfinService_Webhooks_SkipExcluded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, all)
 }
+
+func TestTitleWriter_Merge_ExcludesDiscardedExternalSourceID(t *testing.T) {
+	db := setupTestDB(t)
+	ctx := context.Background()
+
+	var destID, srcID int64
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		w := repository.NewTitleWriter(tx)
+		destExt := "jf-dest-guid"
+		srcExt := "jf-src-guid"
+		var err error
+		destID, err = w.Create(ctx, &model.Title{
+			Type:             model.TitleTypeMovie,
+			Year:             1967,
+			Status:           model.TitleStatusPlanToWatch,
+			MatchStatus:      model.MatchStatusConfirmed,
+			ExternalSourceID: &destExt,
+		}, []model.TitleName{{Name: "La section Anderson", Language: "fr", IsPrimary: true}})
+		if err != nil {
+			return err
+		}
+		srcID, err = w.Create(ctx, &model.Title{
+			Type:             model.TitleTypeMovie,
+			Year:             2019,
+			Status:           model.TitleStatusPlanToWatch,
+			MatchStatus:      model.MatchStatusUnconfirmed,
+			ExternalSourceID: &srcExt,
+		}, []model.TitleName{{Name: "La Section Anderson (2019)", Language: "en", IsPrimary: true}})
+		if err != nil {
+			return err
+		}
+		return w.Merge(ctx, destID, srcID, 0, 0, 0)
+	}))
+
+	exclRepo := repository.NewJellyfinExclusionRepository(db)
+	srcExcluded, err := exclRepo.IsExcluded(ctx, "jf-src-guid")
+	require.NoError(t, err)
+	assert.True(t, srcExcluded)
+
+	destExcluded, err := exclRepo.IsExcluded(ctx, "jf-dest-guid")
+	require.NoError(t, err)
+	assert.False(t, destExcluded)
+}
+
