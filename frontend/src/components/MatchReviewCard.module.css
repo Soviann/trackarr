@@ -107,3 +107,14 @@
   font-weight: 500;
   cursor: pointer;
 }
+
+.btnIgnore {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--status-crit) 30%, transparent);
+  color: var(--status-crit);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}

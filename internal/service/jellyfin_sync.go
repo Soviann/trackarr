@@ -1019,6 +1019,7 @@ func (s *JellyfinSyncService) syncUnwatched(ctx context.Context, includeSeries b
 	if readTitles == nil {
 		readTitles = repository.NewTitleRepository(s.db)
 	}
+	exclRepo := repository.NewJellyfinExclusionRepository(s.db)
 
 	for _, item := range items {
 		if ctx.Err() != nil {
@@ -1042,6 +1043,19 @@ func (s *JellyfinSyncService) syncUnwatched(ctx context.Context, includeSeries b
 		if !isIdentifiableJellyfinTitle(titleType, name, ids) {
 			summary.Skipped++
 			continue
+		}
+
+		if externalSourceID != "" {
+			excluded, exclErr := exclRepo.IsExcluded(ctx, externalSourceID)
+			if exclErr != nil {
+				summary.Errors++
+				s.log.Error("failed to check Jellyfin exclusion during media sync", "type", titleType, "name", name, "jellyfinID", externalSourceID, "err", exclErr)
+				continue
+			}
+			if excluded {
+				summary.Skipped++
+				continue
+			}
 		}
 
 		lookupTVDB := titleType == model.TitleTypeSeries

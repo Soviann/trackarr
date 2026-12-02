@@ -229,6 +229,8 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 			r.Post("/admin/jellyfin/sync-movies", httputil.WrapHandler(adminSettings.SyncJellyfinMovies))
 			r.Post("/admin/jellyfin/sync-unwatched", httputil.WrapHandler(adminSettings.SyncJellyfinUnwatched))
 			r.Post("/admin/jellyfin/catchup-watched", httputil.WrapHandler(adminSettings.CatchupJellyfinWatched))
+			r.Get("/admin/jellyfin/exclusions", httputil.WrapHandler(adminSettings.ListJellyfinExclusions))
+			r.Delete("/admin/jellyfin/exclusions/{id}", httputil.WrapHandler(adminSettings.DeleteJellyfinExclusion))
 			r.Post("/admin/system-settings/vapid/generate", httputil.WrapHandler(adminSettings.GenerateVAPIDKeys))
 			r.Post("/admin/refresh-all", httputil.WrapHandler(admin.RefreshAll))
 			r.Get("/admin/refresh-all/status", httputil.WrapHandler(admin.GetRefreshAllStatus))
@@ -317,6 +319,7 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 				r.Use(mw.RequireScope(model.ScopeLibraryDelete))
 
 				r.Delete("/titles/{id}", httputil.WrapHandler(titles.Delete))
+				r.Post("/titles/{id}/ignore", httputil.WrapHandler(titles.Ignore))
 				r.Post("/titles/batch-delete", httputil.WrapHandler(titles.BatchDelete))
 			})
 

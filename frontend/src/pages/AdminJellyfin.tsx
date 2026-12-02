@@ -35,10 +35,18 @@ interface JellyfinSyncResult {
   errors: number
 }
 
+interface JellyfinExclusion {
+  id: number
+  external_source_id: string
+  title_name: string
+  title_type: string
+  created_at: string
+}
 export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
   const { t } = useTranslation()
   const { data: settings, mutate: refetchSettings } = useApi<Settings>('/settings')
   const { data: sysSettings, mutate: refetchSysSettings } = useApi<MediaServerSystemSettings>('/admin/system-settings')
+  const { data: exclusions, mutate: refetchExclusions } = useApi<JellyfinExclusion[]>('/admin/jellyfin/exclusions')
 
   const [jellyfinSecret, setJellyfinSecret] = useState('')
   const [jellyfinUrl, setJellyfinUrl] = useState('')
@@ -72,7 +80,17 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
   }, [sysSettings])
 
   const handleRefresh = async () => {
-    await Promise.all([refetchSettings(), refetchSysSettings()])
+    await Promise.all([refetchSettings(), refetchSysSettings(), refetchExclusions()])
+  }
+
+  const handleRestoreExclusion = async (id: number) => {
+    setErrorMsg(null)
+    try {
+      await apiFetch(`/admin/jellyfin/exclusions/${id}`, { method: 'DELETE' })
+      await refetchExclusions()
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    }
   }
 
   const handleCopy = (server: 'jellyfin' | 'plex', url: string) => {
@@ -476,6 +494,33 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                         episodesSkipped: catchupResult.episodes_skipped,
                         errors: catchupResult.errors,
                       })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Ignored Jellyfin Titles */}
+                <div className={s.fieldGroup}>
+                  <span className={s.label}>{t('mediaServers.ignoredTitlesTitle')}</span>
+                  <p className={s.helpText}>{t('mediaServers.ignoredTitlesDesc')}</p>
+                  {!Array.isArray(exclusions) || exclusions.length === 0 ? (
+                    <div className={s.emptyMuted}>{t('mediaServers.ignoredTitlesEmpty')}</div>
+                  ) : (
+                    <div className={s.exclusionList}>
+                      {exclusions.map((ex) => (
+                        <div key={ex.id} className={s.exclusionRow}>
+                          <div className={s.exclusionInfo}>
+                            <span className={s.exclusionName}>{ex.title_name || ex.external_source_id}</span>
+                            <span className={s.exclusionMeta}>{ex.title_type} · {ex.external_source_id}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className={s.actionBtn}
+                            onClick={() => void handleRestoreExclusion(ex.id)}
+                          >
+                            {t('mediaServers.restoreIgnored')}
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

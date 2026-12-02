@@ -13,6 +13,7 @@ import (
 
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
+	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
@@ -690,5 +691,39 @@ func (h *AdminSettingsHandler) CatchupJellyfinWatched(w http.ResponseWriter, r *
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, summary)
+	return nil
+}
+
+// ListJellyfinExclusions returns all ignored Jellyfin items.
+func (h *AdminSettingsHandler) ListJellyfinExclusions(w http.ResponseWriter, r *http.Request) error {
+	if h.writeDB == nil {
+		return httputil.InternalError("writeDB not configured", nil)
+	}
+	items, err := repository.NewJellyfinExclusionRepository(h.writeDB).List(r.Context())
+	if err != nil {
+		return httputil.InternalError("Failed to list Jellyfin exclusions", err)
+	}
+	if items == nil {
+		items = []model.JellyfinExclusion{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, items)
+	return nil
+}
+
+// DeleteJellyfinExclusion removes a Jellyfin exclusion by ID so the item can be synced again.
+func (h *AdminSettingsHandler) DeleteJellyfinExclusion(w http.ResponseWriter, r *http.Request) error {
+	if h.writeDB == nil {
+		return httputil.InternalError("writeDB not configured", nil)
+	}
+	id, err := httputil.ParseIDParam(r, "id")
+	if err != nil {
+		return httputil.BadRequest("Invalid ID")
+	}
+	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
+		return repository.NewJellyfinExclusionWriter(tx).Delete(r.Context(), id)
+	}); err != nil {
+		return httputil.InternalError("Failed to delete Jellyfin exclusion", err)
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

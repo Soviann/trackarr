@@ -516,3 +516,51 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.emptyMuted {
+  font-size: 12px;
+  color: var(--ink-mute);
+  padding: 6px 0;
+}
+
+.exclusionList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.exclusionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+}
+
+.exclusionInfo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.exclusionName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exclusionMeta {
+  font-size: 11px;
+  color: var(--ink-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

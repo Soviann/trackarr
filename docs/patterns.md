@@ -68,6 +68,7 @@
 
 | Repository | Reader Methods (`DBTX`) | Writer Methods (`*sql.Tx`) |
 |---|---|---|
+| `JellyfinExclusion` | `Get`, `IsExcluded`, `List` | `Create`, `Delete` |
 | `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListByTMDBIDs` (500-ID chunked lookup with light relation hydration), `ListByPersonNames` (accent-tolerant `titles.credits` match without pagination cap), `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
@@ -152,6 +153,7 @@
 | GET | `/api/titles/{id}` | `titles.GetByID` | Detailed title payload |
 | PATCH | `/api/titles/{id}` | `titles.Update` | Update status, rating, or metadata |
 | DELETE | `/api/titles/{id}` | `titles.Delete` | Delete title and cascade associations |
+| POST | `/api/titles/{id}/ignore` | `titles.Ignore` | Delete title and record Jellyfin exclusion (`jellyfin_exclusions`) |
 | POST | `/api/titles/{id}/rematch` | `titles.Rematch` | Update external IDs and title type, trigger re-enrichment |
 | PUT | `/api/titles/{id}/external-ids` | `titles.SetExternalIDs` | Explicitly overwrite external IDs |
 | POST | `/api/titles/{id}/merge` | `titles.Merge` | Merge source title into target |
@@ -209,6 +211,8 @@
 | POST | `/api/admin/jellyfin/sync-movies` | `adminSettings.SyncJellyfinMovies` | Backwards-compatible unwatched movie-only sync from Jellyfin (`plan_to_watch`, supports `dry_run`) |
 | POST | `/api/admin/jellyfin/sync-unwatched` | `adminSettings.SyncJellyfinUnwatched` | Sync unwatched movies and series from Jellyfin into Trackarr as `plan_to_watch` (supports `dry_run`) |
 | POST | `/api/admin/jellyfin/catchup-watched` | `adminSettings.CatchupJellyfinWatched` | Manual idempotent catchup of already-watched Jellyfin movies and episodes (`dry_run` defaults to `true` when omitted) |
+| GET | `/api/admin/jellyfin/exclusions` | `adminSettings.ListJellyfinExclusions` | List ignored Jellyfin items |
+| DELETE | `/api/admin/jellyfin/exclusions/{id}` | `adminSettings.DeleteJellyfinExclusion` | Remove a Jellyfin exclusion |
 | POST | `/api/admin/system-settings/vapid/generate` | `adminSettings.GenerateVAPIDKeys` | Generate NIST P-256 VAPID keypair |
 | POST | `/api/admin/refresh-all` | `admin.RefreshAll` | Trigger full library refresh (supports `?restart=true`) |
 | GET | `/api/admin/refresh-all/status` | `admin.GetRefreshAllStatus` | Query current library refresh progress and state |

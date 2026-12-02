@@ -122,6 +122,9 @@ func (s *JellyfinService) processPlaybackStart(ctx context.Context, jf *model.Je
 				title, err = titles.FindByNameAndType(jf.Name, model.TitleTypeMovie, year)
 			}
 			if err != nil {
+				if excluded, exErr := repository.NewJellyfinExclusionRepository(s.db).IsExcluded(ctx, ratingKey); exErr == nil && excluded {
+					return nil
+				}
 				if s.titleSvc == nil || strings.TrimSpace(jf.Name) == "" {
 					return nil
 				}
@@ -189,6 +192,9 @@ func (s *JellyfinService) processPlaybackStart(ctx context.Context, jf *model.Je
 				title, err = titles.FindByNameAndType(seriesName, model.TitleTypeSeries, year)
 			}
 			if err != nil {
+				if excluded, exErr := repository.NewJellyfinExclusionRepository(s.db).IsExcluded(ctx, seriesID); exErr == nil && excluded {
+					return nil
+				}
 				if s.titleSvc == nil || strings.TrimSpace(seriesName) == "" {
 					return nil
 				}
@@ -361,6 +367,14 @@ func (s *JellyfinService) processItemAdded(ctx context.Context, jf *model.Jellyf
 
 	year := clampJellyfinYear(atoiSafe(jf.Year))
 	itemID := strings.TrimSpace(jf.ItemID)
+
+	if itemID != "" {
+		if excluded, exErr := repository.NewJellyfinExclusionRepository(s.db).IsExcluded(ctx, itemID); exErr != nil {
+			return fmt.Errorf("jellyfin item added: check exclusion: %w", exErr)
+		} else if excluded {
+			return nil
+		}
+	}
 
 	created, err := createJellyfinTitleIfMissing(ctx, s.db, jellyfinTitleImport{
 		TitleType:        titleType,
@@ -566,6 +580,15 @@ func createJellyfinTitleIfMissing(ctx context.Context, db *sql.DB, item jellyfin
 	var created bool
 	now := time.Now().UTC()
 	err := database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		if item.ExternalSourceID != "" {
+			excluded, exErr := repository.NewJellyfinExclusionRepository(tx).IsExcluded(ctx, item.ExternalSourceID)
+			if exErr != nil {
+				return exErr
+			}
+			if excluded {
+				return nil
+			}
+		}
 		_, _, c, err := createJellyfinTitleInTx(ctx, tx, item, now)
 		if err != nil {
 			return err
@@ -612,6 +635,10 @@ func (s *JellyfinService) processMovieInTx(ctx context.Context, tx *sql.Tx, jf *
 	movieType := model.TitleTypeMovie
 	title, err := titles.FindByExternalID(imdbID, tmdbID, &ratingKey, nil, nil, &movieType)
 	if err != nil {
+		if excluded, exErr := repository.NewJellyfinExclusionRepository(tx).IsExcluded(ctx, ratingKey); exErr == nil && excluded {
+			logger.Info("skipping scrobble for excluded Jellyfin movie")
+			return nil, nil
+		}
 		titleID, err := s.titleSvc.CreateFromScrobble(ctx, tx, jf.Name, year, ids, model.TitleTypeMovie, ratingKey, nil, model.TitleStatusCompleted)
 		if err != nil {
 			return nil, fmt.Errorf("create movie: %w", err)
@@ -696,6 +723,10 @@ func (s *JellyfinService) processEpisodeInTx(ctx context.Context, tx *sql.Tx, jf
 	seriesType := model.TitleTypeSeries
 	title, err := titles.FindByExternalID(nil, nil, &grandparentKey, nil, nil, &seriesType)
 	if err != nil {
+		if excluded, exErr := repository.NewJellyfinExclusionRepository(tx).IsExcluded(ctx, grandparentKey); exErr == nil && excluded {
+			logger.Info("skipping scrobble for excluded Jellyfin series")
+			return nil, nil, nil
+		}
 		// For an episode scrobble, ids contains episode-level provider IDs.
 		// Pass empty ExternalIDs so CreateFromScrobble uses seriesName + year in the
 		// matching pipeline to resolve true series-level external IDs.

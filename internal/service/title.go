@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
@@ -638,6 +639,29 @@ func enqueueSonarrDeleteOnTitleUpdate(ctx context.Context, tx *sql.Tx, before *m
 // Delete removes a title by ID inside a managed transaction.
 func (s *TitleService) Delete(ctx context.Context, id int64) error {
 	return database.WithTxContext(ctx, s.db, func(tx *sql.Tx) error {
+		return repository.NewTitleWriter(tx).Delete(ctx, id)
+	})
+}
+
+// Ignore deletes a title and, if it has a Jellyfin external_source_id, records
+// an exclusion so future Jellyfin syncs and webhooks skip it permanently.
+func (s *TitleService) Ignore(ctx context.Context, id int64) error {
+	return database.WithTxContext(ctx, s.db, func(tx *sql.Tx) error {
+		title, err := repository.NewTitleRepository(tx).GetByID(id)
+		if err != nil {
+			return err
+		}
+		if title.ExternalSourceID != nil && strings.TrimSpace(*title.ExternalSourceID) != "" {
+			if err := repository.NewJellyfinExclusionWriter(tx).Create(ctx, model.JellyfinExclusion{
+				ExternalSourceID: *title.ExternalSourceID,
+				TitleName:        title.PrimaryName(),
+				TitleType:        title.Type,
+				TMDBID:           title.TMDBID,
+				IMDBID:           title.IMDBID,
+			}); err != nil {
+				return err
+			}
+		}
 		return repository.NewTitleWriter(tx).Delete(ctx, id)
 	})
 }

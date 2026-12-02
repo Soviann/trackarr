@@ -800,6 +800,22 @@ func (h *TitleHandler) Delete(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// Ignore deletes a title and excludes its Jellyfin external_source_id from future syncs.
+func (h *TitleHandler) Ignore(w http.ResponseWriter, r *http.Request) error {
+	id, err := httputil.ParseIDParam(r, "id")
+	if err != nil {
+		return httputil.BadRequest("Invalid ID")
+	}
+	if err := h.service.Ignore(r.Context(), id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return httputil.NotFound("Title not found")
+		}
+		return fmt.Errorf("title: ignore: %w", err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 // BatchDelete removes multiple titles by ID.
 func (h *TitleHandler) BatchDelete(w http.ResponseWriter, r *http.Request) error {
 	var body struct {

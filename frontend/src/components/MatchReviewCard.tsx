@@ -43,6 +43,14 @@ export function MatchReviewCard({ title, onUpdate }: MatchReviewCardProps) {
     onUpdate()
   }
 
+  const handleIgnore = async (e: Event) => {
+    e.stopPropagation()
+    await apiFetch(`/titles/${title.id}/ignore`, {
+      method: 'POST',
+    })
+    onUpdate()
+  }
+
   const simklSection = title.type === 'movie' ? 'movies' : title.is_anime ? 'anime' : 'tv'
   const idChips = [
     title.simkl_id && { label: 'Simkl', value: String(title.simkl_id), href: title.simkl_slug ? `https://simkl.com/${simklSection}/${title.simkl_id}/${title.simkl_slug}` : `https://simkl.com/${simklSection}/${title.simkl_id}` },
@@ -133,6 +141,12 @@ export function MatchReviewCard({ title, onUpdate }: MatchReviewCardProps) {
           className={s.btnFix}
         >
           {t('matchReview.fixMatch')}
+        </button>
+        <button
+          onClick={handleIgnore}
+          className={s.btnIgnore}
+        >
+          {t('matchReview.ignore')}
         </button>
       </div>
     </div>

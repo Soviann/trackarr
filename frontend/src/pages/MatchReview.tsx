@@ -69,6 +69,23 @@ export function MatchReview({ path }: { path?: string }) {
           route(`${routeTo.adminValidate()}?q=${encodeURIComponent(title.original_title ?? name)}&id=${title.id}`)
         },
       },
+      {
+        icon: (
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+          </svg>
+        ),
+        color: '#E74C3C',
+        label: t('matchReview.ignore'),
+        onAction: async () => {
+          await apiFetch(`/titles/${title.id}/ignore`, {
+            method: 'POST',
+          })
+          mutate()
+          updateBadge()
+        },
+      },
     ]
   }, [mutate, t])
 
