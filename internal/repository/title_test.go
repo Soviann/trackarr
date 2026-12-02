@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -3368,5 +3369,168 @@ func TestTitleWriter_WatchTimestampsAndStatsRecalc(t *testing.T) {
 		})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, sql.ErrNoRows)
+	})
+}
+
+func TestTitleRepository_ListByTMDBIDs(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nominal chunked lookup with movie vs tv distinction and relation hydration", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		sharedID := int64(550)
+		movieID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        1999,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &sharedID,
+		}, []model.TitleName{{Name: "Shared ID Movie", Language: "en", IsPrimary: true}})
+
+		seriesID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2022,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &sharedID,
+		}, []model.TitleName{{Name: "Shared ID Series", Language: "en", IsPrimary: true}})
+		season := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+		testutil.SeedEpisode(t, db, season.ID, 1, "2022-01-01", false)
+
+		// Unmatched title and >500 query IDs spanning multiple chunks
+		otherID := int64(9999)
+		_ = testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2020,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &otherID,
+		}, []model.TitleName{{Name: "Unrequested Movie", Language: "en", IsPrimary: true}})
+
+		tailID := int64(20001)
+		tailTitleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2024,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tailID,
+		}, []model.TitleName{{Name: "Second Chunk Movie", Language: "en", IsPrimary: true}})
+
+		queryIDs := make([]int64, 0, 552)
+		queryIDs = append(queryIDs, sharedID, sharedID) // duplicate should not duplicate rows
+		for i := 1; i <= 550; i++ {
+			queryIDs = append(queryIDs, int64(10000+i))
+		}
+		queryIDs = append(queryIDs, tailID)
+
+		got, err := repo.ListByTMDBIDs(ctx, queryIDs)
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+
+		byID := make(map[int64]*model.Title, len(got))
+		for i := range got {
+			byID[got[i].ID] = &got[i]
+		}
+		require.Contains(t, byID, movieID)
+		assert.Equal(t, model.TitleTypeMovie, byID[movieID].Type)
+		assert.Equal(t, "Shared ID Movie", byID[movieID].PrimaryName())
+
+		require.Contains(t, byID, seriesID)
+		assert.Equal(t, model.TitleTypeSeries, byID[seriesID].Type)
+		assert.Equal(t, "Shared ID Series", byID[seriesID].PrimaryName())
+		require.NotNil(t, byID[seriesID].NextEpisode)
+		assert.Equal(t, 1, byID[seriesID].NextEpisode.Episode)
+
+		require.Contains(t, byID, tailTitleID)
+		assert.Equal(t, "Second Chunk Movie", byID[tailTitleID].PrimaryName())
+	})
+
+	t.Run("boundary empty and non-positive slices return empty non-nil slice", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		for _, ids := range [][]int64{nil, {}, {0, -1, -42}} {
+			got, err := repo.ListByTMDBIDs(ctx, ids)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Empty(t, got)
+		}
+	})
+
+	t.Run("error cancelled context fails cleanly", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		cancelledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := repo.ListByTMDBIDs(cancelledCtx, []int64{550})
+		assert.Error(t, err)
+	})
+}
+
+func TestTitleRepository_ListByPersonNames(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nominal accent-tolerant alias matching without low pagination cap", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		// 60 titles (> DefaultPageSize 50) credited to Céline Sciamma (accented & unaccented)
+		for i := 1; i <= 60; i++ {
+			c := `[{"name":"Céline Sciamma","role":"Director"}]`
+			if i%2 == 0 {
+				c = `[{"name":"Celine Sciamma","role":"Writer"}]`
+			}
+			testutil.CreateTitle(t, db, &model.Title{
+				Type:        model.TitleTypeMovie,
+				Year:        2000 + i%25,
+				Status:      model.TitleStatusCompleted,
+				MatchStatus: model.MatchStatusConfirmed,
+				Credits:     &c,
+			}, []model.TitleName{{Name: fmt.Sprintf("Film %02d", i), Language: "en", IsPrimary: true}})
+		}
+
+		// Unrelated and malformed credits should be ignored cleanly
+		otherCredits := `[{"name":"Denis Villeneuve","role":"Director"}]`
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2021,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			Credits:     &otherCredits,
+		}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+		badCredits := `{malformed`
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2021,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			Credits:     &badCredits,
+		}, []model.TitleName{{Name: "Bad Credits", Language: "en", IsPrimary: true}})
+
+		got, err := repo.ListByPersonNames(ctx, []string{"celine sciamma", "Céline Sciamma"})
+		require.NoError(t, err)
+		assert.Len(t, got, 60)
+	})
+
+	t.Run("boundary empty or whitespace names return empty non-nil slice", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		got, err := repo.ListByPersonNames(ctx, []string{"", "   ", "\u0301"})
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Empty(t, got)
+	})
+
+	t.Run("error cancelled context fails cleanly", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		cancelledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := repo.ListByPersonNames(cancelledCtx, []string{"Denis Villeneuve"})
+		assert.Error(t, err)
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/Soviann/trackarr/internal/service/matching"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/go-chi/chi/v5"
 
@@ -931,5 +932,299 @@ func TestTitleHandler_List_PersonRole(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, rr.Code, q)
 			assert.Contains(t, rr.Body.String(), "Invalid role")
 		}
+	})
+}
+
+func setupHandlerWithPipeline(t *testing.T, pipeline *matching.Pipeline) (*handler.TitleHandler, *sql.DB, *repository.TitleRepository) {
+	t.Helper()
+	db, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	t.Cleanup(func() { db.Close() })
+
+	titleRepo := repository.NewTitleRepository(db)
+	seasonRepo := repository.NewSeasonRepository(db)
+	episodeRepo := repository.NewEpisodeRepository(db)
+	eventRepo := repository.NewWatchEventRepository(db)
+	taskRepo := repository.NewTaskRepository(db)
+	titleSvc := service.NewTitleService(db, titleRepo, taskRepo, pipeline)
+	h := handler.NewTitleHandler(context.Background(), db, titleRepo, titleRepo, seasonRepo, episodeRepo, eventRepo, taskRepo, pipeline, titleSvc, nil)
+	return h, db, titleRepo
+}
+
+func TestTitleHandler_Create_SyncTVDBResolution(t *testing.T) {
+	t.Run("nominal resolves tvdb_id and imdb_id synchronously for new series", func(t *testing.T) {
+		var externalCalls int
+		tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/tv/1399/external_ids" {
+				externalCalls++
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":1399,"tvdb_id":81189,"imdb_id":"tt0944947"}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer tmdbSrv.Close()
+
+		tmdbClient := matching.NewTMDBClient("test-key")
+		tmdbClient.SetBaseURL(tmdbSrv.URL)
+		pipeline := matching.NewPipeline(tmdbClient, nil, nil, nil, "")
+		h, _, titleRepo := setupHandlerWithPipeline(t, pipeline)
+
+		body, _ := json.Marshal(map[string]any{
+			"type":         "series",
+			"year":         2011,
+			"status":       "plan_to_watch",
+			"match_status": "confirmed",
+			"tmdb_id":      1399,
+			"names":        []map[string]any{{"name": "Game of Thrones", "language": "en", "is_primary": true}},
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(body))
+		rr := httptest.NewRecorder()
+		require.NoError(t, h.Create(rr, req))
+
+		assert.Equal(t, http.StatusCreated, rr.Code)
+		assert.Equal(t, 1, externalCalls)
+
+		var created model.Title
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&created))
+		require.NotNil(t, created.TVDBID)
+		assert.Equal(t, int64(81189), *created.TVDBID)
+		require.NotNil(t, created.IMDBID)
+		assert.Equal(t, "tt0944947", *created.IMDBID)
+
+		persisted, err := titleRepo.GetByID(created.ID)
+		require.NoError(t, err)
+		require.NotNil(t, persisted.TVDBID)
+		assert.Equal(t, int64(81189), *persisted.TVDBID)
+	})
+
+	t.Run("preserves caller imdb_id and deduplicates against existing tvdb-only series", func(t *testing.T) {
+		tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/tv/2000/external_ids":
+				_, _ = w.Write([]byte(`{"id":2000,"tvdb_id":55500,"imdb_id":"tt_from_tmdb"}`))
+			case "/tv/2001/external_ids":
+				_, _ = w.Write([]byte(`{"id":2001,"tvdb_id":55501,"imdb_id":"tt_from_tmdb_2"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer tmdbSrv.Close()
+
+		tmdbClient := matching.NewTMDBClient("test-key")
+		tmdbClient.SetBaseURL(tmdbSrv.URL)
+		pipeline := matching.NewPipeline(tmdbClient, nil, nil, nil, "")
+		h, db, _ := setupHandlerWithPipeline(t, pipeline)
+
+		// Existing TVDB-only series without TMDB ID should match via resolved tvdb_id
+		tvdbExisting := int64(55500)
+		existingID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2020,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TVDBID:      &tvdbExisting,
+		}, []model.TitleName{{Name: "TVDB Only Show", Language: "en", IsPrimary: true}})
+
+		bodyDedup, _ := json.Marshal(map[string]any{
+			"type":         "series",
+			"year":         2020,
+			"status":       "plan_to_watch",
+			"match_status": "confirmed",
+			"tmdb_id":      2000,
+			"names":        []map[string]any{{"name": "TVDB Only Show", "language": "en", "is_primary": true}},
+		})
+		reqDedup := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(bodyDedup))
+		rrDedup := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrDedup, reqDedup))
+		assert.Equal(t, http.StatusOK, rrDedup.Code)
+		var dedupGot model.Title
+		require.NoError(t, json.NewDecoder(rrDedup.Body).Decode(&dedupGot))
+		assert.Equal(t, existingID, dedupGot.ID)
+
+		// New series with explicit imdb_id keeps caller's imdb_id
+		bodyNew, _ := json.Marshal(map[string]any{
+			"type":         "series",
+			"year":         2023,
+			"status":       "plan_to_watch",
+			"match_status": "confirmed",
+			"tmdb_id":      2001,
+			"imdb_id":      "tt_custom",
+			"names":        []map[string]any{{"name": "Custom IMDB Show", "language": "en", "is_primary": true}},
+		})
+		reqNew := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(bodyNew))
+		rrNew := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrNew, reqNew))
+		assert.Equal(t, http.StatusCreated, rrNew.Code)
+		var newGot model.Title
+		require.NoError(t, json.NewDecoder(rrNew.Body).Decode(&newGot))
+		require.NotNil(t, newGot.IMDBID)
+		assert.Equal(t, "tt_custom", *newGot.IMDBID)
+		require.NotNil(t, newGot.TVDBID)
+		assert.Equal(t, int64(55501), *newGot.TVDBID)
+	})
+
+	t.Run("dedup backfill updates tvdb_id and absent imdb_id only when resolve_external_ids is true", func(t *testing.T) {
+		var externalCalls int
+		tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/tv/3001/external_ids" || r.URL.Path == "/tv/3002/external_ids" {
+				externalCalls++
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":3001,"tvdb_id":99001,"imdb_id":"tt99001"}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer tmdbSrv.Close()
+
+		tmdbClient := matching.NewTMDBClient("test-key")
+		tmdbClient.SetBaseURL(tmdbSrv.URL)
+		pipeline := matching.NewPipeline(tmdbClient, nil, nil, nil, "")
+		h, db, titleRepo := setupHandlerWithPipeline(t, pipeline)
+
+		tmdbExisting := int64(3001)
+		existingID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2021,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tmdbExisting,
+		}, []model.TitleName{{Name: "Missing TVDB Series", Language: "en", IsPrimary: true}})
+
+		// 1. Without resolve_external_ids=true, existing record is returned untouched
+		bodyFalse, _ := json.Marshal(map[string]any{
+			"type":         "series",
+			"year":         2021,
+			"status":       "plan_to_watch",
+			"match_status": "confirmed",
+			"tmdb_id":      3001,
+			"names":        []map[string]any{{"name": "Missing TVDB Series", "language": "en", "is_primary": true}},
+		})
+		reqFalse := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(bodyFalse))
+		rrFalse := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrFalse, reqFalse))
+		assert.Equal(t, http.StatusOK, rrFalse.Code)
+
+		var gotFalse model.Title
+		require.NoError(t, json.NewDecoder(rrFalse.Body).Decode(&gotFalse))
+		assert.Equal(t, existingID, gotFalse.ID)
+		assert.Nil(t, gotFalse.TVDBID)
+
+		// 2. With resolve_external_ids=true, tvdb_id & imdb_id are persisted via TitleWriter.Update
+		bodyTrue, _ := json.Marshal(map[string]any{
+			"type":                 "series",
+			"year":                 2021,
+			"status":               "plan_to_watch",
+			"match_status":         "confirmed",
+			"tmdb_id":              3001,
+			"resolve_external_ids": true,
+			"names":                []map[string]any{{"name": "Missing TVDB Series", "language": "en", "is_primary": true}},
+		})
+		reqTrue := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(bodyTrue))
+		rrTrue := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrTrue, reqTrue))
+		assert.Equal(t, http.StatusOK, rrTrue.Code)
+
+		var gotTrue model.Title
+		require.NoError(t, json.NewDecoder(rrTrue.Body).Decode(&gotTrue))
+		assert.Equal(t, existingID, gotTrue.ID)
+		require.NotNil(t, gotTrue.TVDBID)
+		assert.Equal(t, int64(99001), *gotTrue.TVDBID)
+		require.NotNil(t, gotTrue.IMDBID)
+		assert.Equal(t, "tt99001", *gotTrue.IMDBID)
+
+		reloaded, err := titleRepo.GetByID(existingID)
+		require.NoError(t, err)
+		require.NotNil(t, reloaded.TVDBID)
+		assert.Equal(t, int64(99001), *reloaded.TVDBID)
+
+		// 3. Dedup hit via anilist_id when existing row owns tmdb_id resolves from existing.TMDBID
+		anilistExisting := int64(445566)
+		tmdbExisting2 := int64(3002)
+		existingAniID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			IsAnime:     true,
+			Year:        2022,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tmdbExisting2,
+			AniListID:   &anilistExisting,
+		}, []model.TitleName{{Name: "AniList Matched Series", Language: "en", IsPrimary: true}})
+
+		bodyAni, _ := json.Marshal(map[string]any{
+			"type":                 "series",
+			"year":                 2022,
+			"status":               "plan_to_watch",
+			"match_status":         "confirmed",
+			"anilist_id":           445566,
+			"resolve_external_ids": true,
+			"names":                []map[string]any{{"name": "AniList Matched Series", "language": "en", "is_primary": true}},
+		})
+		reqAni := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(bodyAni))
+		rrAni := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrAni, reqAni))
+		assert.Equal(t, http.StatusOK, rrAni.Code)
+
+		var gotAni model.Title
+		require.NoError(t, json.NewDecoder(rrAni.Body).Decode(&gotAni))
+		assert.Equal(t, existingAniID, gotAni.ID)
+		require.NotNil(t, gotAni.TVDBID)
+		assert.Equal(t, int64(99001), *gotAni.TVDBID)
+		assert.GreaterOrEqual(t, externalCalls, 3)
+	})
+
+	t.Run("boundary movie skips lookup and error TMDB failure falls back cleanly", func(t *testing.T) {
+		var calls int
+		tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"status_message":"boom"}`))
+		}))
+		defer tmdbSrv.Close()
+
+		tmdbClient := matching.NewTMDBClient("test-key")
+		tmdbClient.SetBaseURL(tmdbSrv.URL)
+		pipeline := matching.NewPipeline(tmdbClient, nil, nil, nil, "")
+		h, _, _ := setupHandlerWithPipeline(t, pipeline)
+
+		// Movie never triggers /tv/{id}/external_ids
+		movieBody, _ := json.Marshal(map[string]any{
+			"type":                 "movie",
+			"year":                 2024,
+			"status":               "plan_to_watch",
+			"match_status":         "confirmed",
+			"tmdb_id":              550,
+			"resolve_external_ids": true,
+			"names":                []map[string]any{{"name": "Some Movie", "language": "en", "is_primary": true}},
+		})
+		reqMovie := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(movieBody))
+		rrMovie := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrMovie, reqMovie))
+		assert.Equal(t, http.StatusCreated, rrMovie.Code)
+		assert.Equal(t, 0, calls)
+
+		// Series with failing TMDB lookup still creates title cleanly (201 Created)
+		seriesBody, _ := json.Marshal(map[string]any{
+			"type":                 "series",
+			"year":                 2024,
+			"status":               "plan_to_watch",
+			"match_status":         "confirmed",
+			"tmdb_id":              9999,
+			"resolve_external_ids": true,
+			"names":                []map[string]any{{"name": "Fallback Series", "language": "en", "is_primary": true}},
+		})
+		reqSeries := httptest.NewRequest(http.MethodPost, "/api/titles", bytes.NewReader(seriesBody))
+		rrSeries := httptest.NewRecorder()
+		require.NoError(t, h.Create(rrSeries, reqSeries))
+		assert.Equal(t, http.StatusCreated, rrSeries.Code)
+		assert.Equal(t, 1, calls)
+
+		var created model.Title
+		require.NoError(t, json.NewDecoder(rrSeries.Body).Decode(&created))
+		assert.Nil(t, created.TVDBID)
+		assert.Equal(t, "Fallback Series", created.PrimaryName())
 	})
 }

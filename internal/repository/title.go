@@ -1295,3 +1295,130 @@ func (r *TitleRepository) ListCalendarEvents(from, to string) ([]CalendarEventIt
 	}
 	return items, nil
 }
+
+// ListByTMDBIDs returns all local titles matching any positive TMDB ID in tmdbIDs,
+// chunked at 500 IDs for SQLite bind-parameter safety with light relation hydration.
+func (r *TitleRepository) ListByTMDBIDs(ctx context.Context, tmdbIDs []int64) ([]model.Title, error) {
+	return r.listByInt64Column(ctx, "t.tmdb_id", tmdbIDs, "t.id ASC")
+}
+
+// ListByPersonNames returns all local titles whose credits JSON contains an entry
+// matching any provided name (case-insensitive and accent-tolerant), without pagination caps.
+func (r *TitleRepository) ListByPersonNames(ctx context.Context, names []string) ([]model.Title, error) {
+	targetSet := make(map[string]bool, len(names))
+	for _, name := range names {
+		normName := normalizePersonText(name)
+		if normName != "" {
+			targetSet[normName] = true
+		}
+	}
+	if len(targetSet) == 0 {
+		return []model.Title{}, nil
+	}
+
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, credits
+		FROM titles
+		WHERE credits IS NOT NULL
+		  AND credits != ''
+		  AND credits != '[]'
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list titles by person names: %w", err)
+	}
+
+	var matchedIDs []int64
+	for rows.Next() {
+		var titleID int64
+		var rawCredits string
+		if err := rows.Scan(&titleID, &rawCredits); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan title credits: %w", err)
+		}
+		var entries []creditEntryJSON
+		if err := json.Unmarshal([]byte(rawCredits), &entries); err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if strings.TrimSpace(entry.Name) == "" {
+				continue
+			}
+			if targetSet[normalizePersonText(entry.Name)] {
+				matchedIDs = append(matchedIDs, titleID)
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate title credits: %w", err)
+	}
+	rows.Close()
+
+	return r.listByInt64Column(ctx, "t.id", matchedIDs, "t.updated_at DESC, t.id ASC")
+}
+
+func (r *TitleRepository) listByInt64Column(ctx context.Context, column string, ids []int64, orderBy string) ([]model.Title, error) {
+	if len(ids) == 0 {
+		return []model.Title{}, nil
+	}
+
+	const chunkSize = 500
+	seen := make(map[int64]bool, len(ids))
+	unique := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	if len(unique) == 0 {
+		return []model.Title{}, nil
+	}
+
+	titles := make([]model.Title, 0)
+	for i := 0; i < len(unique); i += chunkSize {
+		end := min(i+chunkSize, len(unique))
+		chunk := unique[i:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for j, id := range chunk {
+			placeholders[j] = "?"
+			args[j] = id
+		}
+		query := `SELECT ` + titleSelectCols + ` FROM titles t WHERE ` + column + ` IN (` + strings.Join(placeholders, ",") + `) ORDER BY ` + orderBy
+		rows, err := r.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list titles by %s: %w", column, err)
+		}
+		for rows.Next() {
+			var t model.Title
+			if err := scanTitleRow(rows, &t); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan title by %s: %w", column, err)
+			}
+			titles = append(titles, t)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate titles by %s: %w", column, err)
+		}
+		rows.Close()
+	}
+
+	return r.loadTitleRelationsLightChunked(titles)
+}
+
+func (r *TitleRepository) loadTitleRelationsLightChunked(titles []model.Title) ([]model.Title, error) {
+	const chunkSize = 500
+	if len(titles) <= chunkSize {
+		return r.loadTitleRelationsLight(titles)
+	}
+	for i := 0; i < len(titles); i += chunkSize {
+		end := min(i+chunkSize, len(titles))
+		if _, err := r.loadTitleRelationsLight(titles[i:end]); err != nil {
+			return nil, err
+		}
+	}
+	return titles, nil
+}

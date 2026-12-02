@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Soviann/trackarr/internal/cache"
+	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
@@ -300,17 +301,18 @@ func (h *TitleHandler) Resolve(w http.ResponseWriter, r *http.Request) error {
 
 func (h *TitleHandler) Create(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Type        model.TitleType   `json:"type"`
-		IsAnime     bool              `json:"is_anime"`
-		Year        int               `json:"year"`
-		Status      model.TitleStatus `json:"status"`
-		MatchStatus model.MatchStatus `json:"match_status"`
-		Names       []model.TitleName `json:"names"`
-		CoverURL    *string           `json:"cover_url"`
-		IMDBID      *string           `json:"imdb_id"`
-		AniListID   *int64            `json:"anilist_id"`
-		TMDBID      *int64            `json:"tmdb_id"`
-		TVDBID      *int64            `json:"tvdb_id"`
+		Type               model.TitleType   `json:"type"`
+		IsAnime            bool              `json:"is_anime"`
+		Year               int               `json:"year"`
+		Status             model.TitleStatus `json:"status"`
+		MatchStatus        model.MatchStatus `json:"match_status"`
+		Names              []model.TitleName `json:"names"`
+		CoverURL           *string           `json:"cover_url"`
+		IMDBID             *string           `json:"imdb_id"`
+		AniListID          *int64            `json:"anilist_id"`
+		TMDBID             *int64            `json:"tmdb_id"`
+		TVDBID             *int64            `json:"tvdb_id"`
+		ResolveExternalIDs bool              `json:"resolve_external_ids"`
 	}
 
 	if err := httputil.ReadJSON(r, &body, 65536); err != nil {
@@ -322,6 +324,20 @@ func (h *TitleHandler) Create(w http.ResponseWriter, r *http.Request) error {
 	tmdbID := normalizeInt64Ptr(body.TMDBID)
 	tvdbID := normalizeInt64Ptr(body.TVDBID)
 
+	// Resolve TV external IDs (tvdb_id, imdb_id) synchronously outside any SQLite
+	// write transaction so deduplication and Sonarr pushes work immediately.
+	attemptedExternalLookup := false
+	if body.Type == model.TitleTypeSeries && tmdbID != nil && *tmdbID > 0 && tvdbID == nil {
+		attemptedExternalLookup = true
+		resolvedTVDB, resolvedIMDB := h.resolveTVExternalIDs(r.Context(), *tmdbID)
+		if resolvedTVDB != nil {
+			tvdbID = resolvedTVDB
+		}
+		if imdbID == nil && resolvedIMDB != nil {
+			imdbID = resolvedIMDB
+		}
+	}
+
 	if h.titles != nil && (imdbID != nil || tmdbID != nil || anilistID != nil || tvdbID != nil) {
 		var typePtr *model.TitleType
 		if body.Type != "" {
@@ -332,6 +348,13 @@ func (h *TitleHandler) Create(w http.ResponseWriter, r *http.Request) error {
 			return httputil.InternalError("Internal error", err)
 		}
 		if existing != nil {
+			if body.ResolveExternalIDs {
+				var err error
+				existing, err = h.backfillSeriesExternalIDs(r.Context(), existing, tmdbID, tvdbID, imdbID, attemptedExternalLookup)
+				if err != nil {
+					return httputil.InternalError("Internal error", err)
+				}
+			}
 			httputil.WriteJSON(w, http.StatusOK, existing)
 			return nil
 		}
@@ -362,6 +385,89 @@ func (h *TitleHandler) Create(w http.ResponseWriter, r *http.Request) error {
 	created, _ := h.titles.GetByID(id)
 	httputil.WriteJSON(w, http.StatusCreated, created)
 	return nil
+}
+
+func (h *TitleHandler) backfillSeriesExternalIDs(
+	ctx context.Context,
+	existing *model.Title,
+	reqTMDBID *int64,
+	resolvedTVDB *int64,
+	resolvedIMDB *string,
+	attemptedLookup bool,
+) (*model.Title, error) {
+	if existing == nil || existing.Type != model.TitleTypeSeries || h.db == nil {
+		return existing, nil
+	}
+	if existing.TVDBID != nil && *existing.TVDBID > 0 {
+		return existing, nil
+	}
+
+	backfillTVDB := resolvedTVDB
+	backfillIMDB := resolvedIMDB
+	if backfillTVDB == nil && !attemptedLookup {
+		lookupTMDB := reqTMDBID
+		if lookupTMDB == nil && existing.TMDBID != nil && *existing.TMDBID > 0 {
+			lookupTMDB = existing.TMDBID
+		}
+		if lookupTMDB != nil && *lookupTMDB > 0 {
+			tvdbPtr, imdbPtr := h.resolveTVExternalIDs(ctx, *lookupTMDB)
+			backfillTVDB = tvdbPtr
+			if backfillIMDB == nil {
+				backfillIMDB = imdbPtr
+			}
+		}
+	}
+
+	var update repository.TitleUpdate
+	if backfillTVDB != nil && *backfillTVDB > 0 {
+		update.TVDBID = backfillTVDB
+	}
+	if (existing.IMDBID == nil || strings.TrimSpace(*existing.IMDBID) == "") && backfillIMDB != nil && *backfillIMDB != "" {
+		update.IMDBID = backfillIMDB
+	}
+	if update.TVDBID == nil && update.IMDBID == nil {
+		return existing, nil
+	}
+
+	if err := database.WithTxContext(ctx, h.db, func(tx *sql.Tx) error {
+		return repository.NewTitleWriter(tx).Update(ctx, existing.ID, update)
+	}); err != nil {
+		return nil, err
+	}
+	if refreshed, err := h.titles.GetByID(existing.ID); err == nil && refreshed != nil {
+		return refreshed, nil
+	}
+	return existing, nil
+}
+
+func (h *TitleHandler) resolveTVExternalIDs(ctx context.Context, tmdbID int64) (*int64, *string) {
+	if h.pipeline == nil || tmdbID <= 0 {
+		return nil, nil
+	}
+	tmdbClient := h.pipeline.TMDB()
+	if tmdbClient == nil {
+		return nil, nil
+	}
+	resolveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ext, err := tmdbClient.GetTVExternalIDs(resolveCtx, tmdbID)
+	if err != nil {
+		log.Printf("title create: resolve tv external ids for tmdb %d: %v", tmdbID, err)
+		return nil, nil
+	}
+	if ext == nil {
+		return nil, nil
+	}
+	var tvdbPtr *int64
+	if ext.TVDBID > 0 {
+		id := ext.TVDBID
+		tvdbPtr = &id
+	}
+	var imdbPtr *string
+	if imdb := strings.TrimSpace(ext.IMDBID); imdb != "" {
+		imdbPtr = &imdb
+	}
+	return tvdbPtr, imdbPtr
 }
 
 func normalizeStringPtr(p *string) *string {
