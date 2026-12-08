@@ -6,6 +6,16 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.37.1] — 2026-12-08
+
+### Corrigé
+- **Localisation i18n (`AdminJellyfin`, `MatchReviewCard`, `Validate`, `RematchSheet`)** : Traduction des types médias (`Film`/`Série`) et des libellés d'identifiants manuels (`ID TMDB`, `ID IMDb`, `ID AniList`, `ID TVDB` avec casse harmonisée `IMDb`).
+- **Aide intégrée (`Help.tsx`, `en.ts`, `fr.ts`)** : Mise à jour des rubriques *Match Review* (ajout de l'action *Ignorer* et suppression de la mention d'auto-confirmation sur balayage complet) et *Audit des doublons & saisons*.
+- **Hygiène i18n** : Suppression de 5 clés inutilisées et remplacement des ternaires de locale par `getLocaleTag(locale)` dans `Calendar`, `ComingUp`, `Releases` et `Stats`.
+
+### Modifié
+- **Documentation** : Ajout de la table `jellyfin_exclusions`, des routes d'exclusion, des invariants de fusion et des clés `settings` dans `docs/llm.md`, `docs/dev/database-model.md`, `docs/patterns.md` et `docs/integrations.md`, mise à jour de `docs/user-guide.md` et `docs/INDEX.md`, et simplification rédactionnelle des guides utilisateur.
+
 ## [v1.37.0] — 2026-12-08
 
 ### Ajouté
