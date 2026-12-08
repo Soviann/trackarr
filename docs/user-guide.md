@@ -16,7 +16,7 @@ Welcome to the **Trackarr User Guide**. This document explains how to navigate, 
 5. [Duplicate & Season Audit & Title Merges](#5-duplicate--season-audit--title-merges)
 6. [Arr Stack (Radarr, Sonarr, Prowlarr)](#6-arr-stack-radarr-sonarr-prowlarr)
 7. [AniList Synchronization](#7-anilist-synchronization)
-8. [Comprehensive Q&A & Troubleshooting](#8-comprehensive-qa--troubleshooting)
+8. [Q&A & Troubleshooting](#8-qa--troubleshooting)
 
 ---
 
@@ -83,7 +83,7 @@ The **Library** screen is your media command center:
 - **Universal Undo Toast (`UndoSnackbar`)**: Any state-changing progression (`+1` quick mark, episode/movie watch mark, title deletion) triggers a floating snackbar with a 5-second perimeter radial countdown and haptic feedback (`[15, 30, 15]`), allowing 1-tap instant rollback.
 - **One-Tap Quick Progress & Saga Next-Up**: In the *Watching* list view or poster cards, tap the circular glassmorphic `+1` episode button (with generous 44×44px touch target) to immediately mark the next episode as watched without opening the title. In the Continue Watching queue, when `saga_chronological_next_up` is enabled (configurable in *Admin ➔ System Settings*), completed titles surface the next uncompleted chronological saga sequel with a distinct violet *Saga* badge, allowing instant movie quick-marking with undo.
 - **Multi-Selection Mode**: Long-press (~500ms) on any card to enter multi-selection mode with haptic feedback. Tap additional cards or `Shift+Click` a range to select them, then use the bottom action bar for bulk status changes or deletion.
-- **Swipe Actions (Match Review)**: Swipe a card left to quickly confirm or fix matches. A full left swipe triggers immediate confirmation.
+- **Swipe Actions (Match Review)**: Swipe a card left to reveal the **Confirm**, **Fix Match**, and **Ignore** buttons, then tap an action explicitly (full left swipes do not auto-trigger).
 - **Pull to Refresh**: Pull down at the top of the Library to refresh data and re-evaluate air dates.
 - **Android App Shortcuts**: Long-press the Trackarr home screen icon for instant shortcuts to **Add Title** (`/add`), **Library** (`/`), and **Search** (`/search`).
 
@@ -94,7 +94,7 @@ The **Library** screen is your media command center:
 ### Dedicated Upcoming Airing Page (`/coming-up`)
 Clicking the "Coming Up" card on the Home page opens the dedicated upcoming airing view:
 - **At-a-Glance Release Info**: Displays every title scheduled to air soon with cover image, next air date (with relative badges such as "Today", day of week, or "in X days"), and next episode tag (e.g. `S2 E4 · 25 Oct`).
-- **Complete Airing List**: No truncation or arbitrary limits—lists all matching upcoming titles.
+- **Complete Airing List**: No truncation or arbitrary limits; lists all matching upcoming titles.
 - **Direct Filtering**: Category chips (*All*, *Series*, *Anime*, *Movies*) for instant filtering.
 - **Calendar Shortcut**: One-tap header button jumping directly to the interactive multi-view calendar.
 
@@ -103,7 +103,7 @@ The **Calendar** page (`/calendar`) provides a complete schedule of upcoming epi
 
 - **3 Visualisation Modes**:
   - **📅 Monthly Grid (Grille Mois)**: Standard 7-column calendar (Mon–Sun) with month navigation, "Today" highlight, per-day event pills and category color coding (Anime, Series, Movies). Tapping any day opens a rich card overview below the grid.
-  - **📆 Weekly Timeline (Semaine)**: 7-day detailed view highlighting day-by-day releases with high-res posters, episode badges (`S02E08`), episode titles, and streaming provider badges.
+  - **📆 Weekly Timeline (Semaine)**: 7-day detailed view showing day-by-day releases with high-res posters, episode badges (`S02E08`), episode titles, and streaming provider badges.
   - **📋 Classic List (Liste)**: Poster grid sorted chronologically with relative countdown badges (`Today`, `Wed`, `in 5d`) and scroll position restoration.
 - **Category Filter Chips**: Quick filtering by *Tous*, *🎬 Films*, *📺 Séries TV*, and *⛩️ Anime*.
 - **iCal Subscription Feed (RFC 5545)**:
@@ -131,7 +131,7 @@ The **Stats** section offers rich analytics and automated annual retrospectives:
 - **Interactive Filmography Drawer (`PersonFilmographyDrawer`)**: Tapping any person in the stats view opens a slide-up drawer displaying their role icon and label alongside all matching titles in your collection for that role, with watch status badges and 1-tap navigation to their full filmography (`/person/:name?role=...`).
 - **Person Filmography Radar (`/person/:name`)**: Full artist radar pairing TMDB discovery with your personal collection:
   - **Artist Hero & Metrics**: Displays the TMDB portrait (with clean avatar fallback), localized *Known for* department, birth/death dates, expandable biography, external **TMDB ↗** / **IMDb ↗** profile links, a personal completion progress bar (`completed / total seen`, percentage, and owned count), and your average personal rating (`★ X/10` or `—`).
-  - **Role Filter Pills & Sorting**: Filter by **All**, **Actor**, **Director**, **Writer**, or **Composer**—plus a dynamic **Crew** pill whenever other crew credits (e.g., Producer, Cinematographer, Editor) appear in the filmography—with `?role=` synced in the URL (`history.replaceState`). Sort both sections by *Release year (newest/oldest)* (keeping undated `TBA` titles last), *TMDB rating*, *Popularity*, or *Title (A–Z)*.
+  - **Role Filter Pills & Sorting**: Filter by **All**, **Actor**, **Director**, **Writer**, or **Composer** (plus a dynamic **Crew** pill whenever other crew credits like Producer, Cinematographer, or Editor appear in the filmography), with `?role=` synced in the URL (`history.replaceState`). Sort both sections by *Release year (newest/oldest)* (keeping undated `TBA` titles last), *TMDB rating*, *Popularity*, or *Title (A–Z)*.
   - **Collection vs. Missing to Discover**: Separates owned library titles (`TitleCard` with role tags, character/job labels, and personal rating badge) from missing TMDB works. Each missing work offers **1-click `+ Plan to Watch`** (creating the title immediately with a 5-second `UndoSnackbar`) and **1-click `Radarr` / `Sonarr`** (adding to watchlist and opening `ArrPushSheet`, with synchronous `tvdb_id` lookup for TMDB TV series so Sonarr pushes work right away).
   - **Graceful Local Fallback**: If TMDB is unconfigured, temporarily unavailable, or finds no matching profile, Trackarr displays a non-blocking status notice and still renders all matching titles from your local library.
 
@@ -165,9 +165,9 @@ Opening a title displays its rich details:
   - **Rated Title**: Displays a clean, prominent rating (`MY RATING: 8/10`) alongside community ratings (TMDB, AniList) and an *« Edit »* button to open the rating bottom sheet for modifications or IMDb sync (`Save & rate` remains available regardless of the auto-open setting).
   - **Jellyfin Rating Ingestion**: When rating a movie or series in Jellyfin, a `UserDataSaved` webhook notification automatically syncs your rating to Trackarr (normalized to the 1–10 scale) and triggers downstream AniList sync.
   - **Initial Jellyfin Rating Sync**: Run `make jellyfin-sync-ratings` (or CLI `trackarr sync-jellyfin-ratings`) to cross-reference and push all existing Trackarr ratings to your Jellyfin user profile.
-- **Cast & Crew**: Separated display of key crew (localized **Director**, **Writer**—including TV show creators—and **Composer** roles) and top-20 **Actors** with a progressive *Show more / Show less* toggle above 10 actors. Tapping any person opens their **Person** filmography view (`/person/:name?role=...`) pre-filtered to that role.
+- **Cast & Crew**: Separated display of key crew (localized **Director**, **Writer**, including TV show creators, and **Composer** roles) and top-20 **Actors** with a progressive *Show more / Show less* toggle above 10 actors. Tapping any person opens their **Person** filmography view (`/person/:name?role=...`) pre-filtered to that role.
 - **Media Management & History**: Add and last watched dates, cumulative watch time, original title, a `×N` watch count badge next to the status badge when a title has been watched multiple times, and grouped watch history sessions (e.g. `S1 E1–4 · Apr 12`).
-- **Manual Rewatches (`+ Rewatch` / `+ Revisionnage`)**: Completed titles expose a **+ Rewatch** button right alongside their status badge (accessible on both mobile and desktop). Tapping it opens a slide-up sheet to log a rewatch date for movies, or choose a scope (**Full series**, **Specific season**, or **Single episode**) and date for series and anime—updating watch count, total watch time, and last watched date while leaving Trackarr Wrapped's automatic rewatch stats unaffected.
+- **Manual Rewatches (`+ Rewatch` / `+ Revisionnage`)**: Completed titles expose a **+ Rewatch** button right alongside their status badge (accessible on both mobile and desktop). Tapping it opens a slide-up sheet to log a rewatch date for movies, or choose a scope (**Full series**, **Specific season**, or **Single episode**) and date for series and anime. This updates watch count, total watch time, and last watched date while leaving Trackarr Wrapped's automatic rewatch stats unaffected.
 - **Studio Bento Seasons & Episodes (`UX-2`)**: On widescreen monitors (≥ 1024px), seasons and episodes are structured as a 2-column Studio Bento Box: the left column provides a dedicated season rail with completion gauges, total counts, and the batch toggle, while the right column hosts an internally scrollable episode list (max-height 520px). This eliminates asymmetric vertical scrolling on long multi-season series and is paired with keyboard shortcuts (`W` for next episode, `1..9` for seasons). On touch screens, horizontal thumb swipe on episode rows (`UX-3`) instantly toggles watch state with haptic feedback.
   - **Season Batch Watched Toggle**: A dedicated batch checkbox header aligned with the episode checkbox column (`18px`) allows toggling an entire season as watched or unwatched in a single tap, supported by optimistic UI updates and universal undo notification.
   - **Immediate Metadata Refresh**: Tapping **Actions ➔ More ➔ Refresh Metadata** performs a synchronous update (`?sync=true`), immediately refreshing the cover art, season trees, and air dates in place without needing a manual page reload.
@@ -193,7 +193,7 @@ Adding media to Trackarr is fast and versatile:
   <img src="screenshots/04-search.png" alt="Instant Live Search & Discovery" width="300" />
 </div>
 
-1. **Unified Search & Live Discovery (`/search` — "Explore" Tab)**:
+1. **Unified Search & Live Discovery (`/search`, "Explore" Tab)**:
    - The **Explore** tab combines personal collection search and external database discovery into a single interface.
    - **Adaptive Desktop Interface (≥ 1024px)**: On desktop monitors, search controls are anchored at the top of the viewport in a sticky header, leaving full screen height for results. Includes an integrated **Grid / List** view switcher (`⊞` vs `☰`, persisted in `localStorage`) displaying library matches either as fluid `PosterCard` posters or compact metadata strips.
    - **Local Library Prioritization & Debouncing**: Search queries first search your local collection using SQLite full-text search (FTS5) with a 150ms debounce for instantaneous yet server-friendly filtering.
@@ -206,9 +206,9 @@ Adding media to Trackarr is fast and versatile:
 3. **Native Mobile Share**: Trackarr registers as a Web Share Target on Android and iOS. Share a title link directly from your browser or streaming app into Trackarr.
 4. **Desktop Hotkeys**: Press `Cmd+K` / `Ctrl+K` or `/` from any page to focus search immediately.
 5. **Automatic Jellyfin Library Sync, Watched Catchup & `ItemAdded` Webhook**:
-   - **Real-Time Addition (`ItemAdded`)**: When **Item Added** is enabled in the Jellyfin Webhook plugin, newly added movies and TV series appear automatically in Trackarr under *Plan to Watch* (*À voir*)—with movies marked as available (`downloaded_at`) and without altering existing titles or watch history (`Episode` notifications are ignored).
+   - **Real-Time Addition (`ItemAdded`)**: When **Item Added** is enabled in the Jellyfin Webhook plugin, newly added movies and TV series appear automatically in Trackarr under *Plan to Watch* (*À voir*), with movies marked as available (`downloaded_at`) and without altering existing titles or watch history (`Episode` notifications are ignored).
    - **Scheduled & Manual Unwatched Media Sync**: Once Jellyfin API credentials (Server URL, API Key, User ID) are saved under **Admin ➔ Media Servers (`/admin/jellyfin`)**, Trackarr automatically checks Jellyfin on startup and every 24 hours for unwatched movies and TV series not yet in your collection, adding them as *Plan to Watch* (*À voir*). You can also trigger this sync on demand using **Sync Unwatched Media** on `/admin/jellyfin`.
-   - **Manual Watched-Media Catchup**: Click **Catch up Watched Media** on `/admin/jellyfin` to import movies and episodes already marked as watched in Jellyfin. Trackarr always runs a **Dry-Run Preview** first (`BottomSheet` displaying created/updated/skipped counts and an affected media sample) before applying changes on explicit confirmation—never duplicating watch events or overwriting your existing Trackarr ratings.
+   - **Manual Watched-Media Catchup**: Click **Catch up Watched Media** on `/admin/jellyfin` to import movies and episodes already marked as watched in Jellyfin. Trackarr always runs a **Dry-Run Preview** first (`BottomSheet` displaying created/updated/skipped counts and an affected media sample) before applying changes on explicit confirmation, and it never duplicates watch events or overwrites existing Trackarr ratings.
 
 > [!TIP]
 > **Fast-Track Mobile Addition Workflow**:
@@ -224,7 +224,8 @@ Adding media to Trackarr is fast and versatile:
 When Trackarr ingests a scrobble from Jellyfin/Plex or an imported title:
 - **Automatic Disambiguation & Verification**: When multiple candidates exist (e.g. distinct series or adaptations sharing the same name), Gemini AI evaluates up to 5 candidates using episode clues (name, season, episode number, IMDb ID) to pick the correct series and verify catalog belonging.
 - **High-Confidence Matches**: Auto-confirmed by AI (Gemini) or exact cross-reference IDs, bypassing manual review.
-- **Unconfirmed / Pending Review**: Placed in the **Match Review** queue (`/match-review`) for quick human verification when confidence is medium or low.
+- **Unconfirmed / Pending Review**: Placed in the **Match Review** queue (`/match-review`) for quick human verification when confidence is medium or low. Swipe a card left to reveal **Confirm**, **Fix Match**, or **Ignore** (which deletes the entry and adds its Jellyfin GUID to exclusions, restorable under **Ignored Jellyfin Titles** on `/admin/jellyfin`).
+- **Live TMDB Search in Validate (`/admin/validate`)**: When fixing a match or adding a title by name, `/admin/validate` runs a live TMDB search with a **Movie** / **TV** toggle alongside library deduplication and direct URL resolution.
 - **Mass Action Protection (`ConfirmationDrawer`)**: Bulk operations like *« Confirm all matches »* are secured by a slide-up confirmation sheet with affirmative/cancel actions before execution.
 - **Rematch**: Open any title ➔ **Actions (Bottom Bar) ➔ More ➔ Rematch** to re-link or paste a new URL.
 
@@ -238,7 +239,7 @@ Duplicate entries can appear across imports or unconfirmed matches (duplicate mo
   - **Direct Merge**: Duplicate movies and non-split series duplicates merge directly in **1 click** without asking for a season number, preserving movie watch time, status, metadata, and watch history.
   - **Split-Season Merge**: Split anime and multi-season entries suggest the target season number and open a season picker drawer (`BottomSheet`) when manual assignment is needed.
   - **Dismiss & Merge All**: Dismiss false positives anytime, or use **Merge all** (guarded by `ConfirmationDrawer`, enabled whenever no split-season proposal requires manual season assignment).
-- **Manual Title Merge**: Open the title to discard ➔ **Actions ➔ More ➔ Merge** ➔ Search the destination parent title ➔ Choose destination season number (for split seasons). All episodes, watch timestamps, and ratings migrate seamlessly.
+- **Manual Title Merge**: Open the title to discard ➔ **Actions ➔ More ➔ Merge** ➔ Search the destination parent title ➔ Choose destination season number (for split seasons). All episodes, watch timestamps, and ratings migrate over.
 
 ---
 
@@ -269,7 +270,7 @@ When AniList OAuth is connected:
 
 ---
 
-## 8. Comprehensive Q&A & Troubleshooting
+## 8. Q&A & Troubleshooting
 
 ### Why didn't my anime score push to AniList?
 > **Answer**: AniList's API strictly rejects rating scores on anime entries whose status is still *Current/Watching*. Trackarr automatically holds the score and sends it the moment the anime status flips to **Completed** or **Dropped**.
@@ -278,7 +279,7 @@ When AniList OAuth is connected:
 > **Answer**: Trackarr queries AniList relations to trace prequel/sequel edges back to the root series. When confirmed, it automatically attaches the new entry as Season 2 of the parent series rather than creating a duplicate standalone show.
 
 ### Why do some cards show "CAUGHT UP" instead of "WATCHING"?
-> **Answer**: "Caught Up" is an intelligent sub-state of Watching. It indicates that you have watched all episodes that have aired up to today, while future episodes are still scheduled. When a new episode airs, the card seamlessly transitions back to "WATCHING".
+> **Answer**: "Caught Up" is a sub-state of Watching. It means you have watched all episodes that have aired up to today, while future episodes are still scheduled. When a new episode airs, the card switches back to "WATCHING".
 
 ### What if TMDB and TVDB disagree on external IDs?
 > **Answer**: Trackarr's matching pipeline prioritizes TMDB as the primary source of truth, falls back to TVDB, and flags the item as **Pending Review** in Match Review so you can verify the match instead of silently accepting conflicting data.

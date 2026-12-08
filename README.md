@@ -71,10 +71,10 @@
 - 🖥️ **Adaptive Desktop & Power Shortcuts**: Responsive fluid poster grid (2–3 columns on phone, 6–8+ columns on widescreen), collapsible lateral sidebar (240px ↔ 68px), and fast keyboard shortcuts (`Cmd+K` / `Ctrl+K` & `/` search, `Escape`, `Shift+Click` range select).
 - 🎬 **Universal Scrobbling**: Real-time webhook scrobbling from **Jellyfin** and **Plex** with automatic watch time, progress tracking, and catch-up badges.
 - 📆 **Multi-View Calendar & iCal Subscription**: Monthly grid, weekly timeline, and chronological lists with token-secured RFC 5545 calendar feed for Apple Calendar and Google Calendar.
-- 🌸 **AniList 2-Way Sync & Multi-Part Anime**: Seamlessly handles anime seasons split across multiple AniList entries (e.g. Cour 1 / Cour 2) with automated bidirectional rating, progress, and status synchronization.
+- 🌸 **AniList 2-Way Sync & Multi-Part Anime**: Handles anime seasons split across multiple AniList entries (e.g. Cour 1 / Cour 2) with automatic bidirectional rating, progress, and status sync.
 - 🤖 **AI-Assisted Title Matching**: Multi-tiered reconciliation engine (Plex/Jellyfin IDs ➔ TMDB ➔ TVDB ➔ AniList ➔ Google Gemini AI fuzzy resolution) for zero-headache metadata accuracy.
 - 🏛️ **Sagas, Universes & Franchise Hub**: Compact glance rows, chronological timeline ordering, watch completion gauges, and 1-click addition of missing movies/series.
-- 📺 **Streaming Watch Providers**: Configurable active subscriptions highlighting availability directly on cards and sheets (Netflix, Prime Video, Disney+, Apple TV+, Max, etc.).
+- 📺 **Streaming Watch Providers**: Configurable active subscriptions that show availability directly on cards and sheets (Netflix, Prime Video, Disney+, Apple TV+, Max, etc.).
 - 📥 ***arr Automation (Radarr & Sonarr)**: Check library status directly on title detail sheets and push missing movies/shows straight to your Radarr/Sonarr download queues.
 - ✨ **Trackarr Wrapped**: Annual viewing retrospective story player with Gemini AI viewing persona, top favorites, release rankings, and past archive gallery.
 - 🎨 **4 Modern Themes**: In-app theme switcher featuring *Cyber Cyan*, *Sunset Coral*, *Emerald Teal*, and *Vault Amber*.
@@ -85,7 +85,7 @@
 
 Trackarr was originally built as a personal homelab media tracker and watchlist manager. It is designed to be ultra-lightweight, single-user focused, and tailored for self-hosters with a deliberate set of integrations (Plex, Jellyfin, AniList, Radarr, Sonarr, Prowlarr).
 
-While the project is open-source and shared with the community, development is centered around keeping the codebase fast, robust, and maintaining this focused vision.
+While the project is open-source, development focuses on keeping the codebase fast and sticking to this scope.
 
 ---
 
@@ -160,13 +160,13 @@ make lint-front  # TypeScript type-checking
 
 Detailed guides and specifications are available in the [`docs/`](docs/INDEX.md) folder:
 
-- [**Overview & Project Scope**](docs/overview.md) — Core capabilities, non-goals, and mobile PWA installation.
-- [**User Guide & Troubleshooting**](docs/user-guide.md) — Gestures, library organization, rating system, and troubleshooting.
-- [**Integrations & Webhooks**](docs/integrations.md) — Jellyfin & Plex webhook setup, AniList OAuth configuration, and Radarr/Sonarr setup.
-- [**Matching Pipeline & AI**](docs/dev/matching-pipeline.md) — How titles are matched and reconciled via Gemini AI.
-- [**AniList Synchronization**](docs/dev/anilist-sync.md) — Multi-part anime mapping and synchronization lifecycle.
-- [**Deployment & Backups**](docs/deployment.md) — Production deployment on NAS/VPS and SQLite backup guidelines.
-- [**Architecture & Patterns**](docs/patterns.md) — System architecture, database conventions, and design patterns.
+- [**Overview & Project Scope**](docs/overview.md): Core capabilities, non-goals, and mobile PWA installation.
+- [**User Guide & Troubleshooting**](docs/user-guide.md): Gestures, library organization, rating system, and troubleshooting.
+- [**Integrations & Webhooks**](docs/integrations.md): Jellyfin & Plex webhook setup, AniList OAuth configuration, and Radarr/Sonarr setup.
+- [**Matching Pipeline & AI**](docs/dev/matching-pipeline.md): How titles are matched and reconciled via Gemini AI.
+- [**AniList Synchronization**](docs/dev/anilist-sync.md): Multi-part anime mapping and synchronization lifecycle.
+- [**Deployment & Backups**](docs/deployment.md): Production deployment on NAS/VPS and SQLite backup guidelines.
+- [**Architecture & Patterns**](docs/patterns.md): System architecture, database conventions, and design patterns.
 
 ---
 

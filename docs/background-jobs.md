@@ -2,7 +2,7 @@
 
 [← Back to Index](INDEX.md)
 
-This document provides a comprehensive specification of Trackarr's background execution engine, scheduled services, and asynchronous task queue.
+This document describes Trackarr's background execution engine, scheduled services, and asynchronous task queue.
 
 ---
 

@@ -106,7 +106,7 @@ TVDB_API_KEY=your_tvdb_api_key_here
 
 ## 5. Radarr / Sonarr / Prowlarr (*arr Stack)
 
-Trackarr seamlessly interfaces with Radarr and Sonarr to check download availability, show colored status borders on posters, and queue titles directly from incoming Prowlarr releases.
+Trackarr connects directly to Radarr and Sonarr to check download availability, show colored status borders on posters, and queue titles from incoming Prowlarr releases.
 
 ### Radarr (Movies):
 1. Open **Radarr** ➔ **Settings** ➔ **General** ➔ **Security**.

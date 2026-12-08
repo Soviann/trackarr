@@ -65,6 +65,11 @@ In addition to webhook ingestion, configuring your Jellyfin API credentials (**J
 - **Automatic Schedule**: Wired onto `Scheduler` via `SetJellyfinMediaSyncer` (`cmd/serve.go`) to run on startup (after the 30-second initial delay, before metadata refresh) and on every 24-hour scheduled pass. Cleanly no-ops if any Jellyfin API credential is empty, and is suppressed when `DISABLE_BACKGROUND_TASKS=true`.
 - **Manual Trigger (UI & API)**: Click **Sync Unwatched Media** on **Admin Dashboard ➔ Media Servers (`/admin/jellyfin`)** or call `POST /api/admin/jellyfin/sync-unwatched` (browser JWT cookie session required; accepts optional `{"dry_run": bool}`). `POST /api/admin/jellyfin/sync-movies` remains available for movie-only backwards compatibility. Returns a summary payload with `dry_run`, `fetched`, `unwatched`, `created`, `skipped`, and `errors`.
 
+### Jellyfin Exclusions Lifecycle:
+- **Creation**: Items can be excluded via **Ignore** in Match Review (`POST /api/titles/{id}/ignore`), which deletes the title and stores its `external_source_id` in `jellyfin_exclusions`. Merging two Jellyfin-backed titles (`TitleWriter.Merge`) also records the discarded source `external_source_id` when the destination already holds a distinct Jellyfin ID.
+- **Filtering**: Both scheduled/manual unwatched syncs and inbound Jellyfin webhooks (`PlaybackStart`, `PlaybackStop`, `ItemAdded`) skip items whose `external_source_id` is in `jellyfin_exclusions`.
+- **Management & Restoration**: View and remove exclusions under **Ignored Jellyfin Titles** on **Admin Dashboard ➔ Media Servers (`/admin/jellyfin`)** (`GET /api/admin/jellyfin/exclusions`, `DELETE /api/admin/jellyfin/exclusions/{id}`). Removing an exclusion allows future syncs or webhooks to re-import the title.
+
 ### Manual Watched-Media Catchup (Jellyfin API):
 To backfill movies and series episodes that were already watched in Jellyfin before setting up Trackarr webhooks, use **Catch up Watched Media** on **Admin Dashboard ➔ Media Servers (`/admin/jellyfin`)** or `POST /api/admin/jellyfin/catchup-watched` (strictly manual, never scheduled):
 - **Mandatory Dry-Run Preview**: Clicking **Catch up Watched Media** in the UI first executes `POST /api/admin/jellyfin/catchup-watched` with `{"dry_run": true}` and opens a preview `BottomSheet` showing `movies_created`, `movies_updated`, `movies_skipped`, `series_created`, `episodes_marked`, `episodes_skipped`, any errors, and up to 50 affected `preview_items` before explicit user confirmation (`{"dry_run": false}`). API calls with an empty body or omitted `dry_run` also default to `dry_run: true` for safety.
@@ -76,7 +81,7 @@ To backfill movies and series episodes that were already watched in Jellyfin bef
 
 ### Outbound Jellyfin Rating Sync (Auto-Push, UI & CLI):
 Trackarr can push your Trackarr ratings back to Jellyfin both automatically on rating changes and in bulk:
-- **Automatic Outbound Push (`SyncSingleTitle`)**: Whenever a title's rating is updated in Trackarr (`TitleService.Update`), Trackarr asynchronously enqueues a `jellyfin_rating_push` background task (`TaskTypeJellyfinRatingPush`) if Jellyfin API credentials are configured. `TaskQueueWorker` owns a shared short-TTL `*cache.Cache` (`5m`, `256` entries) and `APILimiter`, resolving the target Jellyfin item directly via `GET /Users/{userId}/Items/{external_source_id}` (validating type and non-conflicting provider IDs) or `AnyProviderIdEquals` (`tmdb.<id>,tvdb.<id>,imdb.<id>`) before any cached `FetchUserItems` fallback—updating the cached rating on push and evicting on `404` without re-downloading the full library on every rating change.
+- **Automatic Outbound Push (`SyncSingleTitle`)**: Whenever a title's rating is updated in Trackarr (`TitleService.Update`), Trackarr asynchronously enqueues a `jellyfin_rating_push` background task (`TaskTypeJellyfinRatingPush`) if Jellyfin API credentials are configured. `TaskQueueWorker` owns a shared short-TTL `*cache.Cache` (`5m`, `256` entries) and `APILimiter`, resolving the target Jellyfin item directly via `GET /Users/{userId}/Items/{external_source_id}` (validating type and non-conflicting provider IDs) or `AnyProviderIdEquals` (`tmdb.<id>,tvdb.<id>,imdb.<id>`) before any cached `FetchUserItems` fallback. It updates the cached rating on push and evicts on `404` without re-downloading the full library on every rating change.
 - **Web UI Controls (`/admin/jellyfin`)**: Configure your Jellyfin credentials and use **Test Connection**, **Sync All Ratings to Jellyfin**, and the **Dry-run** toggle directly from the dashboard.
 - **CLI Tool (`sync-jellyfin-ratings`)**: For initial setup or scripted runs, use the CLI tool or Makefile target:
 
@@ -132,7 +137,7 @@ Trackarr maintains continuous, bidirectional synchronization with AniList:
 
 ## 3. Radarr & Sonarr (*arr Stack)
 
-Manage your media library and track availability seamlessly:
+Manage your media library and track availability:
 
 ### Configuration (`/admin/arr`):
 - **Radarr**: Configure URL (`http://radarr:7878`), API Key, live test connection, default Root Folder, and Quality Profile.

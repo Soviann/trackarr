@@ -1,4 +1,4 @@
-# Trackarr Documentation — Master Index
+# Trackarr Documentation Index
 
 Welcome to the official **Trackarr** documentation suite. Explore the dedicated guides below:
 
@@ -47,7 +47,7 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 - Automated CI/CD pipelines (unit tests, linting, production Vite compilation, multi-arch GHCR releases, and Dependabot auto-merge).
 - Private daemon routines for weekly documentation/i18n audits and feature proposals.
 - Online SQLite WAL backup, daily pragma maintenance cron (04:30), and restoration procedures.
-- Emergency CLI maintenance commands (`reset-password`, `backfill-accents`, `version`, `import`).
+- Emergency CLI maintenance commands (`reset-password`, `backfill-accents`, `sync-jellyfin-ratings`, `version`, `import`).
 
 ### 7. [LLM Context Reference](llm.md)
 - High-density, token-optimized technical reference for AI assistants and LLMs.
@@ -63,10 +63,10 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 ## 🛠️ Developer Architecture Guides
 
 For developers and contributors looking into the internals:
-- [**Architecture & Patterns**](patterns.md) — Backend and frontend conventions, routing inventory, and components catalog.
-- [**Database Model & SQLite WAL**](dev/database-model.md) — Database schema, reader/writer separation, and transaction invariants.
-- [**Matching Pipeline & AI Verification**](dev/matching-pipeline.md) — 5-step resolution engine and Gemini AI verification.
-- [**AniList Sync & Multi-Parts**](dev/anilist-sync.md) — Prequel trees, season mapping, and GraphQL push protocol.
-- [**Arr Stack Integration**](dev/arr-integration.md) — Radarr/Sonarr proxy architecture, queue management, quality profiles, and deletion workflows.
-- [**Background Jobs & Task Queue**](background-jobs.md) — 24h metadata refresh ticker, incremental extended credits catch-up, asynchronous SQLite task queue, retry policies, and graceful shutdown.
-- [**Native Go MCP Server (stdio)**](dev/mcp-server.md) — Model Context Protocol (MCP) server for Claude Desktop, Cursor, and Antigravity.
+- [**Architecture & Patterns**](patterns.md): Backend and frontend conventions, routing inventory, and components catalog.
+- [**Database Model & SQLite WAL**](dev/database-model.md): Database schema, reader/writer separation, and transaction invariants.
+- [**Matching Pipeline & AI Verification**](dev/matching-pipeline.md): 5-step resolution engine and Gemini AI verification.
+- [**AniList Sync & Multi-Parts**](dev/anilist-sync.md): Prequel trees, season mapping, and GraphQL push protocol.
+- [**Arr Stack Integration**](dev/arr-integration.md): Radarr/Sonarr proxy architecture, queue management, quality profiles, and deletion workflows.
+- [**Background Jobs & Task Queue**](background-jobs.md): 24h metadata refresh ticker, incremental extended credits catch-up, asynchronous SQLite task queue, retry policies, and graceful shutdown.
+- [**Native Go MCP Server (stdio)**](dev/mcp-server.md): Model Context Protocol (MCP) server for Claude Desktop, Cursor, and Antigravity.
