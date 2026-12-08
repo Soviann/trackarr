@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.37.0] — 2026-12-08
+
 ### Ajouté
 - **Authentification optionnelle par proxy inverse de confiance (`TRUSTED_PROXY_*`)** :
   - Prise en charge des variables `TRUSTED_PROXY_HEADER`, `TRUSTED_PROXY_CIDRS`, `TRUSTED_PROXY_ALLOWED_EMAILS` et `TRUSTED_PROXY_LOGOUT_URL` (désactivée par défaut lorsque `TRUSTED_PROXY_HEADER` est vide), avec validation stricte au démarrage (`TRUSTED_PROXY_CIDRS` sans `/0` et `TRUSTED_PROXY_ALLOWED_EMAILS` obligatoires) et découplage de `GOOGLE_ALLOWED_EMAIL`.
