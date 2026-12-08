@@ -510,7 +510,9 @@ export function AdminJellyfin({ path }: { path?: string }): JSX.Element {
                         <div key={ex.id} className={s.exclusionRow}>
                           <div className={s.exclusionInfo}>
                             <span className={s.exclusionName}>{ex.title_name || ex.external_source_id}</span>
-                            <span className={s.exclusionMeta}>{ex.title_type} · {ex.external_source_id}</span>
+                            <span className={s.exclusionMeta}>
+                              {ex.title_type === 'movie' ? t('common.movie') : t('common.series')} · {ex.external_source_id}
+                            </span>
                           </div>
                           <button
                             type="button"

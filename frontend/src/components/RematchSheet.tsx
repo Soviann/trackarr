@@ -491,19 +491,19 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
             {showManual && (
               <div className={s.manualSection}>
                 <label className={s.fieldLabel}>
-                  TMDB ID
+                  {t('rematch.tmdbId')}
                   <input type="text" value={manualTmdb} onInput={(e) => setManualTmdb((e.target as HTMLInputElement).value)} className={s.fieldInput} placeholder={t('common.examplePrefix', { example: '550' })} />
                 </label>
                 <label className={s.fieldLabel}>
-                  IMDB ID
+                  {t('rematch.imdbId')}
                   <input type="text" value={manualImdb} onInput={(e) => setManualImdb((e.target as HTMLInputElement).value)} className={s.fieldInput} placeholder={t('common.examplePrefix', { example: 'tt0137523' })} />
                 </label>
                 <label className={s.fieldLabel}>
-                  {anilistSeason ? t('rematch.anilistIdSeason', { season: anilistSeason.season_number }) : 'AniList ID'}
+                  {anilistSeason ? t('rematch.anilistIdSeason', { season: anilistSeason.season_number }) : t('rematch.anilistId')}
                   <input type="text" value={manualAnilist} onInput={(e) => setManualAnilist((e.target as HTMLInputElement).value)} className={s.fieldInput} placeholder={t('common.examplePrefix', { example: '21' })} />
                 </label>
                 <label className={s.fieldLabel}>
-                  TVDB ID
+                  {t('rematch.tvdbId')}
                   <input type="text" value={manualTvdb} onInput={(e) => setManualTvdb((e.target as HTMLInputElement).value)} className={s.fieldInput} placeholder={t('common.examplePrefix', { example: '81189' })} />
                 </label>
                 <label className={s.autoFillRow}>

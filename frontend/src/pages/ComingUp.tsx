@@ -6,7 +6,7 @@ import { ErrorBanner } from '../components/ErrorBanner'
 import { PosterTile, type PosterTileItem } from '../components/PosterTile'
 import type { UpcomingTitle } from '../types'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
-import { useTranslation, type Locale, type TranslationKey } from '../i18n'
+import { getLocaleTag, useTranslation, type Locale, type TranslationKey } from '../i18n'
 import s from './ComingUp.module.css'
 
 function airDateBadge(
@@ -19,14 +19,14 @@ function airDateBadge(
   const air = new Date(`${dateStr}T00:00:00`)
   air.setHours(0, 0, 0, 0)
   const diffDays = Math.round((air.getTime() - today.getTime()) / 86_400_000)
-  const dateFormatted = air.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', { day: 'numeric', month: 'short' })
+  const dateFormatted = air.toLocaleDateString(getLocaleTag(locale), { day: 'numeric', month: 'short' })
 
   if (diffDays === 0) {
     return { label: t('calendar.today'), dateFormatted, variant: 'amber' }
   }
   if (diffDays > 0 && diffDays <= 6) {
     return {
-      label: air.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', { weekday: 'short' }),
+      label: air.toLocaleDateString(getLocaleTag(locale), { weekday: 'short' }),
       dateFormatted,
       variant: 'teal',
     }

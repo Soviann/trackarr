@@ -7,7 +7,7 @@ import { CalendarWeekTimeline } from '../components/CalendarWeekTimeline'
 import { CalendarIcalModal } from '../components/CalendarIcalModal'
 import type { CalendarEvent, CalendarViewMode } from '../types'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
-import { useTranslation, type Locale, type TranslationKey } from '../i18n'
+import { getLocaleTag, useTranslation, type Locale, type TranslationKey } from '../i18n'
 import s from './Calendar.module.css'
 
 function airDateBadge(
@@ -23,7 +23,7 @@ function airDateBadge(
   if (diffDays === 0) return { label: t('calendar.today'), variant: 'amber' }
   if (diffDays <= 6) {
     return {
-      label: air.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', { weekday: 'short' }),
+      label: air.toLocaleDateString(getLocaleTag(locale), { weekday: 'short' }),
       variant: 'teal',
     }
   }

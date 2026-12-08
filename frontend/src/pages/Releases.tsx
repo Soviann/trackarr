@@ -12,7 +12,7 @@ import { TypeBadge } from '../components/TypeBadge'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { PullToRefresh } from '../components/PullToRefresh'
 import { CoverPlaceholder, coverBackground } from '../components/CoverPlaceholder'
-import { useTranslation } from '../i18n'
+import { getLocaleTag, useTranslation, type Locale } from '../i18n'
 import { ReleaseDetailSheet } from '../components/ReleaseDetailSheet'
 import { ArrPushSheet } from '../components/ArrPushSheet'
 import s from './Releases.module.css'
@@ -25,7 +25,7 @@ function formatBytes(bytes: number): string {
   return `${formatted} ${units[i]}`
 }
 
-function formatRelativeTime(dateStr: string, t: (k: any, p?: any) => string, locale: string): string {
+function formatRelativeTime(dateStr: string, t: (k: any, p?: any) => string, locale: Locale): string {
   if (!dateStr) return ''
   const date = new Date(dateStr)
   const now = new Date()
@@ -37,7 +37,7 @@ function formatRelativeTime(dateStr: string, t: (k: any, p?: any) => string, loc
   const days = Math.floor(diffSec / 86400)
   if (days === 1) return t('releases.yesterday')
   if (days < 7) return t('releases.daysAgo', { count: days })
-  return date.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', { day: 'numeric', month: 'short' })
+  return date.toLocaleDateString(getLocaleTag(locale), { day: 'numeric', month: 'short' })
 }
 
 export function Releases(_props: { path?: string }) {

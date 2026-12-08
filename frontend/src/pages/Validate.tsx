@@ -301,7 +301,7 @@ export function Validate({ path }: { path?: string }) {
                 <StatusBadge status={currentTitle.status} />
               </div>
               <div className={s.resultMeta}>
-                {currentTitle.type} · {currentTitle.year}
+                {currentTitle.type === 'movie' ? t('common.movie') : t('common.series')} · {currentTitle.year}
                 {currentTitle.original_title && currentTitle.original_title !== getName(currentTitle) && (
                   <div className={s.originalLabel}>{t('validate.original', { name: currentTitle.original_title })}</div>
                 )}
@@ -337,7 +337,7 @@ export function Validate({ path }: { path?: string }) {
                   <StatusBadge status={tItem.status} />
                 </div>
                 <div className={s.resultMeta}>
-                  {tItem.type} · {tItem.year}
+                  {tItem.type === 'movie' ? t('common.movie') : t('common.series')} · {tItem.year}
                 </div>
               </div>
 
@@ -437,7 +437,7 @@ export function Validate({ path }: { path?: string }) {
               <div className={s.previewInfo}>
                 <div className={s.previewName}>{resolved.names.find(n => n.is_primary)?.name || resolved.names[0]?.name}</div>
                 <div className={s.previewMeta}>
-                  {resolved.type} · {resolved.release_date?.slice(0, 4) || t('validate.unknownYear')}
+                  {resolved.type === 'movie' ? t('common.movie') : t('common.series')} · {resolved.release_date?.slice(0, 4) || t('validate.unknownYear')}
                 </div>
                 <div className={s.previewIds}>
                   {!!resolved.imdb_id && <span className={s.idTag}>IMDb</span>}

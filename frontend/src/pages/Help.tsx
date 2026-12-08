@@ -201,6 +201,7 @@ function buildSections(t: TranslateFn): FaqSection[] {
               <ul className={s.bulletList}>
                 <li>{t('help.aMatchSwipeConfirm')}</li>
                 <li>{t('help.aMatchSwipeFix')}</li>
+                <li>{t('help.aMatchSwipeIgnore')}</li>
               </ul>
               {t('help.aMatchSwipeFooter')}
             </>

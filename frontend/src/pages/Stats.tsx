@@ -9,7 +9,7 @@ import type { StatsResponse, FunStat, ActivityEvent, PersonRole, PersonStat, Wra
 import { routeTo } from '../routes'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { PersonFilmographyDrawer } from '../components/PersonFilmographyDrawer'
-import { useTranslation, type TranslationKey } from '../i18n'
+import { getLocaleTag, useTranslation, type Locale, type TranslationKey } from '../i18n'
 import s from './Stats.module.css'
 
 const funStatIcons: Record<string, string> = {
@@ -248,11 +248,11 @@ function OverviewSection({
 }: {
   overview: StatsResponse['overview']
   watchtimeMinutes?: number
-  locale: string
+  locale: Locale
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
 }) {
-  const totalHours = Math.floor((watchtimeMinutes ?? 0) / 60).toLocaleString(locale === 'fr' ? 'fr-FR' : 'en-US')
-  const totalEpisodes = overview.episodes_watched.toLocaleString(locale === 'fr' ? 'fr-FR' : 'en-US')
+  const totalHours = Math.floor((watchtimeMinutes ?? 0) / 60).toLocaleString(getLocaleTag(locale))
+  const totalEpisodes = overview.episodes_watched.toLocaleString(getLocaleTag(locale))
   const humanWatchtime = formatHumanWatchtime(watchtimeMinutes, locale)
 
   return (
@@ -269,7 +269,7 @@ function OverviewSection({
           </div>
         </div>
 
-        <StatCard label={t('stats.titlesTracked')} value={overview.total_titles.toLocaleString(locale === 'fr' ? 'fr-FR' : 'en-US')} />
+        <StatCard label={t('stats.titlesTracked')} value={overview.total_titles.toLocaleString(getLocaleTag(locale))} />
         <StatCard label={t('stats.episodesWatched')} value={totalEpisodes} />
         <StatCard label={t('stats.completed')} value={`${Math.round(overview.completion_rate * 100)}%`} />
         <StatCard label={t('stats.avgRating')} value={overview.average_rating > 0 ? overview.average_rating.toFixed(1) : '—'} />

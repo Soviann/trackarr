@@ -94,7 +94,7 @@ export function MatchReviewCard({ title, onUpdate }: MatchReviewCardProps) {
         <div className={s.body}>
           <div className={s.name}>{name}</div>
           <div className={s.meta}>
-            {title.type} · {title.year}
+            {title.type === 'movie' ? t('common.movie') : t('common.series')} · {title.year}
           </div>
 
           {/* Original title comparison */}
