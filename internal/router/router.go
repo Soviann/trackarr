@@ -24,6 +24,8 @@ import (
 func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup) *chi.Mux {
 	r := chi.NewRouter()
 
+	// Capture raw socket peer IP before RealIP overwrites RemoteAddr from X-Forwarded-For / X-Real-IP.
+	r.Use(mw.CaptureRawRemoteIP)
 	r.Use(middleware.RealIP) //nolint:staticcheck // Chi deprecated RealIP in v5.3
 	r.Use(mw.RedactingLogger("/api/webhook/jellyfin/", "/api/webhook/plex/", "/api/webhook/arr/"))
 	r.Use(middleware.Recoverer)
@@ -160,7 +162,13 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 
 		// Auth (unauthenticated, rate-limited)
 		authRateLimit := mw.RateLimit(ctx, 10, time.Minute)
-		auth := handler.NewAuthHandler(writeDB, settingRepo, cfg.JWTSecret, cfg.GoogleAllowedEmail, cfg.GoogleClientID, cfg.CookieSecure)
+		proxyCfg := mw.TrustedProxyConfig{
+			Header:        cfg.TrustedProxyHeader,
+			CIDRs:         cfg.TrustedProxyCIDRs,
+			AllowedEmails: cfg.TrustedProxyAllowedEmails,
+		}
+		auth := handler.NewAuthHandler(writeDB, settingRepo, cfg.JWTSecret, cfg.GoogleAllowedEmail, cfg.GoogleClientID, cfg.CookieSecure).
+			WithTrustedProxy(cfg.TrustedProxyHeader != "", cfg.TrustedProxyLogoutURL)
 		jwtSecret := auth.JWTSecret()
 
 		r.Get("/config", httputil.WrapHandler(auth.PublicConfig))
@@ -183,9 +191,9 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 		// Covers (unauthenticated for caching)
 		r.Get("/covers/{filename}", covers.Serve)
 
-		// Interactive Admin Session Routes (strictly browser cookie token)
+		// Interactive Admin Session Routes (browser cookie token or trusted proxy)
 		r.Group(func(r chi.Router) {
-			r.Use(mw.JWTAuth(jwtSecret))
+			r.Use(mw.JWTAuth(jwtSecret, proxyCfg))
 
 			r.Get("/calendar/token", httputil.WrapHandler(calendarHandler.GetToken))
 			r.Post("/calendar/token/regenerate", httputil.WrapHandler(calendarHandler.RegenerateToken))
@@ -248,9 +256,9 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 			r.With(clientErrorsRateLimit).Post("/client-errors", httputil.WrapHandler(clientErrors.Handle))
 		})
 
-		// Automation & Library Group (Cookie session OR API Key with Granular Scopes)
+		// Automation & Library Group (API Key with Granular Scopes, trusted proxy, or cookie session)
 		r.Group(func(r chi.Router) {
-			r.Use(mw.UnifiedAuth(jwtSecret, apiKeySvc))
+			r.Use(mw.UnifiedAuth(jwtSecret, apiKeySvc, proxyCfg))
 
 			seasonExternal := handler.NewSeasonExternalHandler(writeDB)
 

@@ -3,6 +3,7 @@ import { route } from 'preact-router'
 import { apiFetch } from '../api'
 import { routeTo } from '../routes'
 import { useTranslation } from '../i18n'
+import { setProxyAuthConfig, triggerGuardedProxyReload, browserNav } from '../utils/proxyAuth'
 import s from './Login.module.css'
 
 declare global {
@@ -24,6 +25,8 @@ interface PublicConfig {
   password_auth_enabled: boolean
   auth_mode: 'google' | 'password' | 'hybrid'
   setup_required: boolean
+  proxy_auth_enabled?: boolean
+  proxy_logout_url?: string
   vapid_public_key?: string
 }
 
@@ -32,6 +35,7 @@ export function Login({ path }: { path?: string }) {
   const btnRef = useRef<HTMLDivElement>(null)
   const [config, setConfig] = useState<PublicConfig | null>(null)
   const [loading, setLoading] = useState(true)
+  const [forbidden, setForbidden] = useState(false)
 
   // Local login state
   const [username, setUsername] = useState('admin')
@@ -52,9 +56,22 @@ export function Login({ path }: { path?: string }) {
     const init = async () => {
       try {
         const res = await fetch('/api/config')
+        if (res.status === 403) {
+          setForbidden(true)
+          return
+        }
+        if (res.status === 401) {
+          triggerGuardedProxyReload()
+          return
+        }
         if (!res.ok) return
         const cfg: PublicConfig = await res.json()
         setConfig(cfg)
+        setProxyAuthConfig(Boolean(cfg.proxy_auth_enabled), cfg.proxy_logout_url ?? '')
+
+        if (cfg.proxy_auth_enabled) {
+          return
+        }
 
         if (cfg.setup_required) {
           route(routeTo.setup())
@@ -156,8 +173,52 @@ export function Login({ path }: { path?: string }) {
     }
   }
 
-  if (loading || !config) {
+  if (loading) {
     return <div className={s.page} />
+  }
+
+  if (forbidden) {
+    return (
+      <div className={s.page}>
+        <div className={s.card} role="alert">
+          <div className={s.header}>
+            <img src="/favicon.svg" alt="Trackarr" className={s.logo} />
+            <div className={s.title}>{t('auth.proxyForbiddenTitle')}</div>
+            <div className={s.subtitle}>{t('auth.proxyForbiddenDesc')}</div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!config) {
+    return <div className={s.page} />
+  }
+
+  if (config.proxy_auth_enabled) {
+    return (
+      <div className={s.page}>
+        <div className={s.card}>
+          <div className={s.header}>
+            <img src="/favicon.svg" alt="Trackarr" className={s.logo} />
+            <div className={s.title}>{t('auth.proxyManagedTitle')}</div>
+            <div className={s.subtitle}>{t('auth.proxyManagedDesc')}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => browserNav.assign('/')}
+            className={s.primaryBtn}
+          >
+            {t('auth.openTrackarr')}
+          </button>
+          {config.proxy_logout_url && (
+            <a href={config.proxy_logout_url} className={s.secondaryBtn}>
+              {t('auth.switchAccount')}
+            </a>
+          )}
+        </div>
+      </div>
+    )
   }
 
   const showPasswordForm = !isRecovering && config.password_auth_enabled

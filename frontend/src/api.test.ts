@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { apiFetch, ApiError } from './api'
+import { browserNav, PROXY_FORBIDDEN_EVENT, setProxyAuthConfig } from './utils/proxyAuth'
 
 describe('apiFetch', () => {
   let fetchMock: ReturnType<typeof vi.fn>
   let errorSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
+    setProxyAuthConfig(false, '')
+    sessionStorage.clear()
     fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -17,6 +20,8 @@ describe('apiFetch', () => {
   })
 
   afterEach(() => {
+    setProxyAuthConfig(false, '')
+    sessionStorage.clear()
     vi.unstubAllGlobals()
     errorSpy.mockRestore()
   })
@@ -56,5 +61,37 @@ describe('apiFetch', () => {
     fetchMock.mockResolvedValueOnce({ ok: true, status: 204, json: async () => { throw new Error('should not parse') } })
     const result = await apiFetch('/foo')
     expect(result).toBeUndefined()
+  })
+
+  it('reloads once on 401 in proxy auth mode with sessionStorage loop guard', async () => {
+    setProxyAuthConfig(true, 'https://auth.example.com/oauth2/sign_out')
+    const reloadSpy = vi.spyOn(browserNav, 'reload').mockImplementation(() => {})
+
+    fetchMock.mockResolvedValue({ ok: false, status: 401, text: async () => '{"error":"Unauthorized"}' })
+
+    await expect(apiFetch('/titles')).rejects.toMatchObject({ status: 401 })
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+
+    // Second immediate 401 within cooldown must NOT trigger reload again
+    await expect(apiFetch('/titles')).rejects.toMatchObject({ status: 401 })
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+    reloadSpy.mockRestore()
+  })
+
+  it('dispatches proxy forbidden event on 403 in proxy auth mode', async () => {
+    setProxyAuthConfig(true, '')
+    const handler = vi.fn()
+    window.addEventListener(PROXY_FORBIDDEN_EVENT, handler)
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ error: 'Forbidden' }),
+    })
+
+    await expect(apiFetch('/titles')).rejects.toMatchObject({ status: 403 })
+    expect(handler).toHaveBeenCalledOnce()
+
+    window.removeEventListener(PROXY_FORBIDDEN_EVENT, handler)
   })
 })

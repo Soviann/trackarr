@@ -12,10 +12,25 @@ type contextKey string
 
 const EmailKey contextKey = "email"
 
-// JWTAuth validates the JWT token from the "token" cookie.
-func JWTAuth(secret string) func(http.Handler) http.Handler {
+// JWTAuth validates the JWT token from the "token" cookie or an optional trusted proxy header.
+func JWTAuth(secret string, proxy ...TrustedProxyConfig) func(http.Handler) http.Handler {
+	var proxyCfg TrustedProxyConfig
+	if len(proxy) > 0 {
+		proxyCfg = proxy[0]
+	}
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if email, ok, forbidden := resolveTrustedProxyUser(r, proxyCfg); forbidden {
+				writeForbidden(w)
+				return
+			} else if ok {
+				ctx := context.WithValue(r.Context(), EmailKey, email)
+				ctx = context.WithValue(ctx, AuthTypeContextKey, "session")
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+
 			cookie, err := r.Cookie("token")
 			if err != nil {
 				http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -49,6 +64,7 @@ func JWTAuth(secret string) func(http.Handler) http.Handler {
 				userIdentifier = sub
 			}
 			ctx := context.WithValue(r.Context(), EmailKey, userIdentifier)
+			ctx = context.WithValue(ctx, AuthTypeContextKey, "session")
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

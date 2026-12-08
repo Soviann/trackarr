@@ -2,6 +2,7 @@ package middleware_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,5 +129,108 @@ func TestUnifiedAuth(t *testing.T) {
 		rr4 := httptest.NewRecorder()
 		handler.ServeHTTP(rr4, req4)
 		assert.Equal(t, http.StatusUnauthorized, rr4.Code)
+	}
+}
+
+func TestUnifiedAuth_TrustedProxyAndAPIKeyPrecedence(t *testing.T) {
+	writeDB, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	defer writeDB.Close()
+	require.NoError(t, database.Migrate(writeDB))
+
+	readRepo := repository.NewAPIKeyRepository(writeDB)
+	apiKeySvc := service.NewAPIKeyService(writeDB, readRepo)
+	jwtSecret := "test-secret"
+	ctx := context.Background()
+
+	_, readOnlyToken, err := apiKeySvc.CreateKey(ctx, "Read Key", []string{model.ScopeLibraryRead})
+	require.NoError(t, err)
+
+	_, cidr, err := net.ParseCIDR("172.18.0.0/24")
+	require.NoError(t, err)
+	proxyCfg := middleware.TrustedProxyConfig{
+		Header:        "X-Auth-Request-Email",
+		CIDRs:         []net.IPNet{*cidr},
+		AllowedEmails: []string{"owner@example.com"},
+	}
+
+	wrap := func(scope string) http.Handler {
+		return middleware.CaptureRawRemoteIP(
+			chimw.RealIP( //nolint:staticcheck // Intentionally testing RealIP spoofing resilience
+				middleware.UnifiedAuth(jwtSecret, apiKeySvc, proxyCfg)(
+					middleware.RequireScope(scope)(
+						http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							authType, _ := r.Context().Value(middleware.AuthTypeContextKey).(string)
+							email, _ := r.Context().Value(middleware.EmailKey).(string)
+							w.Header().Set("X-Test-AuthType", authType)
+							w.Header().Set("X-Test-Email", email)
+							w.WriteHeader(http.StatusOK)
+						}),
+					),
+				),
+			),
+		)
+	}
+
+	readHandler := wrap(model.ScopeLibraryRead)
+	writeHandler := wrap(model.ScopeLibraryWrite)
+
+	// 1. Nominal: Trusted proxy sets AuthType="session" and EmailKey, passing RequireScope
+	{
+		req := httptest.NewRequest(http.MethodPost, "/api/titles", nil)
+		req.RemoteAddr = "172.18.0.10:12345"
+		req.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rr := httptest.NewRecorder()
+		writeHandler.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "session", rr.Header().Get("X-Test-AuthType"))
+		assert.Equal(t, "owner@example.com", rr.Header().Get("X-Test-Email"))
+	}
+
+	// 2. API key takes precedence over proxy headers (scope enforcement still applies)
+	{
+		req := httptest.NewRequest(http.MethodPost, "/api/titles", nil)
+		req.RemoteAddr = "172.18.0.10:12345"
+		req.Header.Set("X-Api-Key", readOnlyToken)
+		req.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rr := httptest.NewRecorder()
+		writeHandler.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code)
+		assert.Contains(t, rr.Body.String(), "insufficient_scope")
+
+		reqRead := httptest.NewRequest(http.MethodGet, "/api/titles", nil)
+		reqRead.RemoteAddr = "172.18.0.10:12345"
+		reqRead.Header.Set("Authorization", "Bearer "+readOnlyToken)
+		rrRead := httptest.NewRecorder()
+		readHandler.ServeHTTP(rrRead, reqRead)
+		assert.Equal(t, http.StatusOK, rrRead.Code)
+		assert.Equal(t, "api_key", rrRead.Header().Get("X-Test-AuthType"))
+	}
+
+	// 3. Error: Spoofed X-Forwarded-For + header from untrusted peer rejected with 401
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/titles", nil)
+		req.RemoteAddr = "198.51.100.22:9999"
+		req.Header.Set("X-Forwarded-For", "172.18.0.10")
+		req.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rr := httptest.NewRecorder()
+		readHandler.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	}
+
+	// 4. Error: Unauthorized email from trusted proxy returns 403 even if stale cookie exists
+	{
+		claims := jwt.MapClaims{"email": "owner@example.com"}
+		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+		signed, err := tok.SignedString([]byte(jwtSecret))
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/titles", nil)
+		req.RemoteAddr = "172.18.0.10:12345"
+		req.Header.Set("X-Auth-Request-Email", "other@example.com")
+		req.AddCookie(&http.Cookie{Name: "token", Value: signed})
+		rr := httptest.NewRecorder()
+		readHandler.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code)
 	}
 }

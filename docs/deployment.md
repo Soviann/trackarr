@@ -73,6 +73,8 @@ When launching Trackarr for the first time with a fresh database:
 | `PUID` / `PGID` | User and Group IDs for filesystem permissions | `1000` / `1000` | No |
 | `TZ` | Server timezone for next episode air dates | `UTC` | Recommended |
 | `LISTEN_ADDR` | Web server listening address inside the container | `:8080` | No |
+| `TRACKARR_HOST` | Host bind IP in `docker-compose.yml` (set `127.0.0.1` behind a local reverse proxy) | `0.0.0.0` | No |
+| `TRACKARR_PORT` | Host port mapped to container port `8080` in `docker-compose.yml` | `8080` | No |
 | `JWT_SECRET` | Secret key for session cookies | Auto-generated if omitted | No |
 | `TMDB_API_KEY` | The Movie Database API key (v3 auth) | — | Recommended |
 | `GEMINI_API_KEY` | Google Gemini AI key (fuzzy match & auto-verification) | — | Recommended |
@@ -81,6 +83,10 @@ When launching Trackarr for the first time with a fresh database:
 | `TVDB_API_KEY` | TheTVDB API Key | — | Optional |
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | — | Optional |
 | `GOOGLE_ALLOWED_EMAIL` | Restrict Google Login to this specific email | — | Optional |
+| `TRUSTED_PROXY_HEADER` | Request header carrying the authenticated email from a trusted SSO proxy (e.g., `X-Auth-Request-Email`). Off when empty. | — | Optional |
+| `TRUSTED_PROXY_CIDRS` | Comma-separated proxy CIDR ranges allowed to assert `TRUSTED_PROXY_HEADER` (e.g., `172.18.0.0/24`). Required if `TRUSTED_PROXY_HEADER` is set; wildcard `/0` is rejected. | — | If proxy auth enabled |
+| `TRUSTED_PROXY_ALLOWED_EMAILS` | Comma-separated allowlist of authorized user emails for trusted proxy mode | — | If proxy auth enabled |
+| `TRUSTED_PROXY_LOGOUT_URL` | External SSO logout URL for the library header button (leave empty to hide the button in proxy mode) | — | Optional |
 | `VAPID_PUBLIC_KEY` | Web Push public key | — | Optional |
 | `VAPID_PRIVATE_KEY` | Web Push private key | — | Optional |
 | `VAPID_SUBJECT` | Web Push contact mailto (`mailto:user@domain.com`) | — | Optional |
@@ -91,7 +97,7 @@ When launching Trackarr for the first time with a fresh database:
 | `PLEX_WEBHOOK_SECRET` | Secret token for Plex webhook authentication | — | Optional |
 | `ARR_WEBHOOK_SECRET` | Secret token for Radarr/Sonarr (`On Download`/`On Upgrade` and deletion events: `MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`) webhook authentication | — | Optional |
 | `WEBHOOK_SECRET` | Fallback webhook secret token (checked when `COOKIE_SECURE=true` if service-specific secrets are unset) | — | Optional |
-| `COOKIE_SECURE` | Enforce HTTPS Secure flag on session cookies (`true`/`false`) | `false` | Recommended on HTTPS |
+| `COOKIE_SECURE` | Enforce HTTPS Secure flag on session cookies (`true`/`false`). When `true`, at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, `WEBHOOK_SECRET`) is required at startup. | `false` | Recommended on HTTPS |
 | `METADATA_LANGUAGE` | Preferred language code for title metadata | `fr` | No |
 | `DISABLE_BACKGROUND_TASKS` | Disable 24h cron ticker and background task queue worker | `false` | No |
 
@@ -318,6 +324,16 @@ trackarr.yourdomain.com {
     reverse_proxy localhost:8080
 }
 ```
+
+### Trusted Proxy SSO (Optional)
+
+If you already run an edge authentication proxy such as `oauth2-proxy` with Caddy `forward_auth`, Authelia, or Authentik, Trackarr can accept an identity header instead of its built-in `/login` and `/setup` screens.
+
+1. Set `TRUSTED_PROXY_HEADER` (for example `X-Auth-Request-Email`), `TRUSTED_PROXY_CIDRS` (scoped strictly to the proxy subnet, such as `172.18.0.0/24`), and `TRUSTED_PROXY_ALLOWED_EMAILS` (`user@example.com`). Optionally set `TRUSTED_PROXY_LOGOUT_URL` to your proxy sign-out endpoint, or leave it empty to hide the logout button.
+2. Bind Trackarr's host port to loopback (`TRACKARR_HOST=127.0.0.1`) or remove direct LAN exposure so clients cannot reach Trackarr without passing through the proxy.
+3. Configure your reverse proxy to **strip** the identity header on every incoming client request before applying `forward_auth` or any bypass rule, and pass `X-Api-Key` / `Authorization: Bearer trck_live_...` requests through if you use external automation or MCP clients.
+4. Keep `/api/health`, `/api/calendar.ics`, `/api/webhook/*`, `/api/covers/*`, and static PWA assets (`/manifest.json`, `/sw.js`, icons) exempt from browser redirects on your proxy so webhooks, iCal subscriptions, and PWA installs keep working.
+5. Even with trusted proxy authentication enabled, setting `COOKIE_SECURE=true` still requires at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`) at startup.
 
 ---
 

@@ -23,6 +23,8 @@ export interface PublicConfig {
   password_auth_enabled: boolean
   auth_mode: string
   setup_required: boolean
+  proxy_auth_enabled?: boolean
+  proxy_logout_url?: string
   vapid_public_key?: string
   metadata_language?: string
   enabled_watch_providers?: string

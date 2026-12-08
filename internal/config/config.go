@@ -2,37 +2,43 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 )
 
 type Config struct {
-	ListenAddr             string
-	DataDir                string
-	GoogleClientID         string
-	GoogleAllowedEmail     string
-	JWTSecret              string
-	CookieSecure           bool
-	TMDBAPIKey             string
-	AniListClientID        string
-	AniListClientSecret    string
-	TVDBAPIKey             string
-	GeminiAPIKeys          []string // Rotation pool
-	VAPIDPublicKey         string
-	VAPIDPrivateKey        string
-	VAPIDSubject           string
-	JellyfinWebhookSecret  string
-	PlexWebhookSecret      string
-	ArrWebhookSecret       string
-	WebhookSecret          string
-	RadarrURL              string
-	RadarrAPIKey           string
-	SonarrURL              string
-	SonarrAPIKey           string
-	ProwlarrURL            string
-	ProwlarrAPIKey         string
-	MetadataLanguage       string
-	DisableBackgroundTasks bool
+	ListenAddr                string
+	DataDir                   string
+	GoogleClientID            string
+	GoogleAllowedEmail        string
+	JWTSecret                 string
+	CookieSecure              bool
+	TrustedProxyHeader        string
+	TrustedProxyCIDRs         []net.IPNet
+	TrustedProxyAllowedEmails []string
+	TrustedProxyLogoutURL     string
+	TMDBAPIKey                string
+	AniListClientID           string
+	AniListClientSecret       string
+	TVDBAPIKey                string
+	GeminiAPIKeys             []string // Rotation pool
+	VAPIDPublicKey            string
+	VAPIDPrivateKey           string
+	VAPIDSubject              string
+	JellyfinWebhookSecret     string
+	PlexWebhookSecret         string
+	ArrWebhookSecret          string
+	WebhookSecret             string
+	RadarrURL                 string
+	RadarrAPIKey              string
+	SonarrURL                 string
+	SonarrAPIKey              string
+	ProwlarrURL               string
+	ProwlarrAPIKey            string
+	MetadataLanguage          string
+	DisableBackgroundTasks    bool
 }
 
 func Load() (*Config, error) {
@@ -43,6 +49,8 @@ func Load() (*Config, error) {
 		GoogleAllowedEmail:     os.Getenv("GOOGLE_ALLOWED_EMAIL"),
 		JWTSecret:              os.Getenv("JWT_SECRET"),
 		CookieSecure:           os.Getenv("COOKIE_SECURE") == "true",
+		TrustedProxyHeader:     strings.TrimSpace(os.Getenv("TRUSTED_PROXY_HEADER")),
+		TrustedProxyLogoutURL:  strings.TrimSpace(os.Getenv("TRUSTED_PROXY_LOGOUT_URL")),
 		TMDBAPIKey:             os.Getenv("TMDB_API_KEY"),
 		TVDBAPIKey:             os.Getenv("TVDB_API_KEY"),
 		AniListClientID:        os.Getenv("ANILIST_CLIENT_ID"),
@@ -88,7 +96,75 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("a webhook secret (JELLYFIN_WEBHOOK_SECRET, PLEX_WEBHOOK_SECRET or WEBHOOK_SECRET) is required in production (COOKIE_SECURE=true)")
 	}
 
+	if rawCIDRs := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS")); rawCIDRs != "" {
+		cidrs, err := parseTrustedProxyCIDRs(rawCIDRs)
+		if err != nil {
+			return nil, err
+		}
+		cfg.TrustedProxyCIDRs = cidrs
+	}
+
+	if rawEmails := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_ALLOWED_EMAILS")); rawEmails != "" {
+		for _, part := range strings.Split(rawEmails, ",") {
+			if email := strings.TrimSpace(part); email != "" {
+				cfg.TrustedProxyAllowedEmails = append(cfg.TrustedProxyAllowedEmails, email)
+			}
+		}
+	}
+
+	if cfg.TrustedProxyHeader != "" {
+		if len(cfg.TrustedProxyCIDRs) == 0 {
+			return nil, fmt.Errorf("TRUSTED_PROXY_CIDRS must be configured with at least one valid CIDR when TRUSTED_PROXY_HEADER is set")
+		}
+		if len(cfg.TrustedProxyAllowedEmails) == 0 {
+			return nil, fmt.Errorf("TRUSTED_PROXY_ALLOWED_EMAILS must be configured when TRUSTED_PROXY_HEADER is set")
+		}
+	}
+
+	if cfg.TrustedProxyLogoutURL != "" {
+		if err := validateLogoutURL(cfg.TrustedProxyLogoutURL); err != nil {
+			return nil, fmt.Errorf("invalid TRUSTED_PROXY_LOGOUT_URL: %w", err)
+		}
+	}
+
 	return cfg, nil
+}
+
+func parseTrustedProxyCIDRs(raw string) ([]net.IPNet, error) {
+	var cidrs []net.IPNet
+	for _, part := range strings.Split(raw, ",") {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			continue
+		}
+		_, ipNet, err := net.ParseCIDR(entry)
+		if err != nil {
+			return nil, fmt.Errorf("invalid TRUSTED_PROXY_CIDRS entry %q: %w", entry, err)
+		}
+		ones, _ := ipNet.Mask.Size()
+		if ones == 0 {
+			return nil, fmt.Errorf("TRUSTED_PROXY_CIDRS entry %q is too permissive (wildcard /0 not allowed)", entry)
+		}
+		cidrs = append(cidrs, *ipNet)
+	}
+	return cidrs, nil
+}
+
+func validateLogoutURL(raw string) error {
+	if strings.HasPrefix(raw, "/") {
+		if strings.HasPrefix(raw, "//") || strings.Contains(raw, "\\") {
+			return fmt.Errorf("protocol-relative or backslash paths are not allowed")
+		}
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("must be an http(s) URL or relative path")
+	}
+	return nil
 }
 
 func envOr(key, fallback string) string {

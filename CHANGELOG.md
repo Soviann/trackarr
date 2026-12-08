@@ -6,6 +6,14 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Authentification optionnelle par proxy inverse de confiance (`TRUSTED_PROXY_*`)** :
+  - Prise en charge des variables `TRUSTED_PROXY_HEADER`, `TRUSTED_PROXY_CIDRS`, `TRUSTED_PROXY_ALLOWED_EMAILS` et `TRUSTED_PROXY_LOGOUT_URL` (désactivée par défaut lorsque `TRUSTED_PROXY_HEADER` est vide), avec validation stricte au démarrage (`TRUSTED_PROXY_CIDRS` sans `/0` et `TRUSTED_PROXY_ALLOWED_EMAILS` obligatoires) et découplage de `GOOGLE_ALLOWED_EMAIL`.
+  - Capture de l'adresse IP TCP brute (`CaptureRawRemoteIP`) avant `middleware.RealIP` afin d'empêcher tout contournement par `X-Forwarded-For`, et vérification du CIDR source dans `JWTAuth` et `UnifiedAuth` tout en conservant la priorité des clés API (`Authorization: Bearer trck_live_...` / `X-Api-Key`) et les scopes associés.
+  - Exposition de `proxy_auth_enabled` et `proxy_logout_url` dans `/api/config` et `/api/admin/auth-settings`, verrouillage (`403`) des routes locales d'authentification et d'inscription initiale sans modifier `auth_mode` en base.
+  - Adaptation de l'interface Web (`apiFetch`, `App.tsx`, `Login.tsx`, `Setup.tsx`, `Library.tsx`, `AdminAuth.tsx`) : rechargement protégé contre les boucles via `sessionStorage` sur `401`, écran d'accès refusé sur `403`, bouton de déconnexion redirigé vers `proxy_logout_url` ou masqué s'il est vide, et maintien de la gestion des clés API dans `/admin/auth`.
+  - Ajout de la variable `TRACKARR_HOST` (`0.0.0.0` par défaut) dans `docker-compose.yml` pour restreindre facilement le port hôte à `127.0.0.1` derrière un proxy inverse.
+
 ## [v1.36.4] — 2026-12-02
 
 ### Corrigé

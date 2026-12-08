@@ -303,3 +303,76 @@ func TestAuthSettings_GetAndUpdate(t *testing.T) {
 	user, _ := settings.Get("admin_username")
 	assert.Equal(t, "admin_user", user)
 }
+
+func TestProxyAuth_PublicConfigAndMutationLocks(t *testing.T) {
+	db, settings := setupAuthTestEnv(t)
+	passHash, _ := bcrypt.GenerateFromPassword([]byte("mypassword123"), 12)
+	setSetting(t, db, "admin_password_hash", string(passHash))
+	setSetting(t, db, "auth_mode", "password")
+
+	h := handler.NewAuthHandler(db, settings, testJWTSecret, "", "", false).
+		WithTrustedProxy(true, "https://auth.example.com/oauth2/sign_out")
+
+	// PublicConfig forces setup_required=false, disables login/google forms, exposes proxy flags
+	rrCfg := httptest.NewRecorder()
+	require.NoError(t, h.PublicConfig(rrCfg, httptest.NewRequest(http.MethodGet, "/api/config", nil)))
+	assert.Equal(t, http.StatusOK, rrCfg.Code)
+	var pubCfg handler.PublicConfigResponse
+	require.NoError(t, json.NewDecoder(rrCfg.Body).Decode(&pubCfg))
+	assert.True(t, pubCfg.ProxyAuthEnabled)
+	assert.Equal(t, "https://auth.example.com/oauth2/sign_out", pubCfg.ProxyLogoutURL)
+	assert.False(t, pubCfg.SetupRequired)
+	assert.False(t, pubCfg.GoogleAuthEnabled)
+	assert.False(t, pubCfg.PasswordAuthEnabled)
+	assert.Equal(t, "password", pubCfg.AuthMode)
+
+	// GetAuthSettings exposes proxy_auth_enabled & proxy_logout_url without altering SQLite auth_mode
+	rrAdmin := httptest.NewRecorder()
+	require.NoError(t, h.GetAuthSettings(rrAdmin, httptest.NewRequest(http.MethodGet, "/api/admin/auth-settings", nil)))
+	assert.Equal(t, http.StatusOK, rrAdmin.Code)
+	var adminResp map[string]any
+	require.NoError(t, json.NewDecoder(rrAdmin.Body).Decode(&adminResp))
+	assert.Equal(t, true, adminResp["proxy_auth_enabled"])
+	assert.Equal(t, "https://auth.example.com/oauth2/sign_out", adminResp["proxy_logout_url"])
+	assert.Equal(t, "password", adminResp["auth_mode"])
+
+	// All interactive auth & auth-settings mutations must fail with 403
+	mutations := []struct {
+		name string
+		call func() error
+	}{
+		{"Setup", func() error {
+			return h.Setup(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/auth/setup", strings.NewReader(`{"username":"admin","password":"strongpassword123"}`)))
+		}},
+		{"Login", func() error {
+			return h.Login(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"admin","password":"mypassword123"}`)))
+		}},
+		{"GoogleCallback", func() error {
+			return h.GoogleCallback(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/auth/google", strings.NewReader(`{"credential":"tok"}`)))
+		}},
+		{"Recover", func() error {
+			return h.Recover(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/auth/recover", strings.NewReader(`{"recovery_key":"TRCK-1111-2222-3333","new_password":"strongpassword123"}`)))
+		}},
+		{"ChangePassword", func() error {
+			return h.ChangePassword(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/auth/change-password", strings.NewReader(`{"current_password":"mypassword123","new_password":"strongpassword123"}`)))
+		}},
+		{"RegenerateRecoveryKey", func() error {
+			return h.RegenerateRecoveryKey(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/auth/recovery-key/regenerate", nil))
+		}},
+		{"UpdateAuthSettings", func() error {
+			return h.UpdateAuthSettings(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/auth-settings", strings.NewReader(`{"auth_mode":"hybrid"}`)))
+		}},
+	}
+
+	for _, tc := range mutations {
+		t.Run(tc.name+"_returns_403", func(t *testing.T) {
+			apiErr := requireAPIError(t, tc.call())
+			assert.Equal(t, http.StatusForbidden, apiErr.Status)
+		})
+	}
+
+	// Verify SQLite auth_mode remained untouched
+	mode, err := settings.Get("auth_mode")
+	require.NoError(t, err)
+	assert.Equal(t, "password", mode)
+}

@@ -12,6 +12,8 @@ interface AuthSettingsResponse {
   has_google: boolean
   google_email?: string
   username: string
+  proxy_auth_enabled?: boolean
+  proxy_logout_url?: string
 }
 
 export function AdminAuth({ path }: { path?: string }): JSX.Element {
@@ -229,6 +231,14 @@ export function AdminAuth({ path }: { path?: string }): JSX.Element {
 
       {settings && (
         <>
+          {settings.proxy_auth_enabled ? (
+            <div className={s.section}>
+              <h2 className={s.sectionTitle}>{t('adminAuth.proxyAuthTitle')}</h2>
+              <div className={s.sectionDesc}>{t('adminAuth.proxyAuthDesc')}</div>
+              <div className={s.alertSuccess}>{t('adminAuth.proxyAuthActiveBadge')}</div>
+            </div>
+          ) : (
+            <>
           {/* SECTION 1: AUTH MODE */}
           <div className={s.section}>
             <h2 className={s.sectionTitle}>{t('adminAuth.accessModeTitle')}</h2>
@@ -385,6 +395,8 @@ export function AdminAuth({ path }: { path?: string }): JSX.Element {
               {regeneratingKey ? t('adminAuth.generatingKey') : t('adminAuth.generateKey')}
             </button>
           </div>
+            </>
+          )}
 
           {/* SECTION 4: API KEYS & INTEGRATIONS */}
           <div className={s.section}>

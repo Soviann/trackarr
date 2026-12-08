@@ -27,12 +27,14 @@ var googleAuthClient = &http.Client{Timeout: 5 * time.Second}
 var googleTokenInfoURL = "https://oauth2.googleapis.com/tokeninfo"
 
 type AuthHandler struct {
-	writeDB      *sql.DB
-	settings     *repository.SettingRepository
-	jwtSecret    string
-	allowedEmail string
-	clientID     string
-	cookieSecure bool
+	writeDB          *sql.DB
+	settings         *repository.SettingRepository
+	jwtSecret        string
+	allowedEmail     string
+	clientID         string
+	cookieSecure     bool
+	proxyAuthEnabled bool
+	proxyLogoutURL   string
 }
 
 func NewAuthHandler(writeDB *sql.DB, settings *repository.SettingRepository, jwtSecret, allowedEmail, clientID string, cookieSecure bool) *AuthHandler {
@@ -66,12 +68,32 @@ func (h *AuthHandler) JWTSecret() string {
 	return h.jwtSecret
 }
 
+// WithTrustedProxy configures reverse-proxy authentication metadata and write locks on AuthHandler.
+func (h *AuthHandler) WithTrustedProxy(enabled bool, logoutURL string) *AuthHandler {
+	h.proxyAuthEnabled = enabled
+	if enabled {
+		h.proxyLogoutURL = logoutURL
+	} else {
+		h.proxyLogoutURL = ""
+	}
+	return h
+}
+
+func (h *AuthHandler) rejectIfProxyAuth() error {
+	if h.proxyAuthEnabled {
+		return httputil.NewAPIError(http.StatusForbidden, "Authentication is managed by a trusted reverse proxy")
+	}
+	return nil
+}
+
 type PublicConfigResponse struct {
 	GoogleClientID          string `json:"google_client_id"`
 	GoogleAuthEnabled       bool   `json:"google_auth_enabled"`
 	PasswordAuthEnabled     bool   `json:"password_auth_enabled"`
 	AuthMode                string `json:"auth_mode"` // "google", "password", "hybrid"
 	SetupRequired           bool   `json:"setup_required"`
+	ProxyAuthEnabled        bool   `json:"proxy_auth_enabled"`
+	ProxyLogoutURL          string `json:"proxy_logout_url,omitempty"`
 	VAPIDPublicKey          string `json:"vapid_public_key"`
 	MetadataLanguage        string `json:"metadata_language"`
 	EnabledWatchProviders   string `json:"enabled_watch_providers,omitempty"`
@@ -97,7 +119,7 @@ func (h *AuthHandler) PublicConfig(w http.ResponseWriter, r *http.Request) error
 		}
 	}
 
-	setupRequired := !hasPassword && !hasGoogle
+	setupRequired := !h.proxyAuthEnabled && !hasPassword && !hasGoogle
 
 	var vapidKey string
 	metadataLang := "fr"
@@ -118,10 +140,12 @@ func (h *AuthHandler) PublicConfig(w http.ResponseWriter, r *http.Request) error
 
 	cfg := PublicConfigResponse{
 		GoogleClientID:          h.clientID,
-		GoogleAuthEnabled:       hasGoogle && (authMode == "google" || authMode == "hybrid"),
-		PasswordAuthEnabled:     hasPassword && (authMode == "password" || authMode == "hybrid"),
+		GoogleAuthEnabled:       !h.proxyAuthEnabled && hasGoogle && (authMode == "google" || authMode == "hybrid"),
+		PasswordAuthEnabled:     !h.proxyAuthEnabled && hasPassword && (authMode == "password" || authMode == "hybrid"),
 		AuthMode:                authMode,
 		SetupRequired:           setupRequired,
+		ProxyAuthEnabled:        h.proxyAuthEnabled,
+		ProxyLogoutURL:          h.proxyLogoutURL,
 		VAPIDPublicKey:          vapidKey,
 		MetadataLanguage:        metadataLang,
 		EnabledWatchProviders:   enabledWP,
@@ -134,6 +158,9 @@ func (h *AuthHandler) PublicConfig(w http.ResponseWriter, r *http.Request) error
 
 // Setup handles initial admin account setup.
 func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings == nil || h.writeDB == nil {
 		return httputil.InternalError("database not configured", errors.New("nil db or settings"))
 	}
@@ -207,6 +234,9 @@ func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) error {
 
 // Login authenticates with local username/password.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings == nil {
 		return httputil.InternalError("settings repository not configured", errors.New("nil settings"))
 	}
@@ -252,6 +282,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) error {
 
 // GoogleCallback verifies Google ID token and issues a JWT cookie.
 func (h *AuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings != nil {
 		mode, _ := h.settings.Get(repository.SettingKeyAuthMode)
 		if mode == "password" {
@@ -303,6 +336,9 @@ func (h *AuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Request) err
 // The recovery key is strictly SINGLE-USE: upon successful recovery, it is
 // immediately consumed and atomically replaced by a freshly generated key.
 func (h *AuthHandler) Recover(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings == nil || h.writeDB == nil {
 		return httputil.InternalError("database not configured", errors.New("nil db or settings"))
 	}
@@ -370,6 +406,9 @@ func (h *AuthHandler) Recover(w http.ResponseWriter, r *http.Request) error {
 // ChangePassword changes the admin password when authenticated.
 // It also automatically regenerates the recovery key.
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings == nil || h.writeDB == nil {
 		return httputil.InternalError("database not configured", errors.New("nil db or settings"))
 	}
@@ -423,6 +462,9 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) err
 
 // RegenerateRecoveryKey generates a fresh emergency recovery key.
 func (h *AuthHandler) RegenerateRecoveryKey(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings == nil || h.writeDB == nil {
 		return httputil.InternalError("database not configured", errors.New("nil db or settings"))
 	}
@@ -469,17 +511,22 @@ func (h *AuthHandler) GetAuthSettings(w http.ResponseWriter, r *http.Request) er
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"auth_mode":    authMode,
-		"has_password": hasPassword,
-		"has_google":   hasGoogle,
-		"google_email": h.allowedEmail,
-		"username":     username,
+		"auth_mode":          authMode,
+		"has_password":       hasPassword,
+		"has_google":         hasGoogle,
+		"google_email":       h.allowedEmail,
+		"username":           username,
+		"proxy_auth_enabled": h.proxyAuthEnabled,
+		"proxy_logout_url":   h.proxyLogoutURL,
 	})
 	return nil
 }
 
 // UpdateAuthSettings updates the authentication mode.
 func (h *AuthHandler) UpdateAuthSettings(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
 	if h.settings == nil || h.writeDB == nil {
 		return httputil.InternalError("database not configured", errors.New("nil db or settings"))
 	}

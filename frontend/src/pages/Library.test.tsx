@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, cleanup } from '@testing-library/preact'
 import { Library } from './Library'
+import { browserNav, setProxyAuthConfig } from '../utils/proxyAuth'
 import type { Title } from '../types'
 
 const createMockTitle = (id: number, name: string): Title => ({
@@ -82,12 +83,14 @@ vi.mock('../hooks/useScrollRestoration', () => ({
 
 describe('Library desktop features', () => {
   beforeEach(() => {
+    setProxyAuthConfig(false, '')
     mockStoreState.titles = mockTitles
     mockStoreState.total = 3
     mockStoreState.loading = false
   })
 
   afterEach(() => {
+    setProxyAuthConfig(false, '')
     cleanup()
   })
 
@@ -117,5 +120,21 @@ describe('Library desktop features', () => {
 
     // Bulk selection bar is dismissed
     expect(queryByText(/3 of 3/)).toBeNull()
+  })
+
+  it('hides logout button in proxy mode when proxy_logout_url is empty and uses proxy_logout_url when set', () => {
+    setProxyAuthConfig(true, '')
+    const { queryByLabelText, rerender } = render(<Library />)
+    expect(queryByLabelText('Logout')).toBeNull()
+
+    setProxyAuthConfig(true, 'https://auth.example.com/oauth2/sign_out')
+    rerender(<Library />)
+    const logoutBtn = queryByLabelText('Logout')
+    expect(logoutBtn).not.toBeNull()
+
+    const assignSpy = vi.spyOn(browserNav, 'assign').mockImplementation(() => {})
+    fireEvent.click(logoutBtn!)
+    expect(assignSpy).toHaveBeenCalledWith('https://auth.example.com/oauth2/sign_out')
+    assignSpy.mockRestore()
   })
 })

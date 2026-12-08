@@ -1,10 +1,19 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/preact'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/preact'
+import { route } from 'preact-router'
 import { Setup } from './Setup'
+
+vi.mock('preact-router', () => ({
+  route: vi.fn(),
+}))
 
 describe('Setup Page (Onboarding Wizard)', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    cleanup()
   })
 
   it('renders onboarding form and handles account creation with recovery key', async () => {
@@ -60,5 +69,25 @@ describe('Setup Page (Onboarding Wizard)', () => {
     fireEvent.click(submitBtn)
 
     expect(screen.getByText('Passwords do not match')).toBeDefined()
+  })
+
+  it('routes to home instead of /login when proxy_auth_enabled is true', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        setup_required: false,
+        proxy_auth_enabled: true,
+        proxy_logout_url: '',
+      }),
+    })
+
+    render(<Setup />)
+
+    await waitFor(() => {
+      expect(route).toHaveBeenCalledWith('/')
+      expect(screen.queryByText(/Create Account/i)).toBeNull()
+    })
+    expect(route).not.toHaveBeenCalledWith('/login')
   })
 })

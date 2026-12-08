@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -678,4 +679,99 @@ func TestWatchHistoryAndRewatchRoutes_AuthAndBehavior(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rrRestore.Body.Bytes(), &restored))
 	assert.Equal(t, 240, restored.TotalWatchMinutes)
 	assert.Equal(t, 2, restored.WatchCount)
+}
+
+func TestTrustedProxyAuth_EndToEnd(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	t.Cleanup(func() { database.SetInvalidator(nil) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	_, cidr, err := net.ParseCIDR("172.18.0.0/24")
+	require.NoError(t, err)
+
+	cfg := &config.Config{
+		JWTSecret:                 testRouterJWTSecret,
+		TrustedProxyHeader:        "X-Auth-Request-Email",
+		TrustedProxyCIDRs:         []net.IPNet{*cidr},
+		TrustedProxyAllowedEmails: []string{"owner@example.com"},
+		TrustedProxyLogoutURL:     "https://auth.example.com/oauth2/sign_out",
+	}
+	mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+	apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+	_, readToken, err := apiKeySvc.CreateKey(ctx, "Read Key", []string{model.ScopeLibraryRead})
+	require.NoError(t, err)
+
+	// 1. Nominal: trusted peer + allowed email reaches UnifiedAuth+RequireScope and JWTAuth routes
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/titles"},
+		{http.MethodGet, "/api/admin/auth-settings"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.RemoteAddr = "172.18.0.10:55555"
+		req.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code, "%s %s", tc.method, tc.path)
+	}
+
+	// 2. X-Forwarded-For spoofing from untrusted peer MUST fail with 401 even after RealIP runs
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/titles", nil)
+		req.RemoteAddr = "203.0.113.9:55555"
+		req.Header.Set("X-Forwarded-For", "172.18.0.10")
+		req.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	}
+
+	// 3. Unauthorized email from trusted peer returns 403
+	{
+		req := httptest.NewRequest(http.MethodGet, "/api/titles", nil)
+		req.RemoteAddr = "172.18.0.10:55555"
+		req.Header.Set("X-Auth-Request-Email", "intruder@example.com")
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code)
+	}
+
+	// 4. API-key route works from trusted proxy without proxy email header, and respects scopes
+	{
+		reqOK := httptest.NewRequest(http.MethodGet, "/api/titles", nil)
+		reqOK.RemoteAddr = "172.18.0.10:55555"
+		reqOK.Header.Set("X-Api-Key", readToken)
+		rrOK := httptest.NewRecorder()
+		mux.ServeHTTP(rrOK, reqOK)
+		assert.Equal(t, http.StatusOK, rrOK.Code)
+
+		reqScope := httptest.NewRequest(http.MethodPost, "/api/titles", strings.NewReader(`{}`))
+		reqScope.RemoteAddr = "172.18.0.10:55555"
+		reqScope.Header.Set("X-Api-Key", readToken)
+		rrScope := httptest.NewRecorder()
+		mux.ServeHTTP(rrScope, reqScope)
+		assert.Equal(t, http.StatusForbidden, rrScope.Code)
+	}
+
+	// 5. Setup & auth mutation endpoints return 403 in proxy mode
+	for _, ep := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/auth/setup", `{"username":"admin","password":"strongpassword123"}`},
+		{http.MethodPut, "/api/admin/auth-settings", `{"auth_mode":"hybrid"}`},
+	} {
+		req := httptest.NewRequest(ep.method, ep.path, strings.NewReader(ep.body))
+		req.RemoteAddr = "172.18.0.10:55555"
+		req.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code, "%s %s", ep.method, ep.path)
+	}
 }

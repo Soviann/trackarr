@@ -14,6 +14,7 @@ vi.mock('preact-router', () => ({
 describe('Login Page', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    document.head.querySelectorAll('script[src*="accounts.google.com/gsi/client"]').forEach((el) => el.remove())
   })
 
   afterEach(() => {
@@ -142,6 +143,47 @@ describe('Login Page', () => {
       })
       expect(screen.getByText('TRCK-9999-8888-7777')).not.toBeNull()
       expect(screen.getByText('Open Trackarr')).not.toBeNull()
+    })
+  })
+
+  it('renders external proxy notice without Google GSI or local form when proxy_auth_enabled is true', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        google_client_id: 'test-google-id',
+        google_auth_enabled: false,
+        password_auth_enabled: false,
+        auth_mode: 'password',
+        setup_required: false,
+        proxy_auth_enabled: true,
+        proxy_logout_url: 'https://auth.example.com/oauth2/sign_out',
+      }),
+    } as any)
+
+    render(<Login />)
+
+    await waitFor(() => {
+      expect(screen.getByText('External Authentication Active')).not.toBeNull()
+    })
+
+    expect(screen.queryByLabelText('Username')).toBeNull()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(document.head.querySelector('script[src*="accounts.google.com/gsi/client"]')).toBeNull()
+    expect(screen.getByText('Sign out / Switch account').getAttribute('href')).toBe('https://auth.example.com/oauth2/sign_out')
+  })
+
+  it('renders Access Denied notice when /api/config returns 403', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: () => Promise.resolve({ error: 'Forbidden' }),
+    } as any)
+
+    render(<Login />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Access Denied')).not.toBeNull()
     })
   })
 })

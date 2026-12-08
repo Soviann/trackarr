@@ -115,3 +115,134 @@ func TestLoad_JellyfinWebhookSecretOptionalInDev(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.JellyfinWebhookSecret)
 }
+
+func TestLoad_TrustedProxy(t *testing.T) {
+	t.Run("disabled by default", func(t *testing.T) {
+		t.Setenv("TRUSTED_PROXY_HEADER", "")
+		t.Setenv("TRUSTED_PROXY_CIDRS", "")
+		t.Setenv("TRUSTED_PROXY_ALLOWED_EMAILS", "")
+		t.Setenv("TRUSTED_PROXY_LOGOUT_URL", "")
+		t.Setenv("GOOGLE_CLIENT_ID", "")
+		t.Setenv("GOOGLE_ALLOWED_EMAIL", "")
+
+		cfg, err := config.Load()
+		require.NoError(t, err)
+		assert.Empty(t, cfg.TrustedProxyHeader)
+		assert.Empty(t, cfg.TrustedProxyCIDRs)
+		assert.Empty(t, cfg.TrustedProxyAllowedEmails)
+		assert.Empty(t, cfg.TrustedProxyLogoutURL)
+	})
+
+	t.Run("nominal configuration without Google OAuth", func(t *testing.T) {
+		t.Setenv("GOOGLE_CLIENT_ID", "")
+		t.Setenv("GOOGLE_ALLOWED_EMAIL", "")
+		t.Setenv("TRUSTED_PROXY_HEADER", "X-Auth-Request-Email")
+		t.Setenv("TRUSTED_PROXY_CIDRS", "172.18.0.0/24, 10.20.0.0/16")
+		t.Setenv("TRUSTED_PROXY_ALLOWED_EMAILS", "owner@example.com, second@example.com")
+		t.Setenv("TRUSTED_PROXY_LOGOUT_URL", "https://auth.example.com/oauth2/sign_out")
+
+		cfg, err := config.Load()
+		require.NoError(t, err)
+		assert.Equal(t, "X-Auth-Request-Email", cfg.TrustedProxyHeader)
+		assert.Len(t, cfg.TrustedProxyCIDRs, 2)
+		assert.Equal(t, []string{"owner@example.com", "second@example.com"}, cfg.TrustedProxyAllowedEmails)
+		assert.Equal(t, "https://auth.example.com/oauth2/sign_out", cfg.TrustedProxyLogoutURL)
+	})
+
+	t.Run("boundary relative logout URL and empty logout URL", func(t *testing.T) {
+		t.Setenv("GOOGLE_CLIENT_ID", "")
+		t.Setenv("GOOGLE_ALLOWED_EMAIL", "")
+		t.Setenv("TRUSTED_PROXY_HEADER", "Remote-Email")
+		t.Setenv("TRUSTED_PROXY_CIDRS", "10.20.0.1/32")
+		t.Setenv("TRUSTED_PROXY_ALLOWED_EMAILS", "owner@example.com")
+		t.Setenv("TRUSTED_PROXY_LOGOUT_URL", "/oauth2/sign_out")
+
+		cfg, err := config.Load()
+		require.NoError(t, err)
+		assert.Equal(t, "/oauth2/sign_out", cfg.TrustedProxyLogoutURL)
+	})
+
+	errorCases := []struct {
+		name      string
+		header    string
+		cidrs     string
+		emails    string
+		logoutURL string
+		wantErr   string
+	}{
+		{
+			name:    "header without cidrs fails closed",
+			header:  "X-Auth-Request-Email",
+			cidrs:   "",
+			emails:  "owner@example.com",
+			wantErr: "TRUSTED_PROXY_CIDRS",
+		},
+		{
+			name:    "invalid cidr rejected",
+			header:  "X-Auth-Request-Email",
+			cidrs:   "172.18.0.1",
+			emails:  "owner@example.com",
+			wantErr: "invalid TRUSTED_PROXY_CIDRS",
+		},
+		{
+			name:    "wildcard 0.0.0.0/0 rejected",
+			header:  "X-Auth-Request-Email",
+			cidrs:   "0.0.0.0/0",
+			emails:  "owner@example.com",
+			wantErr: "wildcard /0",
+		},
+		{
+			name:    "wildcard ::/0 rejected",
+			header:  "X-Auth-Request-Email",
+			cidrs:   "::/0",
+			emails:  "owner@example.com",
+			wantErr: "wildcard /0",
+		},
+		{
+			name:    "header without allowed emails fails closed",
+			header:  "X-Auth-Request-Email",
+			cidrs:   "172.18.0.0/24",
+			emails:  "",
+			wantErr: "TRUSTED_PROXY_ALLOWED_EMAILS",
+		},
+		{
+			name:      "javascript logout URL rejected",
+			header:    "X-Auth-Request-Email",
+			cidrs:     "172.18.0.0/24",
+			emails:    "owner@example.com",
+			logoutURL: "javascript:alert(1)",
+			wantErr:   "TRUSTED_PROXY_LOGOUT_URL",
+		},
+		{
+			name:      "protocol-relative logout URL rejected",
+			header:    "X-Auth-Request-Email",
+			cidrs:     "172.18.0.0/24",
+			emails:    "owner@example.com",
+			logoutURL: "//evil.example.com/logout",
+			wantErr:   "TRUSTED_PROXY_LOGOUT_URL",
+		},
+		{
+			name:      "backslash relative logout URL rejected",
+			header:    "X-Auth-Request-Email",
+			cidrs:     "172.18.0.0/24",
+			emails:    "owner@example.com",
+			logoutURL: `/\evil.example.com/logout`,
+			wantErr:   "TRUSTED_PROXY_LOGOUT_URL",
+		},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOOGLE_CLIENT_ID", "")
+			t.Setenv("GOOGLE_ALLOWED_EMAIL", "")
+			t.Setenv("TRUSTED_PROXY_HEADER", tc.header)
+			t.Setenv("TRUSTED_PROXY_CIDRS", tc.cidrs)
+			t.Setenv("TRUSTED_PROXY_ALLOWED_EMAILS", tc.emails)
+			t.Setenv("TRUSTED_PROXY_LOGOUT_URL", tc.logoutURL)
+
+			_, err := config.Load()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}

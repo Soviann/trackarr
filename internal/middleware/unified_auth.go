@@ -83,12 +83,16 @@ func (l *apiKeyLimiter) check(keyID int64) (allowed bool, remaining int, resetSe
 	return true, remaining, resetSecs, 0
 }
 
-// UnifiedAuth validates either an admin interactive session cookie ("token") or an API key.
+// UnifiedAuth validates an API key, an optional trusted proxy header, or an admin interactive session cookie ("token").
 // External clients authenticate via `Authorization: Bearer trck_live_...` or `X-Api-Key: trck_live_...`.
 // If the Authorization header does not match the token regex, it is ignored and falls back to
-// the cookie to prevent browser session disconnects.
-func UnifiedAuth(jwtSecret string, apiKeySvc *service.APIKeyService) func(http.Handler) http.Handler {
+// the trusted proxy / cookie checks to prevent browser session disconnects.
+func UnifiedAuth(jwtSecret string, apiKeySvc *service.APIKeyService, proxy ...TrustedProxyConfig) func(http.Handler) http.Handler {
 	limiter := newAPIKeyLimiter(apiKeyRateLimitMax, apiKeyRateLimitWindow)
+	var proxyCfg TrustedProxyConfig
+	if len(proxy) > 0 {
+		proxyCfg = proxy[0]
+	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +104,7 @@ func UnifiedAuth(jwtSecret string, apiKeySvc *service.APIKeyService) func(http.H
 					handleAPIKey(w, r, next, apiKeySvc, limiter, rawToken)
 					return
 				}
-				// If not an API key format, fall through to cookie check to avoid breaking session cookies
+				// If not an API key format, fall through to proxy/cookie check to avoid breaking session cookies
 			}
 
 			// 2. Check X-Api-Key header
@@ -114,7 +118,18 @@ func UnifiedAuth(jwtSecret string, apiKeySvc *service.APIKeyService) func(http.H
 				return
 			}
 
-			// 3. Fallback to interactive cookie session
+			// 3. Check trusted reverse-proxy header
+			if email, ok, forbidden := resolveTrustedProxyUser(r, proxyCfg); forbidden {
+				writeForbidden(w)
+				return
+			} else if ok {
+				ctx := context.WithValue(r.Context(), EmailKey, email)
+				ctx = context.WithValue(ctx, AuthTypeContextKey, "session")
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+
+			// 4. Fallback to interactive cookie session
 			cookie, err := r.Cookie("token")
 			if err == nil && cookie.Value != "" {
 				token, err := jwt.Parse(cookie.Value, func(t *jwt.Token) (any, error) {

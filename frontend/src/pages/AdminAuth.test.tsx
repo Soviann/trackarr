@@ -139,4 +139,31 @@ describe('AdminAuth Page', () => {
       expect(apiFetch).toHaveBeenCalledWith('/admin/api-keys/1/revoke', { method: 'POST' })
     })
   })
+
+  // 4. Proxy auth mode hides Sections 1-3 and keeps API Keys section active
+  it('hides mode/password/recovery sections and shows proxy notice when proxy_auth_enabled is true', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+      if (url === '/admin/auth-settings') {
+        return {
+          ...mockAuthSettings,
+          proxy_auth_enabled: true,
+          proxy_logout_url: 'https://auth.example.com/oauth2/sign_out',
+        }
+      }
+      if (url === '/admin/api-keys') return mockApiKeys
+      return {}
+    })
+
+    render(<AdminAuth />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Reverse Proxy Authentication')).toBeTruthy()
+    })
+
+    expect(screen.queryByText('Access Mode')).toBeNull()
+    expect(screen.queryByText('Change Password')).toBeNull()
+    expect(screen.queryByText('Emergency Recovery Key')).toBeNull()
+    expect(screen.getByText('API Keys & Integrations')).toBeTruthy()
+    expect(screen.getByText('Create API Key')).toBeTruthy()
+  })
 })

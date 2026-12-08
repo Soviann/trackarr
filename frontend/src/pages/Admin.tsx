@@ -18,6 +18,7 @@ interface AuthSettings {
   auth_mode: 'google' | 'password' | 'hybrid'
   has_password: boolean
   has_google: boolean
+  proxy_auth_enabled?: boolean
 }
 
 interface SystemSettings {
@@ -174,11 +175,13 @@ export function Admin({ path }: { path?: string }) {
 
   // Auth mode badge label
   const authModeLabel = authSettings
-    ? authSettings.auth_mode === 'hybrid'
-      ? t('admin.authModeHybrid')
-      : authSettings.auth_mode === 'google'
-        ? t('admin.authModeGoogle')
-        : t('admin.authModePassword')
+    ? authSettings.proxy_auth_enabled
+      ? t('admin.authModeProxy')
+      : authSettings.auth_mode === 'hybrid'
+        ? t('admin.authModeHybrid')
+        : authSettings.auth_mode === 'google'
+          ? t('admin.authModeGoogle')
+          : t('admin.authModePassword')
     : t('admin.authModeSecured')
 
   // Arr stack status badge

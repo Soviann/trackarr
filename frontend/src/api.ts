@@ -1,3 +1,9 @@
+import {
+  getProxyAuthConfig,
+  notifyProxyForbidden,
+  triggerGuardedProxyReload,
+} from './utils/proxyAuth'
+
 const BASE = '/api'
 
 export class ApiError extends Error {
@@ -39,7 +45,9 @@ export async function apiFetch<T = unknown>(path: string, options?: RequestInit)
   })
 
   if (res.status === 401) {
-    if (window.location.pathname !== '/login') {
+    if (getProxyAuthConfig().enabled) {
+      triggerGuardedProxyReload()
+    } else if (window.location.pathname !== '/login') {
       window.location.href = '/login'
     }
     throw new ApiError(401, 'Unauthorized')
@@ -48,13 +56,18 @@ export async function apiFetch<T = unknown>(path: string, options?: RequestInit)
   if (!res.ok) {
     const text = await res.text()
     let message = text
+    let code: string | undefined
     try {
       const json = JSON.parse(text)
       if (typeof json === 'object' && json !== null) {
         message = json.message || json.error || text
+        code = typeof json.code === 'string' ? json.code : undefined
       }
     } catch {
       // not JSON, fallback to text
+    }
+    if (res.status === 403 && getProxyAuthConfig().enabled && code !== 'insufficient_scope') {
+      notifyProxyForbidden(message)
     }
     throw new ApiError(res.status, message)
   }

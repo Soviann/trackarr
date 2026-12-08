@@ -175,6 +175,10 @@
     - **Radar Endpoint (`PersonHandler.GetRadar`, `GET /api/person/{name}`, `ScopeLibraryRead`)**: Validates non-empty trimmed `{name}` (`400`), resolves `pipeline.TMDB()` dynamically and `metadata_language` via `SettingRepository`, caches upstream TMDB responses for `30m` (`tmdb:person:<lang>:<normalized_name>`, no `TagTitles`, never caching errors/unconfigured states), and reconciles live against `readDB` on every request (`(title.Type, *title.TMDBID)` first, merging remaining `ListByPersonNames` matches so AniList-only/manual titles are preserved). Deduplicates `collection` by `title.ID` and `missing` by `(type, tmdb_id)`, computes `PersonRadarStats` (`total_works`, `owned_count`, `completed_count`, `completion_pct`, `rated_count`, `average_rating *float64` or `null`), and returns `200 OK` (`missing: []`) on TMDB unconfigured/unavailable/not-found.
     - **Synchronous `tvdb_id` Resolution (`TitleHandler.Create`, `POST /api/titles`)**: Accepts optional `resolve_external_ids` (`bool`). For `series` with `tmdb_id > 0` and `tvdb_id == nil` when `pipeline.TMDB() != nil`, fetches `/tv/{id}/external_ids` synchronously (5s bounded timeout **outside** any SQLite write transaction, graceful fallback on error) before `FindByExternalID` deduplication and `CreateAndEnrich`. When deduplicating against an existing series still missing `tvdb_id` with `resolve_external_ids: true`, backfills `tvdb_id` (and missing `imdb_id`) via `TitleWriter.Update` inside `WithTxContext` before returning `200 OK`.
     - **Frontend (`PersonTitles.tsx`, `types.ts`, `routes.ts`)**: `PersonRoleFilter` includes `'crew'`; typed DTOs (`PersonProfile`, `PersonRadarStats`, `PersonCollectionItem`, `PersonMissingWork`, `PersonRadarResponse`, `PersonRadarSort`); artist hero (portrait + fallback, localized department, birth/death, bio toggle, TMDB/IMDb profile links), `role="progressbar"` completion gauge, average personal rating, degraded TMDB notices, `?role=` pills (`All`, `Actor`, `Director`, `Writer`, `Composer`, plus dynamic `Crew`) synced via `history.replaceState`, 5 sort modes (`year_desc`, `year_asc`, `rating_desc`, `popularity_desc`, `title_asc`, undated last), split "In My Collection" (`TitleCard`) and "Missing to Discover" (`CoverImage`, `TypeBadge`, `ExternalLinks`), 1-click `+ Plan to Watch` (`UndoSnackbar`), and 1-click `Radarr`/`Sonarr` (`resolve_external_ids: true` -> `ArrPushSheet`).
+35. **Opt-In Trusted Reverse-Proxy Authentication (`TRUSTED_PROXY_*`)**:
+    - **Fail-Closed Startup Config (`internal/config/config.go`)**: Off by default (`TRUSTED_PROXY_HEADER=""`). When `TRUSTED_PROXY_HEADER` is set, `config.Load()` requires non-empty valid `TRUSTED_PROXY_CIDRS` (rejecting wildcard `/0`) and non-empty `TRUSTED_PROXY_ALLOWED_EMAILS` (decoupled from `GOOGLE_ALLOWED_EMAIL` so `GOOGLE_CLIENT_ID` can remain empty). Optional `TRUSTED_PROXY_LOGOUT_URL` validates relative `/` or `http(s)://` URLs.
+    - **Anti-Spoofing & Middleware (`internal/router/router.go`, `internal/middleware/proxy_auth.go`, `auth.go`, `unified_auth.go`)**: `CaptureRawRemoteIP` runs **before** `middleware.RealIP` and stores the raw TCP peer IP in context. `resolveTrustedProxyUser` verifies raw peer IP ∈ `TRUSTED_PROXY_CIDRS`, non-empty `TRUSTED_PROXY_HEADER`, and case-insensitive membership in `TRUSTED_PROXY_ALLOWED_EMAILS` (`403` on unauthorized email from trusted peer; falls through to cookie/`401` on missing header or untrusted peer). `UnifiedAuth` evaluates API keys (`Authorization: Bearer trck_live_...` / `X-Api-Key`) **before** proxy headers and sets both `EmailKey` and `AuthTypeContextKey = "session"` for proxy sessions so `RequireScope` passes.
+    - **Handler Locks & Frontend Behavior (`internal/handler/auth.go`, `frontend/src/utils/proxyAuth.ts`, `api.ts`, `app.tsx`, `Login.tsx`, `Setup.tsx`, `Library.tsx`, `AdminAuth.tsx`)**: `GET /api/config` and `GET /api/admin/auth-settings` expose `proxy_auth_enabled` and `proxy_logout_url`; `PublicConfig` forces `setup_required = false` and disables login/Google flags; `Setup`, `Login`, `GoogleCallback`, `Recover`, `ChangePassword`, `RegenerateRecoveryKey`, and `UpdateAuthSettings` return `403` without mutating SQLite `auth_mode`. Frontend `apiFetch` reloads with a `sessionStorage` loop guard on `401` and dispatches `PROXY_FORBIDDEN_EVENT` on `403`; `Setup` routes home instead of `/login`; `Library` uses `proxy_logout_url` or hides the logout button if empty; `AdminAuth` hides Sections 1–3 while keeping API Keys active.
 
 ---
 
@@ -199,13 +203,13 @@
 
 ## 4. API Endpoints Map
 - `GET /api/health` : Health check endpoint.
-- `GET /api/config` : Pre-auth public configuration (Google Client ID, VAPID, Auth Mode, Setup status, Metadata Language, Enabled Watch Providers, Saga Chronological Next Up).
-- `POST /api/auth/setup` : Initial admin account setup & emergency recovery key generation.
-- `POST /api/auth/login` : Local password login (Bcrypt, constant-time, rate-limited).
-- `POST /api/auth/google` : OAuth Google authentication callback.
-- `POST /api/auth/recover` : Emergency recovery with key (`TRCK-...`) & auto-regeneration.
-- `POST /api/auth/change-password` : Authenticated password change & auto-regeneration.
-- `POST /api/auth/recovery-key/regenerate` : Regenerate emergency recovery key.
+- `GET /api/config` : Pre-auth public configuration (Google Client ID, VAPID, Auth Mode, Setup status, `proxy_auth_enabled`, `proxy_logout_url`, Metadata Language, Enabled Watch Providers, Saga Chronological Next Up).
+- `POST /api/auth/setup` : Initial admin account setup & emergency recovery key generation (`403` when `proxy_auth_enabled`).
+- `POST /api/auth/login` : Local password login (Bcrypt, constant-time, rate-limited; `403` when `proxy_auth_enabled`).
+- `POST /api/auth/google` : OAuth Google authentication callback (`403` when `proxy_auth_enabled`).
+- `POST /api/auth/recover` : Emergency recovery with key (`TRCK-...`) & auto-regeneration (`403` when `proxy_auth_enabled`).
+- `POST /api/auth/change-password` : Authenticated password change & auto-regeneration (`403` when `proxy_auth_enabled`).
+- `POST /api/auth/recovery-key/regenerate` : Regenerate emergency recovery key (`403` when `proxy_auth_enabled`).
 - `POST /api/auth/logout` : Clear JWT auth cookie.
 - `GET /api/admin/api-keys` : List all configured labeled API keys.
 - `POST /api/admin/api-keys` : Generate labeled API key with granular scopes.
@@ -252,7 +256,7 @@
 - `GET /api/anilist/auth` : Generate AniList OAuth authorize URL.
 - `POST /api/anilist/token` : Save AniList OAuth access token.
 - `DELETE /api/anilist/token` : Disconnect AniList integration.
-- `GET /api/admin/auth-settings` & `PUT /api/admin/auth-settings` : Get/update auth mode (`google`, `password`, `hybrid`).
+- `GET /api/admin/auth-settings` & `PUT /api/admin/auth-settings` : Get/update auth mode (`google`, `password`, `hybrid`) and read `proxy_auth_enabled` / `proxy_logout_url` (`PUT` returns `403` when `proxy_auth_enabled`).
 - `GET /api/admin/system-settings` & `PUT /api/admin/system-settings` : Read/update system settings in SQLite (returns `app_version`, masked secrets, integration flags, `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`) and trigger client hot-reload.
 - `POST /api/admin/system-settings/test/{service}` : Test connection for TMDB, TVDB, Gemini, Radarr, Sonarr, Prowlarr.
 - `POST /api/admin/system-settings/vapid/generate` : Auto-generate fresh NIST P-256 VAPID keypair.

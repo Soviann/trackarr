@@ -119,7 +119,7 @@
 | Method | Path | Handler | Description |
 |---|---|---|---|
 | GET | `/api/health` | `handler.Health` | Health check endpoint |
-| GET | `/api/config` | `auth.PublicConfig` | Pre-auth public configuration (Google Client ID, VAPID, Auth Mode, Setup status, Metadata Language, Enabled Watch Providers) |
+| GET | `/api/config` | `auth.PublicConfig` | Pre-auth public configuration (Google Client ID, VAPID, Auth Mode, Setup status, Trusted Proxy flags, Metadata Language, Enabled Watch Providers) |
 | POST | `/api/auth/setup` | `auth.Setup` | Initial admin account setup & emergency recovery key generation |
 | POST | `/api/auth/login` | `auth.Login` | Local password login (Bcrypt, constant-time, rate-limited) |
 | POST | `/api/auth/google` | `auth.GoogleCallback` | OAuth Google authentication |
@@ -198,7 +198,7 @@
 | GET | `/api/admin/arr` | `admin.GetArrSettings` | Radarr & Sonarr configuration |
 | PUT | `/api/admin/arr` | `admin.UpdateArrSettings` | Update Radarr & Sonarr configuration |
 | POST | `/api/admin/arr/reconcile` | `arr.ReconcileLibrary` | Enqueue Radarr/Sonarr library & episode availability reconciliation |
-| GET | `/api/admin/auth-settings` | `auth.GetAuthSettings` | Get auth mode and configuration state |
+| GET | `/api/admin/auth-settings` | `auth.GetAuthSettings` | Get auth mode, trusted proxy status, and configuration state |
 | PUT | `/api/admin/auth-settings` | `auth.UpdateAuthSettings` | Update auth mode (`google`, `password`, `hybrid`) |
 | GET | `/api/admin/system-settings` | `adminSettings.GetSystemSettings` | Read current system configuration (including `app_version`), masked secrets and webhook URLs |
 | PUT | `/api/admin/system-settings` | `adminSettings.UpdateSystemSettings` | Update configuration in SQLite & trigger client hot-reload |
@@ -330,6 +330,7 @@
 | `SwipeActions`| `components/SwipeActions.tsx` | Swipeable item revealing action buttons with zero-reflow CSS Grid row collapse and GPU slide-out exit animation |
 | `ErrorBanner` | `components/ErrorBanner.tsx` | Dismissible alert banner for API and network errors |
 | `ErrorBoundary` | `components/ErrorBoundary.tsx` | React error boundary with error recovery fallback |
+| `proxyAuth` | `utils/proxyAuth.ts` | Reactive trusted-proxy auth state, `sessionStorage`-guarded reload helper, and `403` event dispatcher |
 | `typeIcons` | `components/typeIcons.tsx` | Reusable SVG icon helpers for media types (movie, series, anime) |
 
 ### Design Tokens & Theming (`frontend/src/tokens.css`)
@@ -355,12 +356,12 @@
 | `/title/:id` | `TitleDetail` | `pages/TitleDetail.tsx` | Detailed title page with responsive Studio Bento (`UX-2`), zero-reflow GPU ambient glow mesh (`.ambientMesh` with `--cover-accent-glow`, `--cover-accent-wash` dual radial gradients), full-bleed cover hero on mobile (<640px), centered single-column (<1024px), and 2-column Studio Sidebar & Bento Box on desktop (>=1024px) with `×N` watch count badge, `+ Rewatch` action (`RewatchSheet`) on `completed` titles, synchronized seasons rail, internal episodes scroll (max-height 520px), expandable Cast & Crew section with separated localized key crew (`Director`, `Writer`, `Composer`) and actors clamped to 10 entries with progressive toggle and `/person/:name?role=...` deep links, and keyboard shortcuts (`W` for next episode, `1..9` for seasons) |
 | `/person/:name` | `PersonTitles` | `pages/PersonTitles.tsx` | Person Filmography Radar fetching `GET /api/person/{name}`: artist hero (portrait with fallback, localized department, bio toggle, TMDB/IMDb links), completion `progressbar` gauge, personal average rating, degraded TMDB notices, `?role=` filter pills (`All`, `Actor`, `Director`, `Writer`, `Composer`, dynamic `Crew`) via `history.replaceState`, 5-mode sort selector (undated last), split "In My Collection" (`TitleCard`) and "Missing to Discover" sections, and 1-click `+ Plan to Watch` (`UndoSnackbar`) + `Radarr`/`Sonarr` (`resolve_external_ids: true` -> `ArrPushSheet`) |
 | `/wrapped`, `/wrapped/:year` | `Wrapped` | `pages/Wrapped.tsx` | Annual retrospective stories player and historical archives gallery |
-| `/login` | `Login` | `pages/Login.tsx` | Local password login and Google OAuth authentication |
-| `/setup` | `Setup` | `pages/Setup.tsx` | Initial administrative setup and emergency recovery key generation |
+| `/login` | `Login` | `pages/Login.tsx` | Local password login, Google OAuth authentication, or trusted-proxy/403 notice |
+| `/setup` | `Setup` | `pages/Setup.tsx` | Initial administrative setup and emergency recovery key generation (redirects home in trusted-proxy mode) |
 | `/match-review` | `MatchReview` | `pages/MatchReview.tsx` | Review queue for unconfirmed and low-confidence title matches |
 | `/admin` | `Admin` | `pages/Admin.tsx` | Admin Hub with responsive 2-column navigation grid (1040px) and live status badges |
 | `/admin/settings` | `AdminSettings` | `pages/AdminSettings.tsx` | System settings (840px): Appearance & Localization (stylized theme, interface/metadata language dropdowns, and preference switches including `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`), Streaming Platforms (stylized multi-select dropdown), and Metadata & AI keys at bottom |
-| `/admin/auth` | `AdminAuth` | `pages/AdminAuth.tsx` | Authentication & Security (840px): Access mode (hybrid/local/Google OAuth), local credentials, single-use emergency recovery key generation, and sticky AdminHeader |
+| `/admin/auth` | `AdminAuth` | `pages/AdminAuth.tsx` | Authentication & Security (840px): Access mode (hybrid/local/Google OAuth), local credentials, emergency recovery key, trusted-proxy status notice, API Keys management, and sticky AdminHeader |
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
 | `/admin/tasks` | `AdminTasks` | `pages/AdminTasks.tsx` | Background task queue & diagnostics: widescreen scannable layout (1200px), sticky AdminHeader, and centered floating batch action bar |
 | `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Web Push Notifications: VAPID key generation and admin contact subject, automatic configuration status, and notification triggers (rating reminder, failed task, series ended) |
@@ -381,3 +382,4 @@
 4. **Title Merge Semantics (`TitleWriter.Merge`)**: Consolidating source into dest skips season synthesis/migration on `movie` targets (and on 0-season `series` when `seasonOffset == 0 && sourceAniListID == 0 && destAniListID == 0`), transfers missing external IDs and metadata (`sonarr_id`, `radarr_id`, `sonarr_deleted_at`, `my_rating`, `cover_url`, `overview`, `downloaded_at`, `release_date`, `credits`, `tmdb_rating`, `anilist_rating`, `simkl_id`, `simkl_slug`, etc.) via `COALESCE`, maintains `arr_ignored = 0` if either was queued, preserves watched state (`watched = 1`, `external_source_id`) on colliding series season episodes without dropping history, re-parents `watch_events.episode_id`, copies `title_genres`, reconciles movie statuses (`completed` > `dropped` > `watching` > `plan_to_watch`), preserves movie `total_watch_minutes` (`max(watch_events*runtime, dest, source)`), recalculates series `total_watch_minutes`, and purges orphan `arr_push_<sourceID>` tasks.
 5. **Frontend i18n & Hardcoded Text Prevention**: English is the source language for all code, components, tests, and comments. Hardcoded French strings or French comments outside `locales/fr.ts` are forbidden and systematically enforced by both `make test-front` (`src/i18n/i18n-audit.test.ts`) and `make lint-front` (`npm run lint:i18n`). Exclusions for legitimate proper names or specific test assertions require an explicit `// i18n-ignore` inline annotation.
 6. **Responsive Ergonomics & Desktop Navigation**: Viewports ≥ 1024px engage `Sidebar` (collapsible rail persisted in `localStorage`) and fluid shelf grid (`auto-fill, minmax(105px..160px, 1fr)`). Navigation state follows contextual highlighting (`getActiveTab`) where `/add` and `/admin/validate` preserve the `Explore` tab context, `/continue-watching` and `/coming-up` preserve `Collection`, and `/releases` preserves `Calendar`.
+7. **Opt-In Trusted Proxy Authentication (`internal/middleware/proxy_auth.go`)**: Disabled by default (`TRUSTED_PROXY_HEADER=""`). `CaptureRawRemoteIP` runs before `middleware.RealIP` in `internal/router/router.go` so `TRUSTED_PROXY_CIDRS` validates the raw TCP peer IP (never `X-Forwarded-For`). `UnifiedAuth` preserves API-key precedence before proxy-header lookup and sets `AuthTypeContextKey = "session"` for proxy-authenticated requests.

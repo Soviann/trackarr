@@ -44,12 +44,20 @@ import { useIsDesktop } from './hooks/useIsDesktop'
 import { updateBadge } from './utils/badge'
 import { setPreferredMetadataLanguage } from './utils'
 import { setEnabledWatchProviders } from './utils/providers'
+import {
+  PROXY_FORBIDDEN_EVENT,
+  setProxyAuthConfig,
+  triggerGuardedProxyReload,
+  useProxyAuthConfig,
+} from './utils/proxyAuth'
+import { useTranslation } from './i18n'
 import { useTitleStore, useSearchStore } from './store'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { UndoProvider } from './context/UndoContext'
 import { UndoSnackbar } from './components/UndoSnackbar'
 import { ROUTE_PATHS } from './routes'
 import s from './app.module.css'
+import loginStyles from './pages/Login.module.css'
 import type { TitleStatus, TitleType, SeriesStatus } from './types'
 
 type StatusFilter = TitleStatus | 'up_to_date' | null
@@ -59,22 +67,48 @@ type SeriesStatusFilter = SeriesStatus | null
 const isDetailPath = (path: string) => path.startsWith('/title/') || path.startsWith('/person/')
 
 export function App() {
+  const { t } = useTranslation()
   const [currentPath, setCurrentPath] = useState(window.location.pathname)
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false)
   const [vapidKey, setVapidKey] = useState<string>()
+  const [proxyForbidden, setProxyForbidden] = useState(false)
+  const proxyAuth = useProxyAuthConfig()
   const fromSearchRef = useRef(false)
 
   useEffect(() => {
-    fetch('/api/config').then(r => r.json()).then(cfg => {
-      if (cfg.vapid_public_key) setVapidKey(cfg.vapid_public_key)
-      if (cfg.metadata_language) setPreferredMetadataLanguage(cfg.metadata_language)
-      if (cfg.enabled_watch_providers !== undefined) setEnabledWatchProviders(cfg.enabled_watch_providers)
-    }).catch((err) => {
-      console.error('Failed to load config:', err)
-    })
+    fetch('/api/config')
+      .then(async r => {
+        if (r.status === 403) {
+          setProxyForbidden(true)
+          return null
+        }
+        if (r.status === 401) {
+          setProxyAuthConfig(true, '')
+          triggerGuardedProxyReload()
+          return null
+        }
+        if (r.ok === false) return null
+        return r.json()
+      })
+      .then(cfg => {
+        if (!cfg) return
+        setProxyAuthConfig(Boolean(cfg.proxy_auth_enabled), cfg.proxy_logout_url ?? '')
+        if (cfg.vapid_public_key) setVapidKey(cfg.vapid_public_key)
+        if (cfg.metadata_language) setPreferredMetadataLanguage(cfg.metadata_language)
+        if (cfg.enabled_watch_providers !== undefined) setEnabledWatchProviders(cfg.enabled_watch_providers)
+      })
+      .catch((err) => {
+        console.error('Failed to load config:', err)
+      })
   }, [])
 
-  const isAuthed = currentPath !== '/login' && currentPath !== '/setup'
+  useEffect(() => {
+    const onForbidden = () => setProxyForbidden(true)
+    window.addEventListener(PROXY_FORBIDDEN_EVENT, onForbidden)
+    return () => window.removeEventListener(PROXY_FORBIDDEN_EVENT, onForbidden)
+  }, [])
+
+  const isAuthed = !proxyForbidden && currentPath !== '/login' && currentPath !== '/setup'
   useEffect(() => { if (isAuthed) updateBadge() }, [isAuthed])
 
   useServiceWorker(isAuthed)
@@ -351,6 +385,27 @@ export function App() {
         : filterDrawer}
     </>
   )
+
+  if (proxyForbidden) {
+    return (
+      <ErrorBoundary>
+        <div className={loginStyles.page}>
+          <div className={loginStyles.card} role="alert">
+            <div className={loginStyles.header}>
+              <img src="/favicon.svg" alt="Trackarr" className={loginStyles.logo} />
+              <div className={loginStyles.title}>{t('auth.proxyForbiddenTitle')}</div>
+              <div className={loginStyles.subtitle}>{t('auth.proxyForbiddenDesc')}</div>
+            </div>
+            {proxyAuth.logoutUrl && (
+              <a href={proxyAuth.logoutUrl} className={loginStyles.secondaryBtn}>
+                {t('auth.switchAccount')}
+              </a>
+            )}
+          </div>
+        </div>
+      </ErrorBoundary>
+    )
+  }
 
   return (
     <ErrorBoundary>

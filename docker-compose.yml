@@ -5,7 +5,7 @@ services:
     container_name: trackarr
     restart: unless-stopped
     ports:
-      - "${TRACKARR_PORT:-${PORT:-8080}}:8080"
+      - "${TRACKARR_HOST:-0.0.0.0}:${TRACKARR_PORT:-${PORT:-8080}}:8080"
     environment:
       - PUID=1000
       - PGID=1000
