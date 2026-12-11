@@ -36,22 +36,26 @@ type CreateTitleShareResponse struct {
 // PublicSharedTitle is the strict whitelist DTO exposed by GET /api/share/{token}.
 // It intentionally excludes personal_notes, watch history/dates/status, and all *arr IDs/state.
 type PublicSharedTitle struct {
-	Title         string    `json:"title"`
-	OriginalTitle *string   `json:"original_title,omitempty"`
-	Year          int       `json:"year"`
-	Type          TitleType `json:"type"`
-	IsAnime       bool      `json:"is_anime"`
-	Runtime       *int      `json:"runtime,omitempty"`
-	SeasonCount   int       `json:"season_count,omitempty"`
-	Overview      *string   `json:"overview,omitempty"`
-	Genres        []string  `json:"genres,omitempty"`
-	CoverURL      *string   `json:"cover_url,omitempty"`
-	AccentHex     *string   `json:"accent_hex,omitempty"`
-	MyRating      *int      `json:"my_rating,omitempty"`
-	TMDBRating    *float64  `json:"tmdb_rating,omitempty"`
-	AniListRating *int      `json:"anilist_rating,omitempty"`
-	TMDBID        *int64    `json:"tmdb_id,omitempty"`
-	IMDBID        *string   `json:"imdb_id,omitempty"`
-	AniListID     *int64    `json:"anilist_id,omitempty"`
-	Credits       *string   `json:"credits,omitempty"`
+	Title          string          `json:"title"`
+	OriginalTitle  *string         `json:"original_title,omitempty"`
+	Year           int             `json:"year"`
+	ReleaseDate    *string         `json:"release_date,omitempty"`
+	Type           TitleType       `json:"type"`
+	IsAnime        bool            `json:"is_anime"`
+	SeriesStatus   *SeriesStatus   `json:"series_status,omitempty"`
+	OriginCountry  *string         `json:"origin_country,omitempty"`
+	Runtime        *int            `json:"runtime,omitempty"`
+	SeasonCount    int             `json:"season_count,omitempty"`
+	Overview       *string         `json:"overview,omitempty"`
+	Genres         []string        `json:"genres,omitempty"`
+	WatchProviders []WatchProvider `json:"watch_providers,omitempty"`
+	CoverURL       *string         `json:"cover_url,omitempty"`
+	AccentHex      *string         `json:"accent_hex,omitempty"`
+	MyRating       *int            `json:"my_rating,omitempty"`
+	TMDBRating     *float64        `json:"tmdb_rating,omitempty"`
+	AniListRating  *int            `json:"anilist_rating,omitempty"`
+	TMDBID         *int64          `json:"tmdb_id,omitempty"`
+	IMDBID         *string         `json:"imdb_id,omitempty"`
+	AniListID      *int64          `json:"anilist_id,omitempty"`
+	Credits        *string         `json:"credits,omitempty"`
 }

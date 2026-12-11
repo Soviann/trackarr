@@ -842,12 +842,16 @@ export interface PublicSharedTitle {
   title: string
   original_title?: string
   year: number
+  release_date?: string
   type: TitleType
   is_anime: boolean
+  series_status?: SeriesStatus
+  origin_country?: string
   runtime?: number
   season_count?: number
   overview?: string
   genres?: string[]
+  watch_providers?: WatchProvider[]
   cover_url?: string
   accent_hex?: string
   my_rating?: number

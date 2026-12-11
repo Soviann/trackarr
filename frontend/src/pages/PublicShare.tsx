@@ -1,36 +1,47 @@
 import { useEffect, useState, useMemo } from 'preact/hooks'
 import { CoverImage } from '../components/CoverImage'
 import { TypeBadge } from '../components/TypeBadge'
+import { WatchProviderBadges } from '../components/WatchProviderBadges'
 import { useTranslation } from '../i18n'
+import { formatDate } from '../utils'
 import type { PublicSharedTitle } from '../types'
 import s from './PublicShare.module.css'
 
+interface CreditItem {
+  name: string
+  role: string
+}
+
 interface ParsedCredits {
-  directors: string[]
+  crew: CreditItem[]
   actors: string[]
 }
 
+const CREW_ROLES = new Set(['director', 'writer', 'composer', 'creator'])
+
 function parsePublicCredits(raw?: string): ParsedCredits {
-  if (!raw) return { directors: [], actors: [] }
+  if (!raw) return { crew: [], actors: [] }
   try {
-    const parsed = JSON.parse(raw) as {
-      directors?: string[]
-      cast?: Array<{ name?: string }>
-      actors?: string[]
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed)) {
+      const crew: CreditItem[] = []
+      const actors: string[] = []
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue
+        const name = typeof (item as CreditItem).name === 'string' ? (item as CreditItem).name.trim() : ''
+        const role = typeof (item as CreditItem).role === 'string' ? (item as CreditItem).role.trim().toLowerCase() : ''
+        if (!name) continue
+        if (CREW_ROLES.has(role)) {
+          if (crew.length < 5) crew.push({ name, role })
+        } else if (actors.length < 10) {
+          actors.push(name)
+        }
+      }
+      return { crew, actors }
     }
-    const directors = Array.isArray(parsed.directors) ? parsed.directors.slice(0, 3) : []
-    let actors: string[] = []
-    if (Array.isArray(parsed.cast)) {
-      actors = parsed.cast
-        .map(c => c?.name)
-        .filter((n): n is string => Boolean(n))
-        .slice(0, 8)
-    } else if (Array.isArray(parsed.actors)) {
-      actors = parsed.actors.slice(0, 8)
-    }
-    return { directors, actors }
+    return { crew: [], actors: [] }
   } catch {
-    return { directors: [], actors: [] }
+    return { crew: [], actors: [] }
   }
 }
 
@@ -115,16 +126,23 @@ export function PublicShare({ token }: { token?: string; path?: string }) {
               <div className={s.metaCol}>
                 <div className={s.badgeRow}>
                   <TypeBadge type={data.type} />
-                  {data.year > 0 && <span className={s.metaText}>{data.year}</span>}
-                  {data.runtime && data.runtime > 0 && (
-                    <span className={s.metaText}>{t('share.runtimeMin', { min: data.runtime })}</span>
+                  {data.release_date ? (
+                    <span className={s.metaText}>{formatDate(data.release_date)}</span>
+                  ) : (
+                    data.year > 0 && <span className={s.metaText}>{data.year}</span>
                   )}
-                  {data.type === 'series' && data.season_count && data.season_count > 0 && (
+                  {(data.runtime ?? 0) > 0 && (
+                    <span className={s.metaText}>{t('share.runtimeMin', { min: data.runtime! })}</span>
+                  )}
+                  {data.type === 'series' && (data.season_count ?? 0) > 0 && (
                     <span className={s.metaText}>
                       {data.season_count === 1
-                        ? t('share.seasonsCount', { count: data.season_count })
-                        : t('share.seasonsCountPlural', { count: data.season_count })}
+                        ? t('share.seasonsCount', { count: data.season_count! })
+                        : t('share.seasonsCountPlural', { count: data.season_count! })}
                     </span>
+                  )}
+                  {data.origin_country && (
+                    <span className={s.metaText}>{data.origin_country}</span>
                   )}
                 </div>
 
@@ -156,6 +174,10 @@ export function PublicShare({ token }: { token?: string; path?: string }) {
                     ))}
                   </div>
                 )}
+
+                {data.watch_providers && data.watch_providers.length > 0 && (
+                  <WatchProviderBadges providers={data.watch_providers} />
+                )}
               </div>
             </section>
 
@@ -166,14 +188,22 @@ export function PublicShare({ token }: { token?: string; path?: string }) {
               </section>
             )}
 
-            {(credits.directors.length > 0 || credits.actors.length > 0) && (
+            {(credits.crew.length > 0 || credits.actors.length > 0) && (
               <section className={s.card}>
                 <div className={s.cardLabel}>{t('share.castAndCrew')}</div>
                 <div className={s.creditsList}>
-                  {credits.directors.map(d => (
-                    <span key={`dir-${d}`} className={s.creditChip}>
-                      {d}
-                      <span className={s.creditRole}>({t('stats.director')})</span>
+                  {credits.crew.map(c => (
+                    <span key={`crew-${c.role}-${c.name}`} className={s.creditChip}>
+                      {c.name}
+                      <span className={s.creditRole}>
+                        ({c.role === 'director'
+                          ? t('stats.director')
+                          : c.role === 'writer'
+                            ? t('stats.writer')
+                            : c.role === 'composer'
+                              ? t('stats.composer')
+                              : c.role})
+                      </span>
                     </span>
                   ))}
                   {credits.actors.map(a => (
