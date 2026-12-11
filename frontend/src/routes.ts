@@ -28,7 +28,9 @@ export const ROUTE_PATHS = {
   matchReview: '/match-review',
   title: '/title/:id',
   person: '/person/:name',
+  publicShare: '/s/:token',
   admin: '/admin',
+  adminShares: '/admin/shares',
   adminSettings: '/admin/settings',
   adminAuth: '/admin/auth',
   adminValidate: '/admin/validate',
@@ -65,6 +67,8 @@ export const routeTo = {
     return base
   },
   admin: () => '/admin',
+  adminShares: () => '/admin/shares',
+  publicShare: (token: string) => `/s/${token}`,
   adminSettings: () => '/admin/settings',
   adminAuth: () => '/admin/auth',
   adminValidate: () => '/admin/validate',

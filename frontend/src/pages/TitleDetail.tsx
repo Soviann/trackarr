@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'preact/hooks'
 import type { CSSProperties } from 'preact'
 import clsx from 'clsx'
 import { route } from 'preact-router'
-import type { PersonRole, Settings, Title, TitleRelation } from '../types'
+import type { CreateTitleShareResponse, PersonRole, Settings, Title, TitleRelation } from '../types'
 import { useApi } from '../hooks/useApi'
 import { computeAniListUrl, getName, getAlternativeNames, languageLabel, getTypeLabel, getStatusLabel, formatMatchSource, formatDate, formatDateTime, formatRelativeTime, formatWatchtime, hexToRgba, isUnairedOrTBA } from '../utils'
 import { apiFetch } from '../api'
@@ -120,6 +120,13 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const [actionError, setActionError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const { data: shareData, mutate: mutateShare } = useApi<CreateTitleShareResponse | undefined>(
+    id ? `/titles/${id}/share` : null
+  )
+  const [shareOverride, setShareOverride] = useState<boolean | null>(null)
+  const hasActiveShare = shareOverride ?? Boolean(shareData?.share_url)
+  const [shareCopied, setShareCopied] = useState(false)
+  const [shareLoading, setShareLoading] = useState(false)
   const { showUndo } = useUndo()
   const invalidate = useTitleStore((st) => st.invalidate)
 
@@ -439,6 +446,53 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
     })
   }
 
+  const handleShare = async () => {
+    if (shareLoading) return
+    setShareLoading(true)
+    setActionError(null)
+    try {
+      const res = await apiFetch<CreateTitleShareResponse>(`/titles/${title.id}/share`, {
+        method: 'POST',
+      })
+      setShareOverride(true)
+      void mutateShare()
+      const fullUrl = `${window.location.origin}${res.share_url}`
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({ title: name, url: fullUrl })
+          return
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            return
+          }
+        }
+      }
+      await navigator.clipboard.writeText(fullUrl)
+      setShareCopied(true)
+      setTimeout(() => setShareCopied(false), 2500)
+    } catch {
+      setActionError(t('share.shareError'))
+    } finally {
+      setShareLoading(false)
+    }
+  }
+
+  const handleRevokeShare = async () => {
+    if (shareLoading) return
+    setShareLoading(true)
+    setActionError(null)
+    try {
+      await apiFetch(`/titles/${title.id}/share`, { method: 'DELETE' })
+      setShareOverride(false)
+      setShareCopied(false)
+      void mutateShare()
+    } catch {
+      setActionError(t('common.error'))
+    } finally {
+      setShareLoading(false)
+    }
+  }
+
   // Build meta line
   const metaParts = [typeLabel, String(title.year)]
   if (title.runtime) metaParts.push(formatRuntime(title.runtime))
@@ -592,6 +646,34 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                 </svg>
                 {t('common.merge')}
               </button>
+            </div>
+
+            <div className={s.desktopActionRow}>
+              <button
+                type="button"
+                className={s.desktopActionBtn}
+                onClick={handleShare}
+                disabled={shareLoading}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                </svg>
+                {shareCopied ? t('share.shareCopied') : hasActiveShare ? t('share.shareActive') : t('share.share')}
+              </button>
+              {hasActiveShare && (
+                <button
+                  type="button"
+                  className={clsx(s.desktopActionBtn, s.desktopActionBtnDanger)}
+                  onClick={handleRevokeShare}
+                  disabled={shareLoading}
+                >
+                  {t('share.shareRevoke')}
+                </button>
+              )}
             </div>
 
             <div className={s.desktopActionRow}>
@@ -1197,6 +1279,10 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           title={title}
           onRate={() => setShowRating(true)}
           onEdit={() => setShowEdit(true)}
+          onShare={handleShare}
+          onRevokeShare={handleRevokeShare}
+          hasActiveShare={hasActiveShare}
+          shareCopied={shareCopied}
           onRematch={() => setShowRematch(true)}
           onMerge={() => route(`/search?mergeSourceId=${title.id}&mergeSourceName=${encodeURIComponent(name)}`)}
           onRefresh={handleRefresh}

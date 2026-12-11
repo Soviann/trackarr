@@ -37,6 +37,8 @@ const AdminAniList = lazy(() => import('./pages/AdminAniList').then((m) => ({ de
 const AdminArr = lazy(() => import('./pages/AdminArr').then((m) => ({ default: m.AdminArr })))
 const AdminSeasonAudit = lazy(() => import('./pages/AdminSeasonAudit').then((m) => ({ default: m.AdminSeasonAudit })))
 const AdminDiagnostics = lazy(() => import('./pages/AdminDiagnostics').then((m) => ({ default: m.AdminDiagnostics })))
+const AdminShares = lazy(() => import('./pages/AdminShares').then((m) => ({ default: m.AdminShares })))
+const PublicShare = lazy(() => import('./pages/PublicShare').then((m) => ({ default: m.PublicShare })))
 const Help = lazy(() => import('./pages/Help').then((m) => ({ default: m.Help })))
 const Validate = lazy(() => import('./pages/Validate').then((m) => ({ default: m.Validate })))
 const MatchReview = lazy(() => import('./pages/MatchReview').then((m) => ({ default: m.MatchReview })))
@@ -77,6 +79,7 @@ export function App() {
   const fromSearchRef = useRef(false)
 
   useEffect(() => {
+    if (window.location.pathname.startsWith('/s/')) return
     fetch('/api/config')
       .then(async r => {
         if (r.status === 403) {
@@ -109,7 +112,8 @@ export function App() {
     return () => window.removeEventListener(PROXY_FORBIDDEN_EVENT, onForbidden)
   }, [])
 
-  const isAuthed = !proxyForbidden && currentPath !== '/login' && currentPath !== '/setup'
+  const isPublicShare = currentPath.startsWith('/s/')
+  const isAuthed = !proxyForbidden && !isPublicShare && currentPath !== '/login' && currentPath !== '/setup'
   useEffect(() => { if (isAuthed) updateBadge() }, [isAuthed])
 
   useServiceWorker(isAuthed)
@@ -284,7 +288,7 @@ export function App() {
     useTitleStore.getState().fetchTitles()
   }, [setSort])
 
-  const hideNavbar = currentPath.startsWith('/login') || currentPath.startsWith('/wrapped')
+  const hideNavbar = isPublicShare || currentPath.startsWith('/login') || currentPath.startsWith('/wrapped')
   const pathname = currentPath.split('?')[0]
   const isSearch = pathname === '/search'
   const showDrawer = pathname === '/' || isSearch
@@ -361,7 +365,7 @@ export function App() {
     setFilterDrawerOpen((prev) => !prev)
   }, [])
 
-  const liveIndicator = playback.session ? (
+  const liveIndicator = !isPublicShare && playback.session ? (
     <LivePlaybackIndicator
       session={playback.session}
       onClick={() => setPlaybackDrawerOpen(true)}
@@ -463,6 +467,8 @@ export function App() {
                 <AdminArr path={ROUTE_PATHS.adminArr} />
                 <AdminSeasonAudit path={ROUTE_PATHS.adminSeasonAudit} />
                 <AdminDiagnostics path={ROUTE_PATHS.adminDiagnostics} />
+                <AdminShares path={ROUTE_PATHS.adminShares} />
+                <PublicShare path={ROUTE_PATHS.publicShare} />
                 <Help path={ROUTE_PATHS.adminHelp} />
                 <AnilistCallback path={ROUTE_PATHS.anilistCallback} />
                 <MatchReview path={ROUTE_PATHS.matchReview} />

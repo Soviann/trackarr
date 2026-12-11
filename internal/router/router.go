@@ -180,6 +180,10 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	apiKeySvc := service.NewAPIKeyService(writeDB, apiKeyReadRepo)
 	adminAPIKeys := handler.NewAdminAPIKeyHandler(apiKeySvc)
 
+	shareReadRepo := repository.NewShareRepository(readDB)
+	shareSvc := service.NewShareService(writeDB, shareReadRepo, titleReadRepo)
+	shareHandler := handler.NewShareHandler(shareSvc)
+
 	// API routes
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", handler.Health)
@@ -214,6 +218,10 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 
 		// Covers (unauthenticated for caching)
 		r.Get("/covers/{filename}", covers.Serve)
+
+		// Public single-title share endpoint (unauthenticated, rate-limited)
+		shareRateLimit := mw.RateLimit(ctx, 60, time.Minute)
+		r.With(shareRateLimit).Get("/share/{token}", httputil.WrapHandler(shareHandler.GetPublicShare))
 
 		// Interactive Admin Session Routes (browser cookie token or trusted proxy)
 		r.Group(func(r chi.Router) {
@@ -277,6 +285,8 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Post("/admin/season-audit/accept", httputil.WrapHandler(seasonAudit.Accept))
 			r.Post("/admin/season-audit/dismiss", httputil.WrapHandler(seasonAudit.Dismiss))
 			r.Get("/admin/diagnostics", httputil.WrapHandler(admin.Diagnostics))
+			r.Get("/admin/shares", httputil.WrapHandler(shareHandler.ListAdminShares))
+			r.Delete("/admin/shares/{id}", httputil.WrapHandler(shareHandler.RevokeAdminShare))
 
 			clientErrorsRateLimit := mw.RateLimit(ctx, 30, time.Minute)
 			r.With(clientErrorsRateLimit).Post("/client-errors", httputil.WrapHandler(clientErrors.Handle))
@@ -303,6 +313,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 				r.Get("/titles/upcoming", httputil.WrapHandler(library.Upcoming))
 				r.Get("/titles/{id}", httputil.WrapHandler(titles.GetByID))
 				r.Get("/titles/{id}/history", httputil.WrapHandler(history.Get))
+				r.Get("/titles/{id}/share", httputil.WrapHandler(shareHandler.GetTitleShare))
 
 				r.Get("/tmdb/search", httputil.WrapHandler(tmdbSearch.Search))
 				r.Get("/anilist/search", httputil.WrapHandler(anilistSearch.Search))
@@ -332,6 +343,8 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 				r.Put("/titles/{id}/external-ids", httputil.WrapHandler(titles.SetExternalIDs))
 				r.Post("/titles/{id}/merge", httputil.WrapHandler(titles.Merge))
 				r.Post("/titles/{id}/refresh", httputil.WrapHandler(titles.RefreshOne))
+				r.Post("/titles/{id}/share", httputil.WrapHandler(shareHandler.CreateTitleShare))
+				r.Delete("/titles/{id}/share", httputil.WrapHandler(shareHandler.RevokeTitleShare))
 				r.Post("/titles/{id}/rewatch", httputil.WrapHandler(history.Rewatch))
 				r.Post("/titles/{id}/history/restore", httputil.WrapHandler(history.RestoreEvent))
 				r.Patch("/titles/{id}/history/{eventID}", httputil.WrapHandler(history.UpdateEvent))
@@ -377,7 +390,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	r.Get("/covers/{filename}", covers.Serve)
 
 	// SPA catch-all
-	r.Handle("/*", handler.SPAHandler(distFS))
+	r.Handle("/*", handler.SPAHandlerWithShare(distFS, shareSvc))
 
 	return r
 }

@@ -812,4 +812,52 @@ export interface DiagnosticsResponse {
   generated_at: string
 }
 
+export interface TitleShare {
+  id: number
+  title_id: number
+  token_prefix: string
+  created_at: string
+  revoked_at?: string
+}
+
+export interface CreateTitleShareResponse {
+  share: TitleShare
+  share_url: string
+}
+
+export interface TitleShareWithTitle {
+  id: number
+  title_id: number
+  title_name: string
+  title_type: TitleType
+  is_anime: boolean
+  year: number
+  cover_url?: string
+  token_prefix: string
+  share_url: string
+  created_at: string
+}
+
+export interface PublicSharedTitle {
+  title: string
+  original_title?: string
+  year: number
+  type: TitleType
+  is_anime: boolean
+  runtime?: number
+  season_count?: number
+  overview?: string
+  genres?: string[]
+  cover_url?: string
+  accent_hex?: string
+  my_rating?: number
+  tmdb_rating?: number
+  anilist_rating?: number
+  tmdb_id?: number
+  imdb_id?: string
+  anilist_id?: number
+  credits?: string
+}
+
+
 

@@ -198,6 +198,7 @@
 - `api_keys`: Machine-to-machine authentication tokens (`id`, `name`, `key_hash`, `key_prefix`, `scopes`, `created_at`, `last_used_at`, `revoked_at`, migration 049).
 - `title_names_fts` & `title_names_trigram_fts`: FTS5 full-text search index tables on `title_names.name` (`unicode61 remove_diacritics 2` for prefix search, and `tokenize='trigram'` for fuzzy typo and substring matching, migration 051).
 - `jellyfin_exclusions`: Ignored Jellyfin `external_source_id` entries (`id`, `external_source_id`, `title_name`, `title_type`, `tmdb_id`, `imdb_id`, `created_at`, migration 054) skipped during Jellyfin unwatched sync and inbound webhooks.
+- `title_shares`: Revocable public single-title share tokens (`id`, `title_id` FK ON DELETE CASCADE, `token`, `token_hash` UNIQUE, `token_prefix`, `created_at`, `revoked_at`, migration 055).
 - `settings`: Key-value config store (`admin_username`, `admin_password_hash`, `admin_recovery_key_hash`, `auth_mode`, `jwt_secret`, `tmdb_api_key`, `tvdb_api_key`, `gemini_api_keys`, `anilist_client_id`, `anilist_client_secret`, `anilist_token`, `anilist_token_invalid`, `radarr_url`, `radarr_api_key`, `sonarr_url`, `sonarr_api_key`, `prowlarr_url`, `prowlarr_api_key`, `jellyfin_url`, `jellyfin_api_key`, `jellyfin_user_id`, `jellyfin_webhook_secret`, `plex_webhook_secret`, `arr_webhook_secret`, `webhook_secret`, `vapid_public_key`, `vapid_private_key`, `vapid_subject`, `push_subscription`, `notif_public_url`, `notif_ntfy_*`, `notif_webhook_*`, `notif_discord_*`, `notif_gotify_*`, `notif_telegram_*`, `notif_media_downloaded`, `metadata_language`, `enabled_watch_providers`, `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`, `calendar_token`, `refresh_job_progress`, notification preferences). Sessions use signed JWT in HTTP cookies.
 
 ---
@@ -304,7 +305,9 @@
 - `POST /api/arr/push/{id}` : Push title to Radarr/Sonarr download queue (clears matching import exclusions).
 - `POST /api/arr/queue/{id}/push` : Push title from queue directly to Radarr / Sonarr.
 - `GET /api/releases` & `POST /api/releases/add` : Browse Prowlarr releases feed and 1-click import.
-- `POST /api/client-errors` : Client-side error reporting.
+- `GET /api/share/{token}` : Public unauthenticated endpoint (rate-limited, 60s `Cache-Control`) returning `PublicSharedTitle` whitelist DTO (excludes `personal_notes`, watch history/dates/status, and `*arr` fields).
+- `GET /api/titles/{id}/share`, `POST /api/titles/{id}/share`, `DELETE /api/titles/{id}/share` : Query, create (idempotent), or revoke a title's public share link.
+- `GET /api/admin/shares` & `DELETE /api/admin/shares/{id}` : List active share links with title metadata and revoke by ID (`JWTAuth`).
 - `GET /api/stats` : Return library metrics, genre distribution, top actors, directors, writers & composers (top 10 each), streaks, and fun stats with filters (`timeframe=all|year|30d`, `year=YYYY`, `media_type=all|movie|series|anime`).
 - `GET /api/stats/wrapped` : Annual retrospective stats (overview, category tops, release tops, rewatch champion, top cast/genres, and Gemini AI persona).
 - `GET /api/stats/wrapped/archives` : List all archived Wrapped snapshots.

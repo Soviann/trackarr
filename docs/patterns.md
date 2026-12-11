@@ -64,12 +64,14 @@
 | `WrappedResponse` / `Stats` | `internal/model/stats.go` | Comprehensive statistics, cast/crew rankings (`top_actors`, `top_directors`, `top_writers`, `top_composers`), people search DTO (`PersonSearchResult`), and annual Wrapped payload (`WrappedResponse`, `WrappedAIPersona`, `WrappedArchiveItem`). |
 | `APIKey` | `internal/model/api_key.go` | Machine-to-machine authentication credential (`ID`, `Name`, `KeyHash`, `KeyPrefix`, `Scopes`, `CreatedAt`, `LastUsedAt`, `RevokedAt`). |
 | `JellyfinExclusion` | `internal/model/jellyfin_exclusion.go` | Ignored Jellyfin item exclusion (`ID`, `ExternalSourceID`, `TitleName`, `TitleType`, `TMDBID`, `IMDbID`, `CreatedAt`). |
+| `TitleShare` / `PublicSharedTitle` | `internal/model/share.go` | Revocable public share link (`ID`, `TitleID`, `TokenHash`, `TokenPrefix`, `CreatedAt`, `RevokedAt`) and strict whitelist public DTO. |
 
 ### Repositories (`internal/repository/`)
 
 | Repository | Reader Methods (`DBTX`) | Writer Methods (`*sql.Tx`) |
 |---|---|---|
 | `JellyfinExclusion` | `Get`, `IsExcluded`, `List` | `Create`, `Delete` |
+| `Share` | `GetActiveByTokenHash`, `GetActiveByTitleID`, `ListActiveWithTitle` | `Create`, `RevokeByID`, `RevokeByTitleID` |
 | `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListByTMDBIDs` (500-ID chunked lookup with light relation hydration), `ListByPersonNames` (accent-tolerant `titles.credits` match without pagination cap), `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
@@ -115,6 +117,7 @@
 | `SimklImporter` | `internal/service/simkl.go` | Simkl backup archive parser and database populator | `docs/deployment.md` |
 | `TaskQueueWorker` | `internal/service/taskqueue.go` | Asynchronous task execution engine with priority ordering (interactive pushes ahead of bulk enrichment) and shared short-TTL Jellyfin item cache | `docs/background-jobs.md` |
 | `APIKeyService` | `internal/service/api_key.go` | Labeled API Key authentication, format validation, memory-throttled usage tracking | `docs/patterns.md` |
+| `ShareService` | `internal/service/share.go` | Revocable single-title public share links, SHA-256 token lookup, strict whitelist DTO & OpenGraph resolver | `docs/patterns.md` |
 
 ### API Routes & Handlers (`internal/router/router.go`)
 
@@ -141,6 +144,7 @@
 | GET | `/api/calendar/token` | `calendarHandler.GetToken` | Retrieve active iCal subscription token & webcal URLs |
 | POST | `/api/calendar/token/regenerate` | `calendarHandler.RegenerateToken` | Rotate iCal secret token |
 | GET | `/api/covers/{filename}` | `covers.Serve` | Serve cached cover image |
+| GET | `/api/share/{token}` | `share.GetPublicShare` | Public unauthenticated title share DTO (strict whitelist, 60s cache, rate-limited) |
 | GET | `/covers/{filename}` | `covers.Serve` | Legacy top-level cover route without `/api` prefix |
 | GET | `/api/titles` | `titles.List` | Paginated library list with filters (including `person` and `role`) and search |
 | GET | `/api/playback/active` | `playbackHandler.GetActivePlayback` | Active playback session (204 No Content if idle, 200 OK with session payload) |
@@ -160,6 +164,9 @@
 | PUT | `/api/titles/{id}/external-ids` | `titles.SetExternalIDs` | Explicitly overwrite external IDs |
 | POST | `/api/titles/{id}/merge` | `titles.Merge` | Merge source title into target |
 | POST | `/api/titles/{id}/refresh` | `titles.RefreshOne` | Force immediate metadata refresh (supports `?sync=true` for synchronous execution) |
+| GET | `/api/titles/{id}/share` | `share.GetTitleShare` | Get active share link for title (`204` if none) |
+| POST | `/api/titles/{id}/share` | `share.CreateTitleShare` | Create or return active share link for title |
+| DELETE | `/api/titles/{id}/share` | `share.RevokeTitleShare` | Revoke active share link for title |
 | GET | `/api/titles/{id}/history` | `history.Get` | Detailed watch event history for title (grouped sessions + individual `events`) |
 | POST | `/api/titles/{id}/rewatch` | `history.Rewatch` | Record manual rewatch (`movie`, `series`, `season`, or `episode` scope) on a completed title |
 | PATCH | `/api/titles/{id}/history/{eventID}` | `history.UpdateEvent` | Update a watch event timestamp and recalculate episode/title watch dates |
@@ -192,6 +199,8 @@
 | DELETE | `/api/anilist/token` | `anilistAuth.Disconnect` | Disconnect AniList integration |
 | `GET` | `/api/admin/counts` | `admin.Counts` | Library and queue totals for admin navbar badge |
 | `GET` | `/api/admin/diagnostics` | `admin.Diagnostics` | SQLite/WAL, covers, backups, cache stats, scheduler job history & recent client errors |
+| `GET` | `/api/admin/shares` | `share.ListAdminShares` | List all active public share links with title metadata |
+| `DELETE` | `/api/admin/shares/{id}` | `share.RevokeAdminShare` | Revoke an active public share link by ID |
 | GET | `/api/admin/tasks` | `admin.ListTasks` | Task queue inspection |
 | POST | `/api/admin/tasks/{id}/retry` | `admin.RetryTask` | Retry failed task |
 | DELETE | `/api/admin/tasks/{id}` | `admin.DeleteTask` | Delete individual task |
@@ -370,6 +379,8 @@
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
 | `/admin/tasks` | `AdminTasks` | `pages/AdminTasks.tsx` | Background task queue & diagnostics: widescreen scannable layout (1200px), sticky AdminHeader, and centered floating batch action bar |
 | `/admin/diagnostics` | `AdminDiagnostics` | `pages/AdminDiagnostics.tsx` | Diagnostics Center: live `*arr` queue/health, SQLite/WAL storage, cache metrics, scheduler history, backups & recent browser errors |
+| `/admin/shares` | `AdminShares` | `pages/AdminShares.tsx` | Centralized management of active public share links with copy URL and 1-click revoke |
+| `/s/:token` | `PublicShare` | `pages/PublicShare.tsx` | Standalone unauthenticated single-title share view (no app nav, OpenGraph meta tags via `SPAHandlerWithShare`) |
 | `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |
 | `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched media sync (movies & series), manual watched-media catchup with mandatory dry-run preview `BottomSheet`, *Ignored Jellyfin Titles* exclusions management (`GET`/`DELETE /api/admin/jellyfin/exclusions`), and setup guides |
 | `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, live token refresh, disconnect confirmation modal, and sticky AdminHeader |

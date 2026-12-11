@@ -7,6 +7,10 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 ## [Unreleased]
 
 ### Ajouté
+- **Liens de partage publics par titre (`/s/:token` & `/admin/shares`)** :
+  - Génération de liens de partage publics révocables depuis la fiche d'un titre (partage natif mobile `navigator.share` avec repli presse-papiers, indicateur de lien actif et révocation rapide).
+  - Page publique autonome `/s/:token` affichant les métadonnées, l'affiche, la distribution et votre note numérique (si définie), tout en excluant strictement les notes personnelles, l'historique/dates de visionnage et les données `*arr`, avec aperçus OpenGraph générés côté serveur.
+  - Page d'administration centralisée **Admin ➔ Liens partagés (`/admin/shares`)** pour copier ou révoquer en un clic les liens actifs.
 - **Serveur MCP v2 (`cmd/trackarr-mcp`) : parité `v1.36+`, prompts réutilisables et transport Streamable HTTP** :
   - Ajout de 8 nouveaux outils MCP couvrant la recherche et le radar de personnalités (`trackarr_search_people`, `trackarr_get_person_radar`), l'historique et le revisionnage (`trackarr_get_history`, `trackarr_record_rewatch`), le suivi et le pilotage Radarr/Sonarr (`trackarr_get_arr_status`, `trackarr_set_sonarr_season_monitoring`, `trackarr_trigger_arr_search`) et les sorties Prowlarr (`trackarr_list_releases`).
   - Enregistrement de 3 prompts MCP guidant les enchaînements d'outils : `nightly_pick`, `director_catchup` et `weekly_briefing`.

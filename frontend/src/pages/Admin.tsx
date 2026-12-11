@@ -6,7 +6,7 @@ import { routeTo } from '../routes'
 import { useTranslation, getLocaleTag } from '../i18n'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
 import { BottomSheet } from '../components/BottomSheet'
-import type { RefreshAllProgress, Settings, ArrActivityResponse, DiagnosticsResponse } from '../types'
+import type { RefreshAllProgress, Settings, ArrActivityResponse, DiagnosticsResponse, TitleShareWithTitle } from '../types'
 import s from './Admin.module.css'
 
 interface AdminCounts {
@@ -55,6 +55,7 @@ export function Admin({ path }: { path?: string }) {
   const { data: appSettings } = useApi<Settings>('/settings')
   const { data: arrActivity } = useApi<ArrActivityResponse>('/arr/activity')
   const { data: diagSummary } = useApi<DiagnosticsResponse>('/admin/diagnostics')
+  const { data: activeShares } = useApi<TitleShareWithTitle[]>('/admin/shares')
 
   const diagnosticsWarnings =
     (arrActivity?.radarr?.configured && !arrActivity.radarr.reachable ? 1 : 0) +
@@ -536,6 +537,38 @@ export function Admin({ path }: { path?: string }) {
                 <span className={`${s.badgeStatus} ${s.active}`}>{authModeLabel}</span>
               </div>
               <span className={s.cardDesc}>{t('admin.authSecurityDesc')}</span>
+            </div>
+            <svg className={s.cardArrow} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+
+          {/* Shared Links */}
+          <button
+            type="button"
+            className={s.card}
+            onClick={() => route(routeTo.adminShares())}
+            style={{ '--card-color': 'var(--accent)' } as Record<string, string>}
+          >
+            <div className={s.cardIconWrap}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+              </svg>
+            </div>
+            <div className={s.cardContent}>
+              <div className={s.cardTop}>
+                <span className={s.cardLabel}>{t('share.adminTitle')}</span>
+                {activeShares && activeShares.length > 0 && (
+                  <span className={`${s.badgeStatus} ${s.active}`}>
+                    {t('share.activeCount', { count: activeShares.length })}
+                  </span>
+                )}
+              </div>
+              <span className={s.cardDesc}>{t('share.adminSubtitle')}</span>
             </div>
             <svg className={s.cardArrow} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="9 18 15 12 9 6" />

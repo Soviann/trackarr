@@ -9,6 +9,10 @@ interface ActionDrawerProps {
   title: Title
   onRate: () => void
   onEdit: () => void
+  onShare?: () => void
+  onRevokeShare?: () => void
+  hasActiveShare?: boolean
+  shareCopied?: boolean
   onRematch: () => void
   onMerge: () => void
   onRefresh: () => Promise<void>
@@ -18,7 +22,7 @@ interface ActionDrawerProps {
 
 export function ActionDrawer({
   title: _title,
-  onRate, onEdit, onRematch, onMerge, onRefresh, onDelete, onOpenChange,
+  onRate, onEdit, onShare, onRevokeShare, hasActiveShare, shareCopied, onRematch, onMerge, onRefresh, onDelete, onOpenChange,
 }: ActionDrawerProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -104,6 +108,16 @@ export function ActionDrawer({
 
         {moreOpen && (
           <div className={s.moreSheet}>
+            {onShare && (
+              <button onClick={onShare} className={clsx(s.moreBtn, shareCopied && s.moreBtnSuccess)}>
+                {shareCopied ? t('share.shareCopied') : t('share.share')}
+              </button>
+            )}
+            {hasActiveShare && onRevokeShare && (
+              <button onClick={onRevokeShare} className={clsx(s.moreBtn, s.moreBtnDanger)}>
+                {t('share.shareRevoke')}
+              </button>
+            )}
             <button onClick={onRematch} className={s.moreBtn}>{t('common.rematch')}</button>
             <button onClick={onMerge} className={s.moreBtn}>{t('common.merge')}</button>
             <button
