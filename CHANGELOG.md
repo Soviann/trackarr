@@ -7,6 +7,10 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 ## [Unreleased]
 
 ### Ajouté
+- **Serveur MCP v2 (`cmd/trackarr-mcp`) : parité `v1.36+`, prompts réutilisables et transport Streamable HTTP** :
+  - Ajout de 8 nouveaux outils MCP couvrant la recherche et le radar de personnalités (`trackarr_search_people`, `trackarr_get_person_radar`), l'historique et le revisionnage (`trackarr_get_history`, `trackarr_record_rewatch`), le suivi et le pilotage Radarr/Sonarr (`trackarr_get_arr_status`, `trackarr_set_sonarr_season_monitoring`, `trackarr_trigger_arr_search`) et les sorties Prowlarr (`trackarr_list_releases`).
+  - Enregistrement de 3 prompts MCP guidant les enchaînements d'outils : `nightly_pick`, `director_catchup` et `weekly_briefing`.
+  - Ajout du transport Streamable HTTP (`-transport http`, `-listen 127.0.0.1:8090`, `-auth-token`) avec authentification `Authorization: Bearer` obligatoire et refus de démarrage sur adresse non-loopback sans jeton configuré.
 - **Centre de diagnostics & file `*arr` en direct (`/admin/diagnostics`, `GET /api/admin/diagnostics`, `GET /api/arr/activity`)** :
   - Ajout de la page **Centre de diagnostics** dans l'administration (avec badge d'alerte sur le tableau de bord) regroupant la taille de la base SQLite et du journal WAL, l'inventaire des affiches et sauvegardes, les statistiques du cache mémoire, l'historique des tâches planifiées et les 50 dernières erreurs navigateur.
   - Interrogation en parallèle de Radarr et Sonarr (file de téléchargement active et alertes de santé, cache mémoire 15 s, dégradation gracieuse par service) avec réconciliation automatique vers les fiches Trackarr et bandeau de téléchargement en direct dans `ArrPushSheet`.

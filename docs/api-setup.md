@@ -153,3 +153,13 @@ VAPID_PUBLIC_KEY=your_generated_public_key
 VAPID_PRIVATE_KEY=your_generated_private_key
 VAPID_SUBJECT=mailto:your-email@example.com
 ```
+
+---
+
+## 7. Trackarr API Keys & MCP Server (`trackarr-mcp`)
+
+To connect AI assistants or external scripts to Trackarr, generate a scoped API key in **Admin Dashboard ➔ Auth & Access (`/admin/auth`)**:
+- **Library scopes**: `library:read`, `library:write`, `library:delete`
+- **Arr scopes**: `arr:read`, `arr:write`
+
+See the [Native Go MCP Server Guide](./dev/mcp-server.md) for `stdio` and Streamable HTTP (`-transport http`, `-auth-token`) setup instructions.

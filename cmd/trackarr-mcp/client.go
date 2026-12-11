@@ -609,3 +609,263 @@ func (c *Client) ResolveEpisodeID(ctx context.Context, titleID int64, seasonNum,
 	}
 	return 0, 0, 0, fmt.Errorf("episode S%02dE%02d not found for title %d", *seasonNum, *episodeNum, titleID)
 }
+
+// PersonSearchResult represents a cast or crew match across the library.
+type PersonSearchResult struct {
+	Name       string   `json:"name"`
+	Roles      []string `json:"roles"`
+	TitleCount int      `json:"title_count"`
+}
+
+// SearchPeople searches cast and crew across the Trackarr library.
+func (c *Client) SearchPeople(ctx context.Context, search string, limit int) ([]PersonSearchResult, error) {
+	params := url.Values{}
+	if search != "" {
+		params.Set("search", search)
+	}
+	if limit > 0 {
+		if limit > 50 {
+			limit = 50
+		}
+		params.Set("limit", strconv.Itoa(limit))
+	}
+	endpoint := "/api/people"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+
+	var results []PersonSearchResult
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &results); err != nil {
+		return nil, err
+	}
+	if results == nil {
+		results = []PersonSearchResult{}
+	}
+	return results, nil
+}
+
+// CompactPersonCollectionItem is a token-compacted library work in a person's radar.
+type CompactPersonCollectionItem struct {
+	Title       CompactTitle `json:"title"`
+	Roles       []string     `json:"roles"`
+	Characters  []string     `json:"characters,omitempty"`
+	Jobs        []string     `json:"jobs,omitempty"`
+	ReleaseDate string       `json:"release_date,omitempty"`
+}
+
+// CompactPersonMissingWork is a token-compacted missing TMDB credit in a person's radar.
+type CompactPersonMissingWork struct {
+	TMDBID       int64    `json:"tmdb_id"`
+	Type         string   `json:"type"`
+	Title        string   `json:"title"`
+	ReleaseDate  string   `json:"release_date,omitempty"`
+	Year         int      `json:"year,omitempty"`
+	VoteAverage  float64  `json:"vote_average,omitempty"`
+	IsAnime      bool     `json:"is_anime,omitempty"`
+	Roles        []string `json:"roles"`
+	Characters   []string `json:"characters,omitempty"`
+	Jobs         []string `json:"jobs,omitempty"`
+	EpisodeCount int      `json:"episode_count,omitempty"`
+}
+
+// CompactPersonRadar represents a token-compacted filmography radar response.
+type CompactPersonRadar struct {
+	Query          string                        `json:"query"`
+	Person         map[string]any                `json:"person,omitempty"`
+	TMDBConfigured bool                          `json:"tmdb_configured"`
+	TMDBAvailable  bool                          `json:"tmdb_available"`
+	Stats          map[string]any                `json:"stats"`
+	Collection     []CompactPersonCollectionItem `json:"collection"`
+	Missing        []CompactPersonMissingWork    `json:"missing"`
+}
+
+type rawPersonRadarResponse struct {
+	Query          string         `json:"query"`
+	Person         map[string]any `json:"person"`
+	TMDBConfigured bool           `json:"tmdb_configured"`
+	TMDBAvailable  bool           `json:"tmdb_available"`
+	Stats          map[string]any `json:"stats"`
+	Collection     []struct {
+		Title       RawTitle `json:"title"`
+		Roles       []string `json:"roles"`
+		Characters  []string `json:"characters"`
+		Jobs        []string `json:"jobs"`
+		ReleaseDate string   `json:"release_date"`
+	} `json:"collection"`
+	Missing []CompactPersonMissingWork `json:"missing"`
+}
+
+// GetPersonRadar fetches the filmography radar for a person by name.
+func (c *Client) GetPersonRadar(ctx context.Context, name string) (*CompactPersonRadar, error) {
+	endpoint := "/api/person/" + url.PathEscape(name)
+	var raw rawPersonRadarResponse
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &raw); err != nil {
+		return nil, err
+	}
+
+	collection := make([]CompactPersonCollectionItem, 0, len(raw.Collection))
+	for _, item := range raw.Collection {
+		collection = append(collection, CompactPersonCollectionItem{
+			Title:       item.Title.ToCompact(),
+			Roles:       item.Roles,
+			Characters:  item.Characters,
+			Jobs:        item.Jobs,
+			ReleaseDate: item.ReleaseDate,
+		})
+	}
+	missing := raw.Missing
+	if missing == nil {
+		missing = []CompactPersonMissingWork{}
+	}
+
+	return &CompactPersonRadar{
+		Query:          raw.Query,
+		Person:         raw.Person,
+		TMDBConfigured: raw.TMDBConfigured,
+		TMDBAvailable:  raw.TMDBAvailable,
+		Stats:          raw.Stats,
+		Collection:     collection,
+		Missing:        missing,
+	}, nil
+}
+
+// WatchEventEntry represents a single watch event within a title's watch history.
+type WatchEventEntry struct {
+	ID        int64  `json:"id"`
+	Source    string `json:"source"`
+	CreatedAt string `json:"created_at"`
+}
+
+// EpisodeHistory represents grouped watch history for a movie or TV episode.
+type EpisodeHistory struct {
+	EpisodeID     *int64            `json:"episode_id,omitempty"`
+	EpisodeName   *string           `json:"episode_name,omitempty"`
+	SeasonNumber  *int              `json:"season_number,omitempty"`
+	EpisodeNumber *int              `json:"episode_number,omitempty"`
+	WatchCount    int               `json:"watch_count"`
+	LastWatchedAt string            `json:"last_watched_at"`
+	AllWatches    []string          `json:"watches"`
+	Events        []WatchEventEntry `json:"events"`
+}
+
+// GetTitleHistory fetches watch history grouped by episode (or movie) for a title.
+func (c *Client) GetTitleHistory(ctx context.Context, titleID int64) ([]EpisodeHistory, error) {
+	endpoint := fmt.Sprintf("/api/titles/%d/history", titleID)
+	var history []EpisodeHistory
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &history); err != nil {
+		return nil, err
+	}
+	if history == nil {
+		history = []EpisodeHistory{}
+	}
+	return history, nil
+}
+
+// RewatchPayload specifies parameters for recording a manual rewatch.
+type RewatchPayload struct {
+	Scope     string `json:"scope,omitempty"`
+	SeasonID  int64  `json:"season_id,omitempty"`
+	EpisodeID int64  `json:"episode_id,omitempty"`
+	WatchedAt string `json:"watched_at,omitempty"`
+}
+
+// RecordRewatch records a manual rewatch on a completed title.
+func (c *Client) RecordRewatch(ctx context.Context, titleID int64, payload RewatchPayload) (*CompactTitle, error) {
+	endpoint := fmt.Sprintf("/api/titles/%d/rewatch", titleID)
+	var raw RawTitle
+	if err := c.do(ctx, http.MethodPost, endpoint, payload, &raw); err != nil {
+		return nil, err
+	}
+	compact := raw.ToCompact()
+	return &compact, nil
+}
+
+// GetArrTitleStatus fetches Radarr/Sonarr status details for a specific title.
+func (c *Client) GetArrTitleStatus(ctx context.Context, titleID int64) (map[string]any, error) {
+	endpoint := fmt.Sprintf("/api/arr/title/%d", titleID)
+	var details map[string]any
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &details); err != nil {
+		return nil, err
+	}
+	return details, nil
+}
+
+// GetArrActivity fetches the live Radarr/Sonarr download queue and health status.
+func (c *Client) GetArrActivity(ctx context.Context) (map[string]any, error) {
+	var activity map[string]any
+	if err := c.do(ctx, http.MethodGet, "/api/arr/activity", nil, &activity); err != nil {
+		return nil, err
+	}
+	return activity, nil
+}
+
+// SetSonarrSeasonMonitoring updates the monitored state of a Sonarr season.
+func (c *Client) SetSonarrSeasonMonitoring(ctx context.Context, titleID int64, seasonNumber int, monitored bool) (map[string]any, error) {
+	endpoint := fmt.Sprintf("/api/arr/title/%d/seasons/%d", titleID, seasonNumber)
+	payload := struct {
+		Monitored bool `json:"monitored"`
+	}{
+		Monitored: monitored,
+	}
+	var details map[string]any
+	if err := c.do(ctx, http.MethodPut, endpoint, payload, &details); err != nil {
+		return nil, err
+	}
+	return details, nil
+}
+
+// TriggerArrSearch triggers a Radarr MoviesSearch or Sonarr SeriesSearch for a title.
+func (c *Client) TriggerArrSearch(ctx context.Context, titleID int64) error {
+	endpoint := fmt.Sprintf("/api/arr/title/%d/search", titleID)
+	return c.do(ctx, http.MethodPost, endpoint, nil, nil)
+}
+
+// CompactRelease represents a token-compacted Prowlarr release entry.
+type CompactRelease struct {
+	Title           string  `json:"title"`
+	CleanTitle      string  `json:"clean_title"`
+	Year            int     `json:"year,omitempty"`
+	Type            string  `json:"type"`
+	Size            int64   `json:"size"`
+	PublishDate     string  `json:"publish_date"`
+	Seeders         int     `json:"seeders"`
+	Leechers        int     `json:"leechers"`
+	Indexer         string  `json:"indexer"`
+	TMDBID          int64   `json:"tmdb_id,omitempty"`
+	IMDBID          string  `json:"imdb_id,omitempty"`
+	ExistingTitleID *int64  `json:"existing_title_id,omitempty"`
+	ExistingStatus  *string `json:"existing_status,omitempty"`
+}
+
+// ListReleases fetches recent releases from Prowlarr.
+func (c *Client) ListReleases(ctx context.Context, releaseType string, refresh bool, limit int) ([]CompactRelease, error) {
+	params := url.Values{}
+	if releaseType != "" {
+		params.Set("type", releaseType)
+	}
+	if refresh {
+		params.Set("refresh", "true")
+	}
+	endpoint := "/api/releases"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+
+	var raw []CompactRelease
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &raw); err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		raw = []CompactRelease{}
+	}
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if len(raw) > limit {
+		raw = raw[:limit]
+	}
+	return raw, nil
+}

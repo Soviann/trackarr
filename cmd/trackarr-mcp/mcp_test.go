@@ -599,3 +599,309 @@ func TestParseTimeoutEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestTools_V2Parity(t *testing.T) {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/api/people", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "Nolan", r.URL.Query().Get("search"))
+		assert.Equal(t, "5", r.URL.Query().Get("limit"))
+		_ = json.NewEncoder(w).Encode([]PersonSearchResult{
+			{Name: "Christopher Nolan", Roles: []string{"director", "writer"}, TitleCount: 8},
+		})
+	})
+
+	mux.HandleFunc("/api/person/Christopher%20Nolan", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"query":           "Christopher Nolan",
+			"tmdb_configured": true,
+			"tmdb_available":  true,
+			"person":          map[string]any{"tmdb_id": 525, "name": "Christopher Nolan"},
+			"stats":           map[string]any{"total_works": 12, "owned_count": 8, "completion_pct": 67},
+			"collection": []map[string]any{
+				{
+					"title": map[string]any{
+						"id":     1,
+						"type":   "movie",
+						"year":   2010,
+						"status": "completed",
+						"names":  []map[string]any{{"name": "Inception", "is_primary": true}},
+					},
+					"roles":        []string{"director"},
+					"release_date": "2010-07-16",
+				},
+			},
+			"missing": []map[string]any{
+				{"tmdb_id": 11224, "type": "movie", "title": "Following", "year": 1998, "roles": []string{"director"}},
+			},
+		})
+	})
+
+	mux.HandleFunc("/api/titles/1/history", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		_ = json.NewEncoder(w).Encode([]EpisodeHistory{
+			{
+				WatchCount:    2,
+				LastWatchedAt: "2026-12-01T20:00:00Z",
+				AllWatches:    []string{"2026-12-01T20:00:00Z", "2024-01-10T20:00:00Z"},
+				Events:        []WatchEventEntry{{ID: 10, Source: "manual", CreatedAt: "2026-12-01T20:00:00Z"}},
+			},
+		})
+	})
+
+	mux.HandleFunc("/api/titles/1/rewatch", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		var body RewatchPayload
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, "movie", body.Scope)
+		assert.Equal(t, "2026-12-10", body.WatchedAt)
+		_ = json.NewEncoder(w).Encode(RawTitle{
+			ID:     1,
+			Type:   "movie",
+			Status: "completed",
+			Names:  []RawTitleName{{Name: "Inception", IsPrimary: true}},
+		})
+	})
+
+	mux.HandleFunc("/api/arr/activity", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"queue":  []map[string]any{{"title": "Dune: Part Two", "status": "downloading"}},
+			"health": []any{},
+		})
+	})
+
+	mux.HandleFunc("/api/arr/title/5", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		_ = json.NewEncoder(w).Encode(map[string]any{"monitored": true, "app": "sonarr"})
+	})
+
+	mux.HandleFunc("/api/arr/title/5/seasons/2", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		var body struct {
+			Monitored bool `json:"monitored"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.False(t, body.Monitored)
+		_ = json.NewEncoder(w).Encode(map[string]any{"season_number": 2, "monitored": false})
+	})
+
+	mux.HandleFunc("/api/arr/title/5/search", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+
+	mux.HandleFunc("/api/releases", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "movie", r.URL.Query().Get("type"))
+		assert.Equal(t, "true", r.URL.Query().Get("refresh"))
+		_ = json.NewEncoder(w).Encode([]CompactRelease{
+			{Title: "Release 1", CleanTitle: "Release 1", Type: "movie", Indexer: "Idx"},
+			{Title: "Release 2", CleanTitle: "Release 2", Type: "movie", Indexer: "Idx"},
+		})
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	client := NewClient(ts.URL, "trck_live_testkey", 5*time.Second)
+	s := server.NewMCPServer("trackarr-test", "1.0.0")
+	registerTools(s, client)
+	ctx := context.Background()
+
+	// 1. trackarr_search_people
+	res, err := s.GetTool("trackarr_search_people").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_search_people", Arguments: map[string]any{"search": "Nolan", "limit": 5}},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "Christopher Nolan")
+
+	// 2. trackarr_get_person_radar (nominal + missing required arg)
+	res, err = s.GetTool("trackarr_get_person_radar").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_get_person_radar", Arguments: map[string]any{"name": "Christopher Nolan"}},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	text := res.Content[0].(mcp.TextContent).Text
+	assert.Contains(t, text, "Inception")
+	assert.Contains(t, text, "Following")
+
+	res, err = s.GetTool("trackarr_get_person_radar").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_get_person_radar", Arguments: map[string]any{}},
+	})
+	require.NoError(t, err)
+	assert.True(t, res.IsError)
+
+	// 3. trackarr_get_history
+	res, err = s.GetTool("trackarr_get_history").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_get_history", Arguments: map[string]any{"id": 1}},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, `"watch_count": 2`)
+
+	// 4. trackarr_record_rewatch
+	res, err = s.GetTool("trackarr_record_rewatch").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{
+			Name:      "trackarr_record_rewatch",
+			Arguments: map[string]any{"id": 1, "scope": "movie", "watched_at": "2026-12-10"},
+		},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "Inception")
+
+	// 5. trackarr_get_arr_status (global activity + per-title)
+	res, err = s.GetTool("trackarr_get_arr_status").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_get_arr_status", Arguments: map[string]any{}},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "Dune: Part Two")
+
+	res, err = s.GetTool("trackarr_get_arr_status").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_get_arr_status", Arguments: map[string]any{"title_id": 5}},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "sonarr")
+
+	// 6. trackarr_set_sonarr_season_monitoring
+	res, err = s.GetTool("trackarr_set_sonarr_season_monitoring").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{
+			Name:      "trackarr_set_sonarr_season_monitoring",
+			Arguments: map[string]any{"title_id": 5, "season_number": 2, "monitored": false},
+		},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, `"monitored": false`)
+
+	// 7. trackarr_trigger_arr_search
+	res, err = s.GetTool("trackarr_trigger_arr_search").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: "trackarr_trigger_arr_search", Arguments: map[string]any{"title_id": 5}},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "Search triggered")
+
+	// 8. trackarr_list_releases (with limit=1 truncation)
+	res, err = s.GetTool("trackarr_list_releases").Handler(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{
+			Name:      "trackarr_list_releases",
+			Arguments: map[string]any{"type": "movie", "refresh": true, "limit": 1},
+		},
+	})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+	relText := res.Content[0].(mcp.TextContent).Text
+	assert.Contains(t, relText, "Release 1")
+	assert.NotContains(t, relText, "Release 2")
+}
+
+func TestPrompts_RegistrationAndExecution(t *testing.T) {
+	s := server.NewMCPServer("trackarr-test", "1.0.0", server.WithPromptCapabilities(false))
+	registerPrompts(s)
+	ctx := context.Background()
+
+	// List prompts via JSON-RPC
+	listRaw := s.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"prompts/list"}`))
+	listBytes, err := json.Marshal(listRaw)
+	require.NoError(t, err)
+	listStr := string(listBytes)
+	assert.Contains(t, listStr, "nightly_pick")
+	assert.Contains(t, listStr, "director_catchup")
+	assert.Contains(t, listStr, "weekly_briefing")
+
+	// nightly_pick
+	resRaw := s.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"nightly_pick","arguments":{"mood":"sci-fi","type":"movie"}}}`))
+	resBytes, err := json.Marshal(resRaw)
+	require.NoError(t, err)
+	resStr := string(resBytes)
+	assert.Contains(t, resStr, "sci-fi")
+	assert.Contains(t, resStr, "trackarr_get_continue_watching")
+
+	// director_catchup (nominal + error on missing name)
+	resRaw = s.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"director_catchup","arguments":{"name":"Denis Villeneuve"}}}`))
+	resBytes, err = json.Marshal(resRaw)
+	require.NoError(t, err)
+	assert.Contains(t, string(resBytes), "Denis Villeneuve")
+
+	errRaw := s.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":4,"method":"prompts/get","params":{"name":"director_catchup","arguments":{}}}`))
+	errBytes, err := json.Marshal(errRaw)
+	require.NoError(t, err)
+	assert.Contains(t, string(errBytes), `"error"`)
+
+	// weekly_briefing
+	resRaw = s.HandleMessage(ctx, json.RawMessage(`{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"weekly_briefing","arguments":{"days":"14"}}}`))
+	resBytes, err = json.Marshal(resRaw)
+	require.NoError(t, err)
+	assert.Contains(t, string(resBytes), "days=14")
+}
+
+func TestValidateHTTPConfig(t *testing.T) {
+	tests := []struct {
+		name       string
+		listenAddr string
+		authToken  string
+		wantErr    bool
+	}{
+		{name: "nominal loopback ipv4 without token", listenAddr: "127.0.0.1:8090", authToken: "", wantErr: false},
+		{name: "nominal localhost without token", listenAddr: "localhost:8090", authToken: "", wantErr: false},
+		{name: "nominal loopback ipv6 without token", listenAddr: "[::1]:8090", authToken: "", wantErr: false},
+		{name: "nominal non-loopback with token", listenAddr: "0.0.0.0:8090", authToken: "secret-token", wantErr: false},
+		{name: "error non-loopback without token", listenAddr: "0.0.0.0:8090", authToken: "", wantErr: true},
+		{name: "error lan ip without token", listenAddr: "192.168.1.50:8090", authToken: "", wantErr: true},
+		{name: "error invalid listen address", listenAddr: "invalid-address", authToken: "secret", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateHTTPConfig(tt.listenAddr, tt.authToken)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestBearerAuthMiddleware(t *testing.T) {
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	tests := []struct {
+		name          string
+		expectedToken string
+		authHeader    string
+		wantStatus    int
+	}{
+		{name: "nominal matching token", expectedToken: "my-secret", authHeader: "Bearer my-secret", wantStatus: http.StatusOK},
+		{name: "nominal loopback non-empty token", expectedToken: "", authHeader: "Bearer any-client-token", wantStatus: http.StatusOK},
+		{name: "boundary missing header", expectedToken: "my-secret", authHeader: "", wantStatus: http.StatusUnauthorized},
+		{name: "boundary empty bearer token", expectedToken: "", authHeader: "Bearer   ", wantStatus: http.StatusUnauthorized},
+		{name: "error wrong scheme", expectedToken: "my-secret", authHeader: "Basic dXNlcjpwYXNz", wantStatus: http.StatusUnauthorized},
+		{name: "error wrong token", expectedToken: "my-secret", authHeader: "Bearer wrong-token", wantStatus: http.StatusUnauthorized},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := bearerAuthMiddleware(tt.expectedToken, okHandler)
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			if tt.authHeader != "" {
+				req.Header.Set("Authorization", tt.authHeader)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			if tt.wantStatus == http.StatusUnauthorized {
+				assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"))
+			}
+		})
+	}
+}

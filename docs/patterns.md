@@ -38,7 +38,7 @@
 | `backfill-accents` | `cmd/backfill_accents.go` | Extract and persist dominant cover accent colors (`--force` flag). |
 | `reset-password` | `cmd/reset_password.go` | Reset admin password and output a fresh emergency recovery key (`--password`, `--username`). |
 | `sync-jellyfin-ratings` | `cmd/sync_jellyfin_ratings.go` | Outbound batch rating synchronization from Trackarr to Jellyfin library (`--dry-run`). |
-| `trackarr-mcp` | `cmd/trackarr-mcp/` | Standalone native Go Model Context Protocol (MCP) server for AI agents. |
+| `trackarr-mcp` | `cmd/trackarr-mcp/` | Standalone native Go Model Context Protocol (MCP) server (21 tools, 2 resources, 3 prompts, `stdio` & Bearer-authenticated Streamable HTTP). |
 | `make version` | `Makefile` | Print Trackarr version (`Trackarr vX.Y.Z`). |
 | `make build` | `Makefile` | Build standalone production binary with dynamic `-ldflags` (`./tmp/trackarr`). |
 | `make build-mcp` | `Makefile` | Build standalone MCP server binary with dynamic `-ldflags` (`./tmp/trackarr-mcp`). |

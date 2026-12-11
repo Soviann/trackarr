@@ -295,6 +295,165 @@ func registerTools(s *server.MCPServer, client *Client) {
 		}
 		return jsonResult(res)
 	})
+
+	// 14. trackarr_search_people
+	searchPeopleTool := mcp.NewTool("trackarr_search_people",
+		mcp.WithDescription("Search cast and crew (actors, directors, writers, composers) across the Trackarr library."),
+		mcp.WithString("search", mcp.Description("Person name or partial name to search for")),
+		mcp.WithInteger("limit", mcp.Description("Maximum number of results to return (default: 20, max: 50)")),
+	)
+	s.AddTool(searchPeopleTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		search := req.GetString("search", "")
+		limit := req.GetInt("limit", 20)
+		res, err := client.SearchPeople(ctx, search, limit)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("search people failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 15. trackarr_get_person_radar
+	getPersonRadarTool := mcp.NewTool("trackarr_get_person_radar",
+		mcp.WithDescription("Get a person's filmography radar: bio, library completion stats, owned titles, and missing TMDB works."),
+		mcp.WithString("name", mcp.Required(), mcp.Description("Full name of the actor, director, writer, or composer")),
+	)
+	s.AddTool(getPersonRadarTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		name, err := req.RequireString("name")
+		if err != nil || name == "" {
+			return mcp.NewToolResultError("parameter 'name' is required"), nil
+		}
+		res, err := client.GetPersonRadar(ctx, name)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("get person radar failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 16. trackarr_get_history
+	getHistoryTool := mcp.NewTool("trackarr_get_history",
+		mcp.WithDescription("Get watch history grouped by episode (or movie) for a title, including timestamps and sources."),
+		mcp.WithInteger("id", mcp.Required(), mcp.Description("Trackarr title ID")),
+	)
+	s.AddTool(getHistoryTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireInt("id")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'id' is required and must be an integer"), nil
+		}
+		res, err := client.GetTitleHistory(ctx, int64(id))
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("get history failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 17. trackarr_record_rewatch
+	recordRewatchTool := mcp.NewTool("trackarr_record_rewatch",
+		mcp.WithDescription("Record a manual rewatch on a completed movie or series (full series, single season, or single episode)."),
+		mcp.WithInteger("id", mcp.Required(), mcp.Description("Trackarr title ID")),
+		mcp.WithString("scope", mcp.Description("Rewatch scope ('movie', 'series', 'season', or 'episode'). Defaults to 'movie' or 'series'."), mcp.Enum("movie", "series", "season", "episode")),
+		mcp.WithInteger("season_id", mcp.Description("Season ID (required when scope is 'season')")),
+		mcp.WithInteger("episode_id", mcp.Description("Episode ID (required when scope is 'episode')")),
+		mcp.WithString("watched_at", mcp.Description("Optional RFC3339 or YYYY-MM-DD timestamp (defaults to now)")),
+	)
+	s.AddTool(recordRewatchTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireInt("id")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'id' is required"), nil
+		}
+		payload := RewatchPayload{
+			Scope:     req.GetString("scope", ""),
+			SeasonID:  int64(req.GetInt("season_id", 0)),
+			EpisodeID: int64(req.GetInt("episode_id", 0)),
+			WatchedAt: req.GetString("watched_at", ""),
+		}
+		res, err := client.RecordRewatch(ctx, int64(id), payload)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("record rewatch failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 18. trackarr_get_arr_status (requires arr:read scope)
+	getArrStatusTool := mcp.NewTool("trackarr_get_arr_status",
+		mcp.WithDescription("Get Radarr/Sonarr status for a specific title (when title_id is provided) or live Radarr/Sonarr download queue and health (when omitted). Requires 'arr:read' scope."),
+		mcp.WithInteger("title_id", mcp.Description("Optional Trackarr title ID to inspect in Radarr/Sonarr")),
+	)
+	s.AddTool(getArrStatusTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		titleID := req.GetInt("title_id", 0)
+		if titleID > 0 {
+			res, err := client.GetArrTitleStatus(ctx, int64(titleID))
+			if err != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("get arr title status failed: %v", err)), nil
+			}
+			return jsonResult(res)
+		}
+		res, err := client.GetArrActivity(ctx)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("get arr activity failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 19. trackarr_set_sonarr_season_monitoring (requires arr:write scope)
+	setSonarrSeasonMonitoringTool := mcp.NewTool("trackarr_set_sonarr_season_monitoring",
+		mcp.WithDescription("Enable or disable monitoring for a specific season of a series in Sonarr. Requires 'arr:write' scope."),
+		mcp.WithInteger("title_id", mcp.Required(), mcp.Description("Trackarr series title ID")),
+		mcp.WithInteger("season_number", mcp.Required(), mcp.Description("Season number (0 for specials, 1+ for regular seasons)")),
+		mcp.WithBoolean("monitored", mcp.Required(), mcp.Description("True to monitor the season, false to unmonitor")),
+	)
+	s.AddTool(setSonarrSeasonMonitoringTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		titleID, err := req.RequireInt("title_id")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'title_id' is required"), nil
+		}
+		seasonNumber, err := req.RequireInt("season_number")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'season_number' is required"), nil
+		}
+		monitored, err := req.RequireBool("monitored")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'monitored' is required"), nil
+		}
+		res, err := client.SetSonarrSeasonMonitoring(ctx, int64(titleID), seasonNumber, monitored)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("set sonarr season monitoring failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 20. trackarr_trigger_arr_search (requires arr:write scope)
+	triggerArrSearchTool := mcp.NewTool("trackarr_trigger_arr_search",
+		mcp.WithDescription("Trigger an immediate Radarr MoviesSearch or Sonarr SeriesSearch for a title. Requires 'arr:write' scope."),
+		mcp.WithInteger("title_id", mcp.Required(), mcp.Description("Trackarr title ID to search in Radarr/Sonarr")),
+	)
+	s.AddTool(triggerArrSearchTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		titleID, err := req.RequireInt("title_id")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'title_id' is required"), nil
+		}
+		if err := client.TriggerArrSearch(ctx, int64(titleID)); err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("trigger arr search failed: %v", err)), nil
+		}
+		return mcp.NewToolResultText(fmt.Sprintf("Search triggered in Arr for title %d.", titleID)), nil
+	})
+
+	// 21. trackarr_list_releases
+	listReleasesTool := mcp.NewTool("trackarr_list_releases",
+		mcp.WithDescription("List recent movie and series releases from Prowlarr indexers."),
+		mcp.WithString("type", mcp.Description("Optional media type filter ('movie' or 'series')"), mcp.Enum("movie", "series")),
+		mcp.WithBoolean("refresh", mcp.Description("Force refresh from Prowlarr instead of using cache")),
+		mcp.WithInteger("limit", mcp.Description("Maximum number of releases to return (default: 25, max: 100)")),
+	)
+	s.AddTool(listReleasesTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		releaseType := req.GetString("type", "")
+		refresh := req.GetBool("refresh", false)
+		limit := req.GetInt("limit", 25)
+		res, err := client.ListReleases(ctx, releaseType, refresh, limit)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("list releases failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
 }
 
 func jsonResult(data any) (*mcp.CallToolResult, error) {
