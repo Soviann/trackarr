@@ -1487,6 +1487,8 @@ export const en = {
     seasonsCount: '{count} season',
     seasonsCountPlural: '{count} seasons',
     runtimeMin: '{min} min',
+    releaseDate: 'Release date',
+    originCountry: 'Country',
     castAndCrew: 'Cast & Crew',
     notFoundTitle: 'Link unavailable',
     notFoundDesc: 'This share link has expired or been revoked by its owner.',

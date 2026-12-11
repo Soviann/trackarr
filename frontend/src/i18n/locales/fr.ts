@@ -1489,6 +1489,8 @@ export const fr: TranslationSchema = {
     seasonsCount: '{count} saison',
     seasonsCountPlural: '{count} saisons',
     runtimeMin: '{min} min',
+    releaseDate: 'Date de sortie',
+    originCountry: 'Pays',
     castAndCrew: 'Distribution & Équipe',
     notFoundTitle: 'Lien indisponible',
     notFoundDesc: 'Ce lien de partage a expiré ou a été révoqué par son propriétaire.',
