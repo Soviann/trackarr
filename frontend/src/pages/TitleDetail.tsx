@@ -127,6 +127,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const hasActiveShare = shareOverride ?? Boolean(shareData?.share_url)
   const [shareCopied, setShareCopied] = useState(false)
   const [shareLoading, setShareLoading] = useState(false)
+  const [showShareSheet, setShowShareSheet] = useState(false)
   const { showUndo } = useUndo()
   const invalidate = useTitleStore((st) => st.invalidate)
 
@@ -485,6 +486,8 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
       await apiFetch(`/titles/${title.id}/share`, { method: 'DELETE' })
       setShareOverride(false)
       setShareCopied(false)
+      setShowShareSheet(false)
+      void mutateShare()
       void mutateShare()
     } catch {
       setActionError(t('common.error'))
@@ -528,6 +531,22 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             <line x1="19" y1="12" x2="5" y2="12" />
             <polyline points="12 19 5 12 12 5" />
           </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => (hasActiveShare ? setShowShareSheet(true) : void handleShare())}
+          disabled={shareLoading}
+          aria-label={hasActiveShare ? t('share.shareActive') : t('share.share')}
+          className={clsx(s.shareHeaderBtn, hasActiveShare && s.shareHeaderBtnActive)}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="5" r="3" />
+            <circle cx="6" cy="12" r="3" />
+            <circle cx="18" cy="19" r="3" />
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+          </svg>
+          {hasActiveShare && <span className={s.shareActiveDot} aria-hidden="true" />}
         </button>
       </div>
 
@@ -1279,10 +1298,6 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           title={title}
           onRate={() => setShowRating(true)}
           onEdit={() => setShowEdit(true)}
-          onShare={handleShare}
-          onRevokeShare={handleRevokeShare}
-          hasActiveShare={hasActiveShare}
-          shareCopied={shareCopied}
           onRematch={() => setShowRematch(true)}
           onMerge={() => route(`/search?mergeSourceId=${title.id}&mergeSourceName=${encodeURIComponent(name)}`)}
           onRefresh={handleRefresh}
@@ -1290,6 +1305,35 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           onOpenChange={setDrawerOpen}
         />
       </div>
+
+      <BottomSheet
+        open={showShareSheet}
+        onClose={() => setShowShareSheet(false)}
+        ariaLabel={t('share.shareActive')}
+      >
+        <div className={s.shareSheetBody}>
+          <div className={s.cardLabel}>{t('share.shareActive')}</div>
+          <button
+            type="button"
+            className={clsx(s.shareSheetBtn, s.shareSheetBtnPrimary)}
+            onClick={() => {
+              setShowShareSheet(false)
+              void handleShare()
+            }}
+            disabled={shareLoading}
+          >
+            {shareCopied ? t('share.shareCopied') : t('share.copyLink')}
+          </button>
+          <button
+            type="button"
+            className={clsx(s.shareSheetBtn, s.shareSheetBtnDanger)}
+            onClick={() => void handleRevokeShare()}
+            disabled={shareLoading}
+          >
+            {t('share.shareRevoke')}
+          </button>
+        </div>
+      </BottomSheet>
 
       <ConfirmationDrawer
         open={showDeleteConfirm}
@@ -1300,6 +1344,35 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         confirmText={t('common.delete')}
         isDangerous
       />
+
+      <BottomSheet
+        open={showShareSheet}
+        onClose={() => setShowShareSheet(false)}
+        ariaLabel={t('share.shareActive')}
+      >
+        <div className={s.shareSheetBody}>
+          <div className={s.cardLabel}>{t('share.shareActive')}</div>
+          <button
+            type="button"
+            className={clsx(s.shareSheetBtn, s.shareSheetBtnPrimary)}
+            onClick={() => {
+              setShowShareSheet(false)
+              void handleShare()
+            }}
+            disabled={shareLoading}
+          >
+            {shareCopied ? t('share.shareCopied') : t('share.copyLink')}
+          </button>
+          <button
+            type="button"
+            className={clsx(s.shareSheetBtn, s.shareSheetBtnDanger)}
+            onClick={() => void handleRevokeShare()}
+            disabled={shareLoading}
+          >
+            {t('share.shareRevoke')}
+          </button>
+        </div>
+      </BottomSheet>
 
       <ConfirmationDrawer
         open={showSonarrReaddConfirm}

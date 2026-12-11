@@ -1,7 +1,7 @@
 .container {
   --drawer-handle-height: 38px;
   position: fixed;
-  bottom: calc(58px + env(safe-area-inset-bottom, 0px) + var(--live-playback-height, 0px));
+  bottom: calc(52px + env(safe-area-inset-bottom, 0px) + var(--live-playback-height, 0px));
   left: 0;
   right: 0;
   margin: 0 auto;
@@ -162,7 +162,8 @@
 }
 
 .moreSheet {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: var(--space-sm);
   padding: var(--space-sm) var(--space-lg);
   border-top: 1px solid var(--border);
@@ -170,7 +171,6 @@
 }
 
 .moreBtn {
-  flex: 1;
   height: 40px;
   background: transparent;
   color: var(--ink-dim);

@@ -4,12 +4,13 @@ import type { ActivePlaybackSession } from '../types'
 
 const POLL_INTERVAL_MS = 15000
 
-export function useActivePlayback() {
+export function useActivePlayback(enabled = true) {
   const [session, setSession] = useState<ActivePlaybackSession | null>(null)
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
   const timerRef = useRef<number | null>(null)
 
   const fetchSession = useCallback(async () => {
+    if (!enabled) return
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
       return
     }
@@ -26,6 +27,10 @@ export function useActivePlayback() {
   }, [])
 
   useEffect(() => {
+    if (!enabled) {
+      setSession(null)
+      return
+    }
     fetchSession()
 
     const onVisibilityChange = () => {
@@ -41,7 +46,7 @@ export function useActivePlayback() {
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.clearInterval(interval)
     }
-  }, [fetchSession])
+  }, [enabled, fetchSession])
 
   const sessionKey = session ? `${session.source}:${session.player || ''}:${session.title_id}` : null
   const isDismissed = sessionKey !== null && dismissedKey === sessionKey

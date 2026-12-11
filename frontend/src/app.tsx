@@ -358,7 +358,7 @@ export function App() {
   ) : null
 
   const isDesktop = useIsDesktop()
-  const playback = useActivePlayback()
+  const playback = useActivePlayback(isAuthed)
   const [playbackDrawerOpen, setPlaybackDrawerOpen] = useState(false)
 
   const handleToggleFilterDrawer = useCallback(() => {

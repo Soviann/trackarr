@@ -69,6 +69,69 @@
   padding: 0;
 }
 
+.shareHeaderBtn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--ink);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 0;
+  z-index: 3;
+}
+
+.shareHeaderBtnActive {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.shareActiveDot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.shareSheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0 8px;
+}
+
+.shareSheetBtn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border);
+  background: var(--bg-elev2);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shareSheetBtnPrimary {
+  background: var(--accent);
+  color: var(--accent-fg, var(--bg));
+  border-color: transparent;
+}
+
+.shareSheetBtnDanger {
+  color: var(--status-crit);
+  border-color: color-mix(in srgb, var(--status-crit) 45%, transparent);
+}
+
 /* Identity zone — title + meta float over the cover image */
 .identity {
   padding: 0 var(--space-lg);
@@ -921,6 +984,10 @@
     border-color: var(--border-strong);
   }
 
+  .shareHeaderBtn {
+    display: none;
+  }
+
   .identity {
     margin-top: var(--space-md);
     padding: 0 var(--space-lg) var(--space-md);
@@ -1035,6 +1102,10 @@
   .backBtn:hover {
     background: var(--bg-elev2);
     border-color: var(--border-strong);
+  }
+
+  .shareHeaderBtn {
+    display: none;
   }
 
   /* Two-column layout grid: 300px sidebar, flexible right content column up to 1440px */
