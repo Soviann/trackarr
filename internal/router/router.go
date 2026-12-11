@@ -17,11 +17,16 @@ import (
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
 func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup) *chi.Mux {
+	return NewWithNotifier(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, shutdownWG, nil, nil)
+}
+
+func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Capture raw socket peer IP before RealIP overwrites RemoteAddr from X-Forwarded-For / X-Real-IP.
@@ -46,15 +51,28 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 	apiKeyReadRepo := repository.NewAPIKeyRepository(readDB)
 
 	// Services
-	vapidPub, vapidPriv, vapidSub, _ := service.EnsureVAPIDKeys(ctx, writeDB, settingRepo, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
-	var pushSvc service.PushNotifier
-	var realPushSvc *service.PushService
-	if vapidPub != "" && vapidPriv != "" {
-		realPushSvc = service.NewPushService(writeDB, settingRepo, vapidPub, vapidPriv, vapidSub)
-		pushSvc = realPushSvc
+	realPushSvc := sharedPush
+	var webPushBackend notifications.WebPushBackend
+	if realPushSvc != nil {
+		webPushBackend = realPushSvc
 	} else {
-		pushSvc = service.NewNoopNotifier()
+		vapidPub, vapidPriv, vapidSub, _ := service.EnsureVAPIDKeys(ctx, writeDB, settingRepo, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
+		if vapidPub != "" && vapidPriv != "" {
+			realPushSvc = service.NewPushService(writeDB, settingRepo, vapidPub, vapidPriv, vapidSub)
+			webPushBackend = realPushSvc
+		} else {
+			webPushBackend = service.NewNoopNotifier()
+		}
 	}
+
+	notifDispatcher := sharedDispatcher
+	if notifDispatcher == nil {
+		notifDispatcher = notifications.NewDispatcher(settingReadRepo, webPushBackend)
+		if bgSvc != nil {
+			bgSvc.SetPushNotifier(notifDispatcher)
+		}
+	}
+	var pushSvc service.PushNotifier = notifDispatcher
 
 	// Backfill service (optional — requires TMDB for full backfill)
 	var tmdbClient *matching.TMDBClient
@@ -103,13 +121,14 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 	backupSvc := service.NewBackupService(writeDB, titleRepo, seasonRepo, episodeRepo, eventRepo, taskRepo)
 	admin := handler.NewAdminHandler(ctx, writeDB, taskRepo, titleRepo, settingRepo, bgSvc, backupSvc)
 	admin.SetShutdownWG(shutdownWG)
+	admin.SetNotificationDispatcher(notifDispatcher)
 	arrSvc := service.NewArrService(cfg, settingRepo, titleRepo, writeDB)
 	titleSvc.SetArrService(arrSvc)
 	arr := handler.NewArrHandler(arrSvc, titleRepo, writeDB)
 	prowlarrSvc := service.NewProwlarrService(cfg, settingRepo, titleReadRepo, tmdbClient)
 	releasesHandler := handler.NewReleasesHandler(writeDB, prowlarrSvc, titleRepo, taskRepo)
 	covers := handler.NewCoverHandler(cfg.DataDir)
-	arrWebhookSvc := service.NewArrWebhookService(writeDB, titleRepo, settingRepo, realPushSvc)
+	arrWebhookSvc := service.NewArrWebhookService(writeDB, titleRepo, settingRepo, pushSvc)
 	webhooks := handler.NewWebhookHandler(jellyfinSvc, plexSvc, arrWebhookSvc, cfg.JellyfinWebhookSecret, cfg.PlexWebhookSecret, cfg.ArrWebhookSecret, cfg.WebhookSecret)
 	push := handler.NewPushHandler(pushSvc)
 	anilistAuth := handler.NewAniListAuthHandler(writeDB, settingRepo, cfg.AniListClientID)
@@ -223,6 +242,7 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 			r.Post("/admin/tasks/batch-delete", httputil.WrapHandler(admin.DeleteTasksBatch))
 			r.Get("/admin/notifications", httputil.WrapHandler(admin.GetNotificationPrefs))
 			r.Put("/admin/notifications", httputil.WrapHandler(admin.UpdateNotificationPrefs))
+			r.Post("/admin/notifications/test", httputil.WrapHandler(admin.TestNotificationChannel))
 			r.Get("/admin/arr", httputil.WrapHandler(admin.GetArrSettings))
 			r.Put("/admin/arr", httputil.WrapHandler(admin.UpdateArrSettings))
 			r.Post("/admin/arr/reconcile", httputil.WrapHandler(arr.ReconcileLibrary))

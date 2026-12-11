@@ -30,7 +30,8 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 
 ### 4. [Integrations & Webhooks](integrations.md)
 - Real-time scrobbling, rating sync, `ItemAdded` auto-addition, scheduled/manual unwatched media sync (movies & series), and manual watched-media catchup via **Jellyfin** & **Plex** (webhooks, API sync, template, deduplication, and CLI rating sync).
-- Downstream **Radarr & Sonarr** download webhooks (`POST /api/webhook/arr/{secret}`) with emerald availability badges and Web Push notifications.
+- Downstream **Radarr & Sonarr** download webhooks (`POST /api/webhook/arr/{secret}`) with emerald availability badges and multi-channel notifications.
+- Multi-channel notification router (**Web Push**, **ntfy**, **Generic JSON Webhook**, **Discord**, **Gotify**, **Telegram**) with FR/EN templates and per-channel tests.
 - **AniList** bidirectional sync (progress, scores, multi-part season chaining).
 - **Radarr & Sonarr** (*arr) integration, Arr Queue, and Prowlarr releases.
 - Configurable streaming watch providers (Netflix, Prime Video, Disney+, Apple TV+, Max, Canal+, Crunchyroll, Paramount+, ADN).

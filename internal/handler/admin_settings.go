@@ -17,6 +17,7 @@ import (
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/version"
 	"github.com/go-chi/chi/v5"
 )
@@ -77,6 +78,27 @@ type SystemSettingsResponse struct {
 	SagaChronologicalNextUp bool   `json:"saga_chronological_next_up"`
 	AutoOpenIMDbOnRate      bool   `json:"auto_open_imdb_on_rate"`
 	ICalGroupSameDay        bool   `json:"ical_group_same_day"`
+	NotifPublicURL          string `json:"notif_public_url"`
+	NotifNtfyEnabled        bool   `json:"notif_ntfy_enabled"`
+	NotifNtfyURL            string `json:"notif_ntfy_url"`
+	NotifNtfyTopic          string `json:"notif_ntfy_topic"`
+	NotifNtfyToken          string `json:"notif_ntfy_token"`
+	NotifNtfyConfigured     bool   `json:"notif_ntfy_configured"`
+	NotifWebhookEnabled     bool   `json:"notif_webhook_enabled"`
+	NotifWebhookURL         string `json:"notif_webhook_url"`
+	NotifWebhookSecret      string `json:"notif_webhook_secret"`
+	NotifWebhookConfigured  bool   `json:"notif_webhook_configured"`
+	NotifDiscordEnabled     bool   `json:"notif_discord_enabled"`
+	NotifDiscordWebhookURL  string `json:"notif_discord_webhook_url"`
+	NotifDiscordConfigured  bool   `json:"notif_discord_configured"`
+	NotifGotifyEnabled      bool   `json:"notif_gotify_enabled"`
+	NotifGotifyURL          string `json:"notif_gotify_url"`
+	NotifGotifyToken        string `json:"notif_gotify_token"`
+	NotifGotifyConfigured   bool   `json:"notif_gotify_configured"`
+	NotifTelegramEnabled    bool   `json:"notif_telegram_enabled"`
+	NotifTelegramBotToken   string `json:"notif_telegram_bot_token"`
+	NotifTelegramChatID     string `json:"notif_telegram_chat_id"`
+	NotifTelegramConfigured bool   `json:"notif_telegram_configured"`
 }
 
 func maskSecret(s string) string {
@@ -181,6 +203,27 @@ func (h *AdminSettingsHandler) GetSystemSettings(w http.ResponseWriter, r *http.
 		SagaChronologicalNextUp: get("saga_chronological_next_up") != "false",
 		AutoOpenIMDbOnRate:      get("auto_open_imdb_on_rate") == "true",
 		ICalGroupSameDay:        !strings.EqualFold(strings.TrimSpace(get(repository.SettingKeyICalGroupSameDay)), "false"),
+		NotifPublicURL:          get(repository.SettingKeyNotifPublicURL),
+		NotifNtfyEnabled:        get(repository.SettingKeyNotifNtfyEnabled) == "true",
+		NotifNtfyURL:            get(repository.SettingKeyNotifNtfyURL),
+		NotifNtfyTopic:          get(repository.SettingKeyNotifNtfyTopic),
+		NotifNtfyToken:          maskSecret(get(repository.SettingKeyNotifNtfyToken)),
+		NotifNtfyConfigured:     get(repository.SettingKeyNotifNtfyEnabled) == "true" && get(repository.SettingKeyNotifNtfyURL) != "" && get(repository.SettingKeyNotifNtfyTopic) != "",
+		NotifWebhookEnabled:     get(repository.SettingKeyNotifWebhookEnabled) == "true",
+		NotifWebhookURL:         get(repository.SettingKeyNotifWebhookURL),
+		NotifWebhookSecret:      maskSecret(get(repository.SettingKeyNotifWebhookSecret)),
+		NotifWebhookConfigured:  get(repository.SettingKeyNotifWebhookEnabled) == "true" && get(repository.SettingKeyNotifWebhookURL) != "",
+		NotifDiscordEnabled:     get(repository.SettingKeyNotifDiscordEnabled) == "true",
+		NotifDiscordWebhookURL:  maskSecret(get(repository.SettingKeyNotifDiscordWebhookURL)),
+		NotifDiscordConfigured:  get(repository.SettingKeyNotifDiscordEnabled) == "true" && get(repository.SettingKeyNotifDiscordWebhookURL) != "",
+		NotifGotifyEnabled:      get(repository.SettingKeyNotifGotifyEnabled) == "true",
+		NotifGotifyURL:          get(repository.SettingKeyNotifGotifyURL),
+		NotifGotifyToken:        maskSecret(get(repository.SettingKeyNotifGotifyToken)),
+		NotifGotifyConfigured:   get(repository.SettingKeyNotifGotifyEnabled) == "true" && get(repository.SettingKeyNotifGotifyURL) != "" && get(repository.SettingKeyNotifGotifyToken) != "",
+		NotifTelegramEnabled:    get(repository.SettingKeyNotifTelegramEnabled) == "true",
+		NotifTelegramBotToken:   maskSecret(get(repository.SettingKeyNotifTelegramBotToken)),
+		NotifTelegramChatID:     get(repository.SettingKeyNotifTelegramChatID),
+		NotifTelegramConfigured: get(repository.SettingKeyNotifTelegramEnabled) == "true" && get(repository.SettingKeyNotifTelegramBotToken) != "" && get(repository.SettingKeyNotifTelegramChatID) != "",
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
@@ -199,32 +242,69 @@ func (h *AdminSettingsHandler) UpdateSystemSettings(w http.ResponseWriter, r *ht
 	}
 
 	allowedKeys := map[string]bool{
-		"tmdb_api_key":                        true,
-		"tvdb_api_key":                        true,
-		"gemini_api_keys":                     true,
-		"anilist_client_id":                   true,
-		"anilist_client_secret":               true,
-		"jellyfin_webhook_secret":             true,
-		"jellyfin_url":                        true,
-		"jellyfin_api_key":                    true,
-		"jellyfin_user_id":                    true,
-		"plex_webhook_secret":                 true,
-		"arr_webhook_secret":                  true,
-		"webhook_secret":                      true,
-		"radarr_url":                          true,
-		"radarr_api_key":                      true,
-		"sonarr_url":                          true,
-		"sonarr_api_key":                      true,
-		"prowlarr_url":                        true,
-		"prowlarr_api_key":                    true,
-		"vapid_public_key":                    true,
-		"vapid_private_key":                   true,
-		"vapid_subject":                       true,
-		"metadata_language":                   true,
-		"enabled_watch_providers":             true,
-		"saga_chronological_next_up":          true,
-		"auto_open_imdb_on_rate":              true,
-		repository.SettingKeyICalGroupSameDay: true,
+		"tmdb_api_key":                              true,
+		"tvdb_api_key":                              true,
+		"gemini_api_keys":                           true,
+		"anilist_client_id":                         true,
+		"anilist_client_secret":                     true,
+		"jellyfin_webhook_secret":                   true,
+		"jellyfin_url":                              true,
+		"jellyfin_api_key":                          true,
+		"jellyfin_user_id":                          true,
+		"plex_webhook_secret":                       true,
+		"arr_webhook_secret":                        true,
+		"webhook_secret":                            true,
+		"radarr_url":                                true,
+		"radarr_api_key":                            true,
+		"sonarr_url":                                true,
+		"sonarr_api_key":                            true,
+		"prowlarr_url":                              true,
+		"prowlarr_api_key":                          true,
+		"vapid_public_key":                          true,
+		"vapid_private_key":                         true,
+		"vapid_subject":                             true,
+		"metadata_language":                         true,
+		"enabled_watch_providers":                   true,
+		"saga_chronological_next_up":                true,
+		"auto_open_imdb_on_rate":                    true,
+		repository.SettingKeyICalGroupSameDay:       true,
+		repository.SettingKeyNotifPublicURL:         true,
+		repository.SettingKeyNotifNtfyEnabled:       true,
+		repository.SettingKeyNotifNtfyURL:           true,
+		repository.SettingKeyNotifNtfyTopic:         true,
+		repository.SettingKeyNotifNtfyToken:         true,
+		repository.SettingKeyNotifWebhookEnabled:    true,
+		repository.SettingKeyNotifWebhookURL:        true,
+		repository.SettingKeyNotifWebhookSecret:     true,
+		repository.SettingKeyNotifDiscordEnabled:    true,
+		repository.SettingKeyNotifDiscordWebhookURL: true,
+		repository.SettingKeyNotifGotifyEnabled:     true,
+		repository.SettingKeyNotifGotifyURL:         true,
+		repository.SettingKeyNotifGotifyToken:       true,
+		repository.SettingKeyNotifTelegramEnabled:   true,
+		repository.SettingKeyNotifTelegramBotToken:  true,
+		repository.SettingKeyNotifTelegramChatID:    true,
+	}
+
+	urlValidatedKeys := map[string]bool{
+		repository.SettingKeyNotifPublicURL:         true,
+		repository.SettingKeyNotifNtfyURL:           true,
+		repository.SettingKeyNotifWebhookURL:        true,
+		repository.SettingKeyNotifDiscordWebhookURL: true,
+		repository.SettingKeyNotifGotifyURL:         true,
+	}
+
+	for k, v := range req {
+		if !urlValidatedKeys[k] || strings.HasPrefix(v, "••••") {
+			continue
+		}
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			continue
+		}
+		if _, err := notifications.ValidateChannelURL(trimmed); err != nil {
+			return httputil.BadRequest(fmt.Sprintf("Invalid URL for %s: %v", k, err))
+		}
 	}
 
 	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {

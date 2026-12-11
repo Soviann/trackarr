@@ -10,6 +10,7 @@ import (
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 type ArrWebhookService struct {
@@ -205,9 +206,10 @@ func (s *ArrWebhookService) processRadarrDownload(ctx context.Context, movie *mo
 		if name == "" {
 			name = movie.Title
 		}
-		body := fmt.Sprintf("« %s » est disponible au visionnage", name)
+		body := FormatMovieDownloaded(s.settings, name)
 		link := fmt.Sprintf("/title/%d", targetTitle.ID)
-		if pushErr := s.push.SendNotification(ctx, "Trackarr", body, link); pushErr != nil {
+		notifCtx := notifications.WithEvent(ctx, notifications.EventMediaDownloaded)
+		if pushErr := s.push.SendNotification(notifCtx, "Trackarr", body, link); pushErr != nil {
 			log.Printf("arr webhook: send notification error: %v", pushErr)
 		}
 	}
@@ -255,12 +257,13 @@ func (s *ArrWebhookService) processSonarrDownload(ctx context.Context, series *m
 		}
 		var body string
 		if len(episodes) == 1 {
-			body = fmt.Sprintf("« %s » S%02dE%02d est disponible", name, episodes[0].SeasonNumber, episodes[0].EpisodeNumber)
+			body = FormatEpisodeDownloaded(s.settings, name, episodes[0].SeasonNumber, episodes[0].EpisodeNumber)
 		} else {
-			body = fmt.Sprintf("« %s » (%d épisodes) sont disponibles", name, len(episodes))
+			body = FormatEpisodesDownloaded(s.settings, name, len(episodes))
 		}
 		link := fmt.Sprintf("/title/%d", targetTitle.ID)
-		if pushErr := s.push.SendNotification(ctx, "Trackarr", body, link); pushErr != nil {
+		notifCtx := notifications.WithEvent(ctx, notifications.EventMediaDownloaded)
+		if pushErr := s.push.SendNotification(notifCtx, "Trackarr", body, link); pushErr != nil {
 			log.Printf("arr webhook: send notification error: %v", pushErr)
 		}
 	}

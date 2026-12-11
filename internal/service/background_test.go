@@ -645,7 +645,7 @@ func TestBackgroundService_RefreshSeries_StatusChangeFiresPush(t *testing.T) {
 	require.Len(t, push.calls, 1, "exactly one series-ended push expected")
 	assert.Equal(t, "Trackarr", push.calls[0].Title)
 	assert.Contains(t, push.calls[0].Body, "Breaking Bad")
-	assert.Contains(t, push.calls[0].Body, "Series ended")
+	assert.Contains(t, push.calls[0].Body, "Série terminée")
 	assert.Equal(t, fmt.Sprintf("/title/%d", titleID), push.calls[0].URL)
 
 	got, err := titleRepo.GetByID(titleID)

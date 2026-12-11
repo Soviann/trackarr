@@ -6,6 +6,13 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Routeur de notifications multicanal & alertes localisées (`internal/service/notifications/`, `/admin/notifications`)** :
+  - Ajout de la diffusion parallèle (délai maximal de 5 s par canal, isolation des erreurs) vers **ntfy** (canal principal, authentification Bearer/Basic), **Webhook JSON générique** (compatible ponts WhatsApp, n8n, avec signature optionnelle `X-Trackarr-Signature` HMAC-SHA256), **Discord**, **Gotify** et **Telegram** en complément du Web Push.
+  - Validation des URL des canaux (schémas `http`/`https` uniquement, blocage des adresses de métadonnées cloud `169.254.169.254`, prise en charge des instances auto-hébergées locales) et masquage des secrets dans les paramètres système.
+  - Centralisation et traduction automatique FR/EN de tous les messages d'alerte backend selon `metadata_language` (téléchargement `*arr`, fin de série, rappel de note, tâche échouée, Trackarr Wrapped).
+  - Ajout d'une section repliable **Canaux externes** dans **Admin ➔ Notifications** avec interrupteur d'activation et bouton **Tester** par canal (`POST /api/admin/notifications/test`).
+
 ## [v1.37.1] — 2026-12-08
 
 ### Corrigé

@@ -73,7 +73,7 @@ describe('Admin Dashboard Page', () => {
     expect(screen.getByText('Arr Stack')).not.toBeNull()
     expect(screen.getByText('Radarr / Sonarr / Prowlarr')).not.toBeNull()
     expect(screen.getByText('AniList Synchronization')).not.toBeNull()
-    expect(screen.getByText('Web Push Notifications')).not.toBeNull()
+    expect(screen.getByText('Notifications & Channels')).not.toBeNull()
 
     // Section 3
     expect(screen.getByText('Security & Maintenance')).not.toBeNull()

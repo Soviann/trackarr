@@ -14,6 +14,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 var (
@@ -408,7 +409,8 @@ func (s *LibraryService) SendRatingPrompt(ctx context.Context, p *RatingPrompt) 
 	if p == nil || s.push == nil {
 		return
 	}
-	if err := s.push.SendNotification(ctx, "Trackarr", p.Message, fmt.Sprintf("/title/%d", p.TitleID)); err != nil {
+	notifCtx := notifications.WithEvent(ctx, notifications.EventRatingPrompt)
+	if err := s.push.SendNotification(notifCtx, "Trackarr", p.Message, fmt.Sprintf("/title/%d", p.TitleID)); err != nil {
 		log.Printf("rating prompt push failed: %v", err)
 	}
 }
@@ -431,7 +433,7 @@ func (s *LibraryService) buildRatingPrompt(db database.DBTX, title *model.Title)
 		}
 		return &RatingPrompt{
 			TitleID: title.ID,
-			Message: fmt.Sprintf("Rate %s? You just watched this movie", title.PrimaryName()),
+			Message: FormatRatingPromptMovie(settings, title.PrimaryName()),
 		}
 	}
 
@@ -449,7 +451,7 @@ func (s *LibraryService) buildRatingPrompt(db database.DBTX, title *model.Title)
 		if allWatched {
 			return &RatingPrompt{
 				TitleID: title.ID,
-				Message: fmt.Sprintf("Rate %s? You finished season %d", title.PrimaryName(), season.SeasonNumber),
+				Message: FormatRatingPromptSeason(settings, title.PrimaryName(), season.SeasonNumber),
 			}
 		}
 	}

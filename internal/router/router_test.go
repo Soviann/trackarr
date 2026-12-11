@@ -775,3 +775,51 @@ func TestTrustedProxyAuth_EndToEnd(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, rr.Code, "%s %s", ep.method, ep.path)
 	}
 }
+
+func TestNotificationsTestRoute_AuthAndDispatch(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	t.Cleanup(func() { database.SetInvalidator(nil) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+	mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+	// 1. Unauthenticated request returns 401
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/api/admin/notifications/test", strings.NewReader(`{"channel":"ntfy"}`))
+	rrUnauth := httptest.NewRecorder()
+	mux.ServeHTTP(rrUnauth, reqUnauth)
+	assert.Equal(t, http.StatusUnauthorized, rrUnauth.Code)
+
+	// 2. API key alone is rejected on JWT-only admin route (401)
+	apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+	_, apiToken, err := apiKeySvc.CreateKey(ctx, "Script Key", []string{model.ScopeLibraryWrite})
+	require.NoError(t, err)
+	reqAPI := httptest.NewRequest(http.MethodPost, "/api/admin/notifications/test", strings.NewReader(`{"channel":"ntfy"}`))
+	reqAPI.Header.Set("X-Api-Key", apiToken)
+	rrAPI := httptest.NewRecorder()
+	mux.ServeHTTP(rrAPI, reqAPI)
+	assert.Equal(t, http.StatusUnauthorized, rrAPI.Code)
+
+	// 3. Valid JWT session reaches handler (returns 200 ok=false when unconfigured, 200 ok=true with httptest target)
+	token := signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(time.Hour))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	reqAuth := httptest.NewRequest(http.MethodPost, "/api/admin/notifications/test", strings.NewReader(`{
+		"channel": "ntfy",
+		"notif_ntfy_url": "`+srv.URL+`",
+		"notif_ntfy_topic": "router-test"
+	}`))
+	reqAuth.AddCookie(&http.Cookie{Name: "token", Value: token})
+	rrAuth := httptest.NewRecorder()
+	mux.ServeHTTP(rrAuth, reqAuth)
+	require.Equal(t, http.StatusOK, rrAuth.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.NewDecoder(rrAuth.Body).Decode(&resp))
+	assert.Equal(t, true, resp["ok"])
+}

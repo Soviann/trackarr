@@ -13,6 +13,7 @@ import (
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -297,4 +298,61 @@ func TestAdminHandler_ExportTrakt(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Equal(t, "application/json; charset=utf-8", rr.Header().Get("Content-Type"))
 	assert.Contains(t, rr.Header().Get("Content-Disposition"), "attachment; filename=\"trackarr-trakt-sync-")
+}
+
+func TestAdminHandler_TestNotificationChannel(t *testing.T) {
+	db, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	t.Cleanup(func() { db.Close() })
+
+	taskRepo := repository.NewTaskRepository(db)
+	titleRepo := repository.NewTitleRepository(db)
+	settingRepo := repository.NewSettingRepository(db)
+	h := handler.NewAdminHandler(context.Background(), db, taskRepo, titleRepo, settingRepo, nil, nil)
+
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	dispatcher := notifications.NewDispatcher(settingRepo, nil, notifications.WithHTTPClient(srv.Client()))
+	h.SetNotificationDispatcher(dispatcher)
+
+	// 1. Nominal test using form override
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/notifications/test", strings.NewReader(`{
+		"channel": "ntfy",
+		"notif_ntfy_url": "`+srv.URL+`",
+		"notif_ntfy_topic": "trackarr-test"
+	}`))
+	rr := httptest.NewRecorder()
+	httputil.WrapHandler(h.TestNotificationChannel)(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var okResp map[string]any
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&okResp))
+	assert.Equal(t, true, okResp["ok"])
+	assert.Equal(t, "/trackarr-test", gotPath)
+
+	// 2. Unconfigured channel returns ok=false
+	reqUnconf := httptest.NewRequest(http.MethodPost, "/api/admin/notifications/test", strings.NewReader(`{"channel":"gotify"}`))
+	rrUnconf := httptest.NewRecorder()
+	httputil.WrapHandler(h.TestNotificationChannel)(rrUnconf, reqUnconf)
+	require.Equal(t, http.StatusOK, rrUnconf.Code)
+	var unconfResp map[string]any
+	require.NoError(t, json.NewDecoder(rrUnconf.Body).Decode(&unconfResp))
+	assert.Equal(t, false, unconfResp["ok"])
+
+	// 3. Unknown channel and metadata IP return 400
+	for _, body := range []string{
+		`{"channel":"carrier_pigeon"}`,
+		`{"channel":"webhook","notif_webhook_url":"http://169.254.169.254/latest"}`,
+	} {
+		reqBad := httptest.NewRequest(http.MethodPost, "/api/admin/notifications/test", strings.NewReader(body))
+		rrBad := httptest.NewRecorder()
+		httputil.WrapHandler(h.TestNotificationChannel)(rrBad, reqBad)
+		assert.Equal(t, http.StatusBadRequest, rrBad.Code)
+	}
 }

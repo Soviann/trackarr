@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,23 +17,30 @@ import (
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 const deleteTasksBatchMaxIDs = 1000
 
 type AdminHandler struct {
-	serverCtx  context.Context // lifecycle ctx — cancelled on SIGTERM so fire-and-forget goroutines stop at shutdown
-	writeDB    *sql.DB
-	tasks      *repository.TaskRepository
-	titles     *repository.TitleRepository
-	settings   *repository.SettingRepository
-	bgSvc      *service.BackgroundService
-	backupSvc  *service.BackupService
-	shutdownWG *sync.WaitGroup // optional — joined on shutdown so RefreshAll goroutine can finish
+	serverCtx       context.Context // lifecycle ctx — cancelled on SIGTERM so fire-and-forget goroutines stop at shutdown
+	writeDB         *sql.DB
+	tasks           *repository.TaskRepository
+	titles          *repository.TitleRepository
+	settings        *repository.SettingRepository
+	bgSvc           *service.BackgroundService
+	backupSvc       *service.BackupService
+	notifDispatcher *notifications.Dispatcher
+	shutdownWG      *sync.WaitGroup // optional — joined on shutdown so RefreshAll goroutine can finish
 }
 
 func NewAdminHandler(serverCtx context.Context, writeDB *sql.DB, tasks *repository.TaskRepository, titles *repository.TitleRepository, settings *repository.SettingRepository, bgSvc *service.BackgroundService, backupSvc *service.BackupService) *AdminHandler {
 	return &AdminHandler{serverCtx: serverCtx, writeDB: writeDB, tasks: tasks, titles: titles, settings: settings, bgSvc: bgSvc, backupSvc: backupSvc}
+}
+
+// SetNotificationDispatcher wires the multi-channel notification dispatcher for test dispatches.
+func (h *AdminHandler) SetNotificationDispatcher(d *notifications.Dispatcher) {
+	h.notifDispatcher = d
 }
 
 // SetShutdownWG registers a WaitGroup that RefreshAll goroutines increment on
@@ -179,6 +188,58 @@ func (h *AdminHandler) UpdateNotificationPrefs(w http.ResponseWriter, r *http.Re
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// TestNotificationChannel dispatches a single test alert to a specific channel.
+func (h *AdminHandler) TestNotificationChannel(w http.ResponseWriter, r *http.Request) error {
+	if h.notifDispatcher == nil {
+		return httputil.InternalError("notification dispatcher not configured", nil)
+	}
+
+	var req struct {
+		Channel string `json:"channel"`
+		notifications.ChannelOverride
+	}
+	if err := httputil.ReadJSON(r, &req, 16*1024); err != nil {
+		return httputil.BadRequest("Invalid JSON")
+	}
+
+	channel := strings.ToLower(strings.TrimSpace(req.Channel))
+	if channel == "" {
+		return httputil.BadRequest("channel is required")
+	}
+
+	channelLabels := map[string]string{
+		notifications.ChannelWebPush:  "Web Push",
+		notifications.ChannelNtfy:     "ntfy",
+		notifications.ChannelWebhook:  "Webhook",
+		notifications.ChannelDiscord:  "Discord",
+		notifications.ChannelGotify:   "Gotify",
+		notifications.ChannelTelegram: "Telegram",
+	}
+	label, ok := channelLabels[channel]
+	if !ok {
+		return httputil.BadRequest(fmt.Sprintf("Unknown notification channel: %q", req.Channel))
+	}
+
+	title, body := service.FormatTestNotification(h.settings, label)
+	err := h.notifDispatcher.TestChannel(r.Context(), channel, &req.ChannelOverride, title, body, "/admin/notifications")
+	if err != nil {
+		if errors.Is(err, notifications.ErrInvalidChannel) || errors.Is(err, notifications.ErrInvalidURL) {
+			return httputil.BadRequest(err.Error())
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+		})
+		return nil
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": body,
+	})
 	return nil
 }
 

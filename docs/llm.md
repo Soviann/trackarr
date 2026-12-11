@@ -107,7 +107,7 @@
     - `FranchiseRelationsSection`: replaces redirect to `/admin/validate` with 1-tap `+ À voir` button (creates title as `plan_to_watch` with universal `UndoSnackbar` cancellation) and `Arr` push action (opens `ArrPushSheet` directly).
     - Arr Webhooks (`POST /api/webhook/arr/{secret}`): ingests Radarr & Sonarr `On Download` / `On Upgrade` events (persisting `downloaded_at`) and deletion events (`MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`, clearing `downloaded_at` and Arr IDs).
     - Media Availability Badges: emerald `Disponible` / `Available` badge displayed on `NextEpisodeHero` and `EpisodeRow` checkmark when `downloaded_at` is set.
-    - Configurable Push Notification: optional `notif_media_downloaded` toggle in **Admin ➔ Notifications** dispatches Web Push alerts upon Arr download completion.
+    - Configurable Push Notification: optional `notif_media_downloaded` toggle in **Admin ➔ Notifications** dispatches localized alerts across Web Push and enabled external channels upon Arr download completion.
 23. **Search Deduplication & Semantic Card Links (Lot 5 / Roadmap Q4 2026)**:
     - Client-side deduplication of external discovery results (TMDB & AniList) that already exist in `useTitleStore` or local database to prevent visual clutter between local and external search sections.
     - Header notice badge (`X already in library`) or friendly info message when all external discovery hits are present in collection.
@@ -198,7 +198,7 @@
 - `api_keys`: Machine-to-machine authentication tokens (`id`, `name`, `key_hash`, `key_prefix`, `scopes`, `created_at`, `last_used_at`, `revoked_at`, migration 049).
 - `title_names_fts` & `title_names_trigram_fts`: FTS5 full-text search index tables on `title_names.name` (`unicode61 remove_diacritics 2` for prefix search, and `tokenize='trigram'` for fuzzy typo and substring matching, migration 051).
 - `jellyfin_exclusions`: Ignored Jellyfin `external_source_id` entries (`id`, `external_source_id`, `title_name`, `title_type`, `tmdb_id`, `imdb_id`, `created_at`, migration 054) skipped during Jellyfin unwatched sync and inbound webhooks.
-- `settings`: Key-value config store (`admin_username`, `admin_password_hash`, `admin_recovery_key_hash`, `auth_mode`, `jwt_secret`, `tmdb_api_key`, `tvdb_api_key`, `gemini_api_keys`, `anilist_client_id`, `anilist_client_secret`, `anilist_token`, `anilist_token_invalid`, `radarr_url`, `radarr_api_key`, `sonarr_url`, `sonarr_api_key`, `prowlarr_url`, `prowlarr_api_key`, `jellyfin_url`, `jellyfin_api_key`, `jellyfin_user_id`, `jellyfin_webhook_secret`, `plex_webhook_secret`, `arr_webhook_secret`, `webhook_secret`, `vapid_public_key`, `vapid_private_key`, `vapid_subject`, `push_subscription`, `notif_media_downloaded`, `metadata_language`, `enabled_watch_providers`, `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`, `calendar_token`, `refresh_job_progress`, notification preferences). Sessions use signed JWT in HTTP cookies.
+- `settings`: Key-value config store (`admin_username`, `admin_password_hash`, `admin_recovery_key_hash`, `auth_mode`, `jwt_secret`, `tmdb_api_key`, `tvdb_api_key`, `gemini_api_keys`, `anilist_client_id`, `anilist_client_secret`, `anilist_token`, `anilist_token_invalid`, `radarr_url`, `radarr_api_key`, `sonarr_url`, `sonarr_api_key`, `prowlarr_url`, `prowlarr_api_key`, `jellyfin_url`, `jellyfin_api_key`, `jellyfin_user_id`, `jellyfin_webhook_secret`, `plex_webhook_secret`, `arr_webhook_secret`, `webhook_secret`, `vapid_public_key`, `vapid_private_key`, `vapid_subject`, `push_subscription`, `notif_public_url`, `notif_ntfy_*`, `notif_webhook_*`, `notif_discord_*`, `notif_gotify_*`, `notif_telegram_*`, `notif_media_downloaded`, `metadata_language`, `enabled_watch_providers`, `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`, `calendar_token`, `refresh_job_progress`, notification preferences). Sessions use signed JWT in HTTP cookies.
 
 ---
 
@@ -267,7 +267,8 @@
 - `POST /api/admin/tasks/{id}/retry` : Retry a dead task.
 - `DELETE /api/admin/tasks/{id}` : Delete individual task.
 - `POST /api/admin/tasks/batch-delete` : Bulk delete tasks.
-- `GET /api/admin/notifications` & `PUT /api/admin/notifications` : Web Push notification preferences.
+- `GET /api/admin/notifications` & `PUT /api/admin/notifications` : Notification trigger preferences.
+- `POST /api/admin/notifications/test` : Dispatch a localized test notification to a single channel (`webpush`, `ntfy`, `webhook`, `discord`, `gotify`, `telegram`) with optional unsaved form overrides.
 - `GET /api/admin/arr` & `PUT /api/admin/arr` : Radarr & Sonarr configuration.
 - `POST /api/admin/arr/reconcile` : Enqueue Radarr/Sonarr library & episode availability reconciliation.
 - `POST /api/admin/system-settings/test/jellyfin` : Test Jellyfin API connection.

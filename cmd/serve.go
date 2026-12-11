@@ -21,6 +21,7 @@ import (
 	"github.com/Soviann/trackarr/internal/router"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/version"
 )
 
@@ -96,12 +97,17 @@ func Serve(distFS embed.FS) error {
 		log.Printf("warning: TVDB_API_KEY not set, TVDB enrichment disabled")
 	}
 
-	var pushSvc service.PushNotifier
-	if cfg.VAPIDPublicKey != "" && cfg.VAPIDPrivateKey != "" {
-		pushSvc = service.NewPushService(writeDB, settingRepo, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
+	vapidPub, vapidPriv, vapidSub, _ := service.EnsureVAPIDKeys(ctx, writeDB, settingRepo, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
+	var realPushSvc *service.PushService
+	var webPushBackend notifications.WebPushBackend
+	if vapidPub != "" && vapidPriv != "" {
+		realPushSvc = service.NewPushService(writeDB, settingRepo, vapidPub, vapidPriv, vapidSub)
+		webPushBackend = realPushSvc
 	} else {
-		pushSvc = service.NewNoopNotifier()
+		webPushBackend = service.NewNoopNotifier()
 	}
+	notifDispatcher := notifications.NewDispatcher(repository.NewSettingRepository(readDB), webPushBackend)
+	var pushSvc service.PushNotifier = notifDispatcher
 
 	titleSvc := service.NewTitleService(writeDB, titleRepo, taskRepo, pipeline)
 
@@ -147,7 +153,7 @@ func Serve(distFS embed.FS) error {
 		scheduler.Start(ctx, 24*time.Hour)
 	}
 
-	r := router.New(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG)
+	r := router.NewWithNotifier(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher)
 
 	// Task queue worker
 	worker := service.NewTaskQueueWorker(taskRepo, titleRepo, pipeline, tmdbClient, anilistClient, pushSvc, settingRepo, cfg.DataDir, titleSvc, writeDB)

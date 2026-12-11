@@ -95,6 +95,7 @@
 | `TitleService` | `internal/service/title.go` | Title CRUD, matching orchestration, rematching, merges | `docs/dev/matching-pipeline.md` |
 | `Pipeline` | `internal/service/matching/pipeline.go` | Multi-source media matching pipeline with AI candidate disambiguation/verification and TMDB person/TV external IDs client (`tmdb_person.go`) | `docs/dev/matching-pipeline.md` |
 | `LibraryService` | `internal/service/library.go` | User scrobbles, auto-completion, rating prompts, notifications, manual rewatches, watch-event editing, deletion & undo restore | `docs/dev/database-model.md` |
+| `notifications.Dispatcher` | `internal/service/notifications/` | Concurrent multi-channel notification router (Web Push, ntfy, Generic JSON Webhook with HMAC-SHA256, Discord, Gotify, Telegram) with 5s timeout, URL/redirect SSRF validation, and FR/EN templates (`internal/service/notif_i18n.go`) | `docs/integrations.md` |
 | `PlaybackHubService` | `internal/service/playback_hub.go` | In-memory singleton managing active media playback sessions with thread-safe RWMutex and 4h TTL | `docs/patterns.md` |
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
 | `JellyfinSyncService` | `internal/service/jellyfin_sync.go` | Outbound rating synchronization (with direct `external_source_id`/`AnyProviderIdEquals` resolution and short-TTL cache), scheduled/manual inbound unwatched movie & series sync, and manual idempotent watched-media catchup via Jellyfin REST API | `docs/integrations.md` |
@@ -194,8 +195,9 @@
 | POST | `/api/admin/tasks/{id}/retry` | `admin.RetryTask` | Retry failed task |
 | DELETE | `/api/admin/tasks/{id}` | `admin.DeleteTask` | Delete individual task |
 | POST | `/api/admin/tasks/batch-delete` | `admin.DeleteTasksBatch` | Bulk delete tasks |
-| GET | `/api/admin/notifications` | `admin.GetNotificationPrefs` | Web Push notification preferences |
-| PUT | `/api/admin/notifications` | `admin.UpdateNotificationPrefs` | Update Web Push notification preferences |
+| GET | `/api/admin/notifications` | `admin.GetNotificationPrefs` | Notification trigger preferences |
+| PUT | `/api/admin/notifications` | `admin.UpdateNotificationPrefs` | Update notification trigger preferences |
+| POST | `/api/admin/notifications/test` | `admin.TestNotificationChannel` | Send a localized test alert to a single notification channel (`webpush`, `ntfy`, `webhook`, `discord`, `gotify`, `telegram`) |
 | GET | `/api/admin/arr` | `admin.GetArrSettings` | Radarr & Sonarr configuration |
 | PUT | `/api/admin/arr` | `admin.UpdateArrSettings` | Update Radarr & Sonarr configuration |
 | POST | `/api/admin/arr/reconcile` | `arr.ReconcileLibrary` | Enqueue Radarr/Sonarr library & episode availability reconciliation |
@@ -365,7 +367,7 @@
 | `/admin/auth` | `AdminAuth` | `pages/AdminAuth.tsx` | Authentication & Security (840px): Access mode (hybrid/local/Google OAuth), local credentials, emergency recovery key, trusted-proxy status notice, API Keys management, and sticky AdminHeader |
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
 | `/admin/tasks` | `AdminTasks` | `pages/AdminTasks.tsx` | Background task queue & diagnostics: widescreen scannable layout (1200px), sticky AdminHeader, and centered floating batch action bar |
-| `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Web Push Notifications: VAPID key generation and admin contact subject, automatic configuration status, and notification triggers (rating reminder, failed task, series ended) |
+| `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |
 | `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched media sync (movies & series), manual watched-media catchup with mandatory dry-run preview `BottomSheet`, *Ignored Jellyfin Titles* exclusions management (`GET`/`DELETE /api/admin/jellyfin/exclusions`), and setup guides |
 | `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, live token refresh, disconnect confirmation modal, and sticky AdminHeader |
 | `/admin/season-audit` | `AdminSeasonAudit` | `pages/AdminSeasonAudit.tsx` | Generalized duplicate & season audit: movie/series & match-status badges, responsive visual diff connectors (1200px), direct duplicate merge vs split-season modal drawer, and sticky AdminHeader |

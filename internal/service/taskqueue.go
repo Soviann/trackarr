@@ -17,6 +17,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 // Task payloads
@@ -682,10 +683,11 @@ func (w *TaskQueueWorker) notifyDeadTask(ctx context.Context, task model.Task, l
 		titleName = ep.TitleName
 	}
 
+	notifCtx := notifications.WithEvent(ctx, notifications.EventDeadTask)
 	if err := w.push.SendNotification(
-		ctx,
+		notifCtx,
 		"Trackarr",
-		fmt.Sprintf("Task failed — Unable to process: %s", titleName),
+		FormatDeadTask(w.settings, titleName),
 		"/admin/tasks",
 	); err != nil {
 		logger.Error("dead-task push failed", "err", err)

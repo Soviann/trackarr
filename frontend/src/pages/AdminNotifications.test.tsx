@@ -175,4 +175,106 @@ describe('AdminNotifications Page', () => {
       expect(screen.getByText('Network connection failed')).toBeTruthy()
     })
   })
+
+  it('expands External Channels in priority order, toggles ntfy, and sends per-channel test', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === '/admin/notifications') return mockNotifPrefs
+      if (url === '/admin/system-settings' && !opts?.method) {
+        return {
+          ...mockSysSettings,
+          notif_ntfy_enabled: false,
+          notif_ntfy_url: 'http://192.168.1.50:8085',
+          notif_ntfy_topic: 'trackarr',
+          notif_ntfy_token: '••••••••9999',
+        }
+      }
+      if (url === '/admin/notifications/test') {
+        return { ok: true, message: 'Test notification (ntfy) succeeded!' }
+      }
+      return {}
+    })
+
+    render(<AdminNotifications />)
+
+    const collapseBtn = await screen.findByRole('button', { name: /External Channels/i })
+    expect(collapseBtn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(collapseBtn)
+    expect(collapseBtn.getAttribute('aria-expanded')).toBe('true')
+
+    // Priority order: ntfy first (with Primary badge), then Generic JSON Webhook, Discord, Gotify, Telegram
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(headings).toEqual(['ntfy', 'Generic JSON Webhook', 'Discord', 'Gotify', 'Telegram'])
+    expect(screen.getByText('Primary')).toBeTruthy()
+
+    // Toggle ntfy switch
+    const ntfySwitch = screen.getByRole('switch', { name: 'ntfy' })
+    fireEvent.click(ntfySwitch)
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ notif_ntfy_enabled: 'true' }),
+      })
+    })
+
+    // Click Send Test on ntfy
+    const ntfyTestBtn = screen.getByRole('button', { name: 'Send Test ntfy' })
+    fireEvent.click(ntfyTestBtn)
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/notifications/test', expect.objectContaining({
+        method: 'POST',
+      }))
+      expect(screen.getByText(/Test notification \(ntfy\) succeeded!/)).toBeTruthy()
+    })
+  })
+
+  it('persists modified external channel fields on Save Settings and displays test error feedback', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === '/admin/notifications') return mockNotifPrefs
+      if (url === '/admin/system-settings' && !opts?.method) {
+        return {
+          ...mockSysSettings,
+          notif_ntfy_enabled: true,
+          notif_ntfy_url: 'http://192.168.1.50:8085',
+          notif_ntfy_topic: 'trackarr',
+          notif_ntfy_token: '••••••••9999',
+        }
+      }
+      if (url === '/admin/notifications/test') {
+        const body = JSON.parse(String(opts?.body || '{}')) as { channel?: string }
+        if (body.channel === 'webpush') {
+          return { ok: true, message: 'Test notification (Web Push) succeeded!' }
+        }
+        return { ok: false, error: 'ntfy: HTTP 403' }
+      }
+      return {}
+    })
+
+    render(<AdminNotifications />)
+
+    // Test Web Push Send Test
+    const webpushTestBtn = await screen.findByRole('button', { name: 'Send Test Web Push' })
+    fireEvent.click(webpushTestBtn)
+    await waitFor(() => {
+      expect(screen.getByText(/Test notification \(Web Push\) succeeded!/)).toBeTruthy()
+    })
+
+    // Expand External Channels and check failure feedback on ntfy test
+    fireEvent.click(screen.getByRole('button', { name: /External Channels/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send Test ntfy' }))
+    await waitFor(() => {
+      expect(screen.getByText(/ntfy: HTTP 403/)).toBeTruthy()
+    })
+
+    // Modify ntfy topic and save settings -> payload must include external channel fields
+    const topicInput = screen.getByDisplayValue('trackarr')
+    fireEvent.input(topicInput, { target: { value: 'movies-alerts' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }))
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/system-settings', {
+        method: 'PUT',
+        body: expect.stringContaining('"notif_ntfy_topic":"movies-alerts"'),
+      })
+    })
+  })
 })

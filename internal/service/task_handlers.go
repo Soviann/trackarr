@@ -12,6 +12,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 func (w *TaskQueueWorker) handleRefresh(ctx context.Context, task model.Task, logger *slog.Logger) error {
@@ -242,12 +243,12 @@ func (w *TaskQueueWorker) handleGenerateWrapped(ctx context.Context, task model.
 	}
 	logger.Info("wrapped retrospective snapshot saved successfully", "year", payload.Year)
 
-	// 4. Send Web Push notification if enabled
+	// 4. Send push/external notification if enabled
 	if w.push != nil && IsNotificationEnabled(w.settings, NotifWrappedReady) {
-		title := "Trackarr Wrapped"
-		body := fmt.Sprintf("✨ Votre Trackarr Wrapped %d est prêt ! Découvrez votre rétrospective de l'année.", payload.Year)
+		title, body := FormatWrappedReady(w.settings, payload.Year)
 		link := fmt.Sprintf("/wrapped?year=%d", payload.Year)
-		if pushErr := w.push.SendNotification(ctx, title, body, link); pushErr != nil {
+		notifCtx := notifications.WithEvent(ctx, notifications.EventWrappedReady)
+		if pushErr := w.push.SendNotification(notifCtx, title, body, link); pushErr != nil {
 			logger.Warn("send wrapped push notification failed", "err", pushErr)
 		}
 	}

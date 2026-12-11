@@ -31,6 +31,11 @@ interface SystemSettings {
   sonarr_configured: boolean
   prowlarr_configured: boolean
   vapid_configured: boolean
+  notif_ntfy_configured?: boolean
+  notif_webhook_configured?: boolean
+  notif_discord_configured?: boolean
+  notif_gotify_configured?: boolean
+  notif_telegram_configured?: boolean
 }
 
 interface BackupSummaryResult {
@@ -194,6 +199,15 @@ export function Admin({ path }: { path?: string }) {
   const arrStatusClass = sysSettings && (sysSettings.radarr_configured || sysSettings.sonarr_configured)
     ? s.active
     : ''
+
+  const anyNotifConfigured = Boolean(
+    sysSettings?.vapid_configured ||
+    sysSettings?.notif_ntfy_configured ||
+    sysSettings?.notif_webhook_configured ||
+    sysSettings?.notif_discord_configured ||
+    sysSettings?.notif_gotify_configured ||
+    sysSettings?.notif_telegram_configured
+  )
 
   return (
     <div className={s.page}>
@@ -406,8 +420,8 @@ export function Admin({ path }: { path?: string }) {
             <div className={s.cardContent}>
               <div className={s.cardTop}>
                 <span className={s.cardLabel}>{t('admin.notifications')}</span>
-                <span className={`${s.badgeStatus} ${sysSettings?.vapid_configured ? s.active : ''}`}>
-                  {sysSettings?.vapid_configured ? t('admin.enabled') : t('common.optional')}
+                <span className={`${s.badgeStatus} ${anyNotifConfigured ? s.active : ''}`}>
+                  {anyNotifConfigured ? t('admin.enabled') : t('common.optional')}
                 </span>
               </div>
               <span className={s.cardDesc}>{t('admin.notificationsDesc')}</span>

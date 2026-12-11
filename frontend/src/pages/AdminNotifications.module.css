@@ -87,6 +87,7 @@
 .sectionTitleRow {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 2px;
 }
@@ -163,6 +164,8 @@
   padding: 2px 6px;
   border-radius: 999px;
   text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .statusOk {
@@ -279,4 +282,146 @@
 
 .toggleOff .toggleKnob {
   left: 3px;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.collapseTrigger {
+  width: 100%;
+  padding: var(--space-md) var(--space-lg);
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: var(--bg-surface);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-md);
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.collapseTriggerOpen {
+  border-bottom-color: var(--border);
+}
+
+.chevron {
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-dim);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.fieldHint {
+  font-size: 11px;
+  color: var(--ink-dim);
+  line-height: 1.4;
+}
+
+.channelsStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.channelCard {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.channelCardPrimary {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.channelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+
+.channelTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.channelTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.channelTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.primaryBadge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.channelControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-shrink: 0;
+}
+
+.channelFields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.channelFieldsGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-sm);
+}
+
+@media (max-width: 600px) {
+  .channelFieldsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.testResultOk {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--status-ok);
+}
+
+.testResultErr {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--status-crit);
 }

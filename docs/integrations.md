@@ -156,7 +156,7 @@ Manage your media library and track availability:
 - **Available Badge**: When a media file finishes downloading/importing, Trackarr updates `downloaded_at` on movies and individual episodes. The **Next Episode Hero** and **Episode Rows** display an emerald **Disponible** / **Available** badge.
 - **Deletion Events**: `MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, and `SeriesDelete` webhooks clear `downloaded_at` (and `radarr_id` / `sonarr_id` on full item deletion) to keep availability indicators accurate.
 - **Manual Reconciliation**: Trigger `POST /api/admin/arr/reconcile` (`TaskTypeArrReconcile`) from `/admin/arr` to synchronize Radarr/Sonarr availability state on demand.
-- **Push Alerts**: If enabled in **Admin ➔ Notifications**, a Web Push alert is dispatched immediately when media is ready to watch.
+- **Push Alerts**: If enabled in **Admin ➔ Notifications**, an alert is dispatched immediately across Web Push and any enabled external channels when media is ready to watch.
 
 ### Deletion & Import List Exclusions (Dropped Series):
 - **Sonarr Deletion on Drop**: When marking a series as *Dropped* in the edit sheet, an optional checkbox allows deleting the series from Sonarr.
@@ -181,3 +181,18 @@ Trackarr displays streaming badges directly on movie and series detail sheets, i
 - **Supported Providers**: Netflix, Amazon Prime Video, Disney+, Apple TV+, Max, Canal+, Crunchyroll, Paramount+, and Animation Digital Network (ADN).
 - **Configuration**: Navigate to **Admin Dashboard ➔ System Settings (`/admin/settings`) ➔ Streaming Platforms** to select your active subscriptions using the stylized multi-select dropdown (with bulk select/deselect actions and platform badge counter).
 - **Automated Updates**: Availability is automatically queried and refreshed via TMDB Watch Providers during routine metadata synchronization passes.
+
+---
+
+## 5. Multi-Channel Notification Router
+
+Trackarr sends localized alerts (French or English, following `metadata_language`) in parallel across Web Push and optional external channels configured under **Admin ➔ Notifications (`/admin/notifications`)**:
+
+- **Web Push (VAPID)**: Browser and PWA push notifications with automatic key generation.
+- **ntfy** (primary): Sends `POST <server>/<topic>` with `Title`, `Click` (when `notif_public_url` is set), `Tags`, and optional Bearer token or Basic (`user:password`) authentication. Self-hosted LAN and localhost servers are supported.
+- **Generic JSON Webhook**: Sends `{event, title, body, url, timestamp}` JSON payloads (compatible with WhatsApp bridges, n8n, or custom receivers) with optional `X-Trackarr-Signature` (`sha256=...` HMAC-SHA256).
+- **Discord**: Posts formatted embeds with deep links when `notif_public_url` is configured.
+- **Gotify**: Posts messages (`priority: 5`) to `<url>/message?token=...`.
+- **Telegram**: Posts alerts via `https://api.telegram.org/bot<token>/sendMessage` to the configured `chat_id`.
+
+Each channel has a 5-second timeout, isolates delivery failures from other channels, and rejects non-HTTP(S) schemes and cloud metadata hosts (`169.254.169.254`). Use **Send Test** on any channel card to verify delivery before or after saving.

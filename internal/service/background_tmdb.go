@@ -12,6 +12,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 func (s *BackgroundService) refreshFromTMDB(ctx context.Context, title *repository.TitleLite, result *RefreshResult) map[string]string {
@@ -111,10 +112,11 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 		title.SeriesStatus = newStatus
 
 		if (*newStatus == model.SeriesStatusEnded || *newStatus == model.SeriesStatusCancelled) && IsNotificationEnabled(s.settings, NotifSeriesEnded) {
+			notifCtx := notifications.WithEvent(ctx, notifications.EventSeriesEnded)
 			if err := s.push.SendNotification(
-				ctx,
+				notifCtx,
 				"Trackarr",
-				fmt.Sprintf("%s — Series ended", title.PrimaryName),
+				FormatSeriesEnded(s.settings, title.PrimaryName),
 				fmt.Sprintf("/title/%d", title.ID),
 			); err != nil {
 				log.Printf("series-ended push failed for title %d: %v", title.ID, err)

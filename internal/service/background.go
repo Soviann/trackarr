@@ -119,6 +119,13 @@ func (s *BackgroundService) SetTMDB(tmdb *matching.TMDBClient) { s.tmdb = tmdb }
 // SetTVDB injects the TVDB client (optional — called after construction if TVDB is configured).
 func (s *BackgroundService) SetTVDB(tvdb *matching.TVDBClient) { s.tvdb = tvdb }
 
+// SetPushNotifier replaces the notification dispatcher used by background refreshes.
+func (s *BackgroundService) SetPushNotifier(push PushNotifier) {
+	if s != nil && push != nil {
+		s.push = push
+	}
+}
+
 // SetAniList injects the AniList client used by the daily refresh to fetch
 // per-season community scores. Optional — when nil the per-season AniList
 // score refresh step is skipped.

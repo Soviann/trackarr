@@ -286,6 +286,75 @@ func TestSystemSettings_ICalGroupSameDay(t *testing.T) {
 	})
 }
 
+func TestSystemSettings_NotificationChannels_MaskingAndValidation(t *testing.T) {
+	db, settings, _, h := setupAdminSettingsTestEnv(t)
+
+	// 1. Save external channel settings including secrets
+	putBody := `{
+		"notif_public_url": "https://trackarr.example.com",
+		"notif_ntfy_enabled": "true",
+		"notif_ntfy_url": "http://192.168.1.50:8085",
+		"notif_ntfy_topic": "trackarr",
+		"notif_ntfy_token": "tk_ntfy_secret_9876",
+		"notif_webhook_enabled": "true",
+		"notif_webhook_url": "http://127.0.0.1:9000/hook",
+		"notif_webhook_secret": "hmac_secret_4321",
+		"notif_discord_enabled": "true",
+		"notif_discord_webhook_url": "https://discord.com/api/webhooks/12345/supersecretabcd",
+		"notif_gotify_enabled": "true",
+		"notif_gotify_url": "http://localhost:8081",
+		"notif_gotify_token": "gotify_tok_5555",
+		"notif_telegram_enabled": "true",
+		"notif_telegram_bot_token": "123456:botsecret1111",
+		"notif_telegram_chat_id": "-100123456"
+	}`
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(putBody))
+	rr := httptest.NewRecorder()
+	require.NoError(t, h.UpdateSystemSettings(rr, req))
+	assert.Equal(t, http.StatusNoContent, rr.Code)
+
+	// 2. GET returns masked secrets and configured flags
+	getReq := httptest.NewRequest(http.MethodGet, "/api/admin/system-settings", nil)
+	getRR := httptest.NewRecorder()
+	require.NoError(t, h.GetSystemSettings(getRR, getReq))
+	assert.Equal(t, http.StatusOK, getRR.Code)
+
+	var resp handler.SystemSettingsResponse
+	require.NoError(t, json.NewDecoder(getRR.Body).Decode(&resp))
+	assert.Equal(t, "https://trackarr.example.com", resp.NotifPublicURL)
+	assert.True(t, resp.NotifNtfyEnabled)
+	assert.True(t, resp.NotifNtfyConfigured)
+	assert.Equal(t, "••••••••9876", resp.NotifNtfyToken)
+	assert.Equal(t, "••••••••4321", resp.NotifWebhookSecret)
+	assert.Equal(t, "••••••••abcd", resp.NotifDiscordWebhookURL)
+	assert.Equal(t, "••••••••5555", resp.NotifGotifyToken)
+	assert.Equal(t, "••••••••1111", resp.NotifTelegramBotToken)
+	assert.Equal(t, "-100123456", resp.NotifTelegramChatID)
+
+	// 3. Re-saving masked values preserves stored unmasked secrets
+	maskedPut := `{"notif_ntfy_token":"••••••••9876","notif_discord_webhook_url":"••••••••abcd"}`
+	reqMasked := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(maskedPut))
+	rrMasked := httptest.NewRecorder()
+	require.NoError(t, h.UpdateSystemSettings(rrMasked, reqMasked))
+	assert.Equal(t, http.StatusNoContent, rrMasked.Code)
+
+	storedNtfyTok, err := settings.Get(repository.SettingKeyNotifNtfyToken)
+	require.NoError(t, err)
+	assert.Equal(t, "tk_ntfy_secret_9876", storedNtfyTok)
+	storedDiscordURL, err := settings.Get(repository.SettingKeyNotifDiscordWebhookURL)
+	require.NoError(t, err)
+	assert.Equal(t, "https://discord.com/api/webhooks/12345/supersecretabcd", storedDiscordURL)
+
+	// 4. Reject invalid scheme and cloud metadata IPs
+	for _, badURL := range []string{"http://169.254.169.254/latest/meta-data/", "ftp://ntfy.sh/topic"} {
+		badReq := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(`{"notif_ntfy_url":"`+badURL+`"}`))
+		badRR := httptest.NewRecorder()
+		httputil.WrapHandler(h.UpdateSystemSettings)(badRR, badReq)
+		assert.Equal(t, http.StatusBadRequest, badRR.Code, "expected 400 for %s", badURL)
+	}
+	_ = db
+}
+
 func TestTestArr_Validation(t *testing.T) {
 	_, _, _, h := setupAdminSettingsTestEnv(t)
 

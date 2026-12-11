@@ -45,6 +45,24 @@ const (
 	SettingKeySagaChronologicalNextUp = "saga_chronological_next_up"
 	SettingKeyAutoOpenIMDbOnRate      = "auto_open_imdb_on_rate"
 	SettingKeyICalGroupSameDay        = "ical_group_same_day"
+
+	// Multi-channel notification router settings
+	SettingKeyNotifPublicURL         = "notif_public_url"
+	SettingKeyNotifNtfyEnabled       = "notif_ntfy_enabled"
+	SettingKeyNotifNtfyURL           = "notif_ntfy_url"
+	SettingKeyNotifNtfyTopic         = "notif_ntfy_topic"
+	SettingKeyNotifNtfyToken         = "notif_ntfy_token"
+	SettingKeyNotifWebhookEnabled    = "notif_webhook_enabled"
+	SettingKeyNotifWebhookURL        = "notif_webhook_url"
+	SettingKeyNotifWebhookSecret     = "notif_webhook_secret"
+	SettingKeyNotifDiscordEnabled    = "notif_discord_enabled"
+	SettingKeyNotifDiscordWebhookURL = "notif_discord_webhook_url"
+	SettingKeyNotifGotifyEnabled     = "notif_gotify_enabled"
+	SettingKeyNotifGotifyURL         = "notif_gotify_url"
+	SettingKeyNotifGotifyToken       = "notif_gotify_token"
+	SettingKeyNotifTelegramEnabled   = "notif_telegram_enabled"
+	SettingKeyNotifTelegramBotToken  = "notif_telegram_bot_token"
+	SettingKeyNotifTelegramChatID    = "notif_telegram_chat_id"
 )
 
 // SettingRepository reads the settings key-value store. Writes live on

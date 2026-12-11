@@ -113,7 +113,7 @@ When opening `ArrPushSheet`:
 
 ## Arr Webhooks & Manual Reconciliation
 - **Webhook Ingestion (`ArrWebhookService` / `POST /api/webhook/arr/{secret}`)**:
-  - Processes Radarr & Sonarr download/upgrade events (`Download`, `Upgrade`) to set `downloaded_at` and optionally dispatch Web Push alerts.
+  - Processes Radarr & Sonarr download/upgrade events (`Download`, `Upgrade`) to set `downloaded_at` and optionally dispatch localized multi-channel alerts (Web Push and enabled external channels).
   - Processes deletion events (`MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`) to clear `downloaded_at` (and `radarr_id` / `sonarr_id` on full item deletion).
 - **Manual Reconciliation (`POST /api/admin/arr/reconcile`)**:
   - Enqueues `TaskTypeArrReconcile` to reconcile Radarr/Sonarr library links and episode/movie `downloaded_at` availability against live Arr state on demand from `/admin/arr`.

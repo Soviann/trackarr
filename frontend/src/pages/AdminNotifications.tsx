@@ -14,21 +14,93 @@ interface NotifPrefs {
   notif_media_downloaded: boolean
 }
 
-interface VapidSettingsResponse {
+interface SystemNotifSettingsResponse {
   vapid_public_key: string
   vapid_subject: string
   vapid_configured: boolean
+  notif_public_url?: string
+  notif_ntfy_enabled?: boolean
+  notif_ntfy_url?: string
+  notif_ntfy_topic?: string
+  notif_ntfy_token?: string
+  notif_ntfy_configured?: boolean
+  notif_webhook_enabled?: boolean
+  notif_webhook_url?: string
+  notif_webhook_secret?: string
+  notif_webhook_configured?: boolean
+  notif_discord_enabled?: boolean
+  notif_discord_webhook_url?: string
+  notif_discord_configured?: boolean
+  notif_gotify_enabled?: boolean
+  notif_gotify_url?: string
+  notif_gotify_token?: string
+  notif_gotify_configured?: boolean
+  notif_telegram_enabled?: boolean
+  notif_telegram_bot_token?: string
+  notif_telegram_chat_id?: string
+  notif_telegram_configured?: boolean
 }
 
-export function AdminNotifications({ path }: { path?: string }): JSX.Element {
+interface ExternalChannelState {
+  notif_public_url: string
+  notif_ntfy_enabled: boolean
+  notif_ntfy_url: string
+  notif_ntfy_topic: string
+  notif_ntfy_token: string
+  notif_webhook_enabled: boolean
+  notif_webhook_url: string
+  notif_webhook_secret: string
+  notif_discord_enabled: boolean
+  notif_discord_webhook_url: string
+  notif_gotify_enabled: boolean
+  notif_gotify_url: string
+  notif_gotify_token: string
+  notif_telegram_enabled: boolean
+  notif_telegram_bot_token: string
+  notif_telegram_chat_id: string
+}
+
+type ChannelId = 'webpush' | 'ntfy' | 'webhook' | 'discord' | 'gotify' | 'telegram'
+
+interface ChannelTestResult {
+  loading: boolean
+  ok?: boolean
+  message?: string
+}
+
+const DEFAULT_EXTERNAL_STATE: ExternalChannelState = {
+  notif_public_url: '',
+  notif_ntfy_enabled: false,
+  notif_ntfy_url: '',
+  notif_ntfy_topic: '',
+  notif_ntfy_token: '',
+  notif_webhook_enabled: false,
+  notif_webhook_url: '',
+  notif_webhook_secret: '',
+  notif_discord_enabled: false,
+  notif_discord_webhook_url: '',
+  notif_gotify_enabled: false,
+  notif_gotify_url: '',
+  notif_gotify_token: '',
+  notif_telegram_enabled: false,
+  notif_telegram_bot_token: '',
+  notif_telegram_chat_id: '',
+}
+
+export function AdminNotifications({ path: _path }: { path?: string }): JSX.Element {
   const { t } = useTranslation()
   const { data: fetchedPrefs, mutate: refetchPrefs } = useApi<NotifPrefs>('/admin/notifications')
-  const { data: fetchedSys, mutate: refetchSys } = useApi<VapidSettingsResponse>('/admin/system-settings')
+  const { data: fetchedSys, mutate: refetchSys } = useApi<SystemNotifSettingsResponse>('/admin/system-settings')
 
   const [prefs, setPrefs] = useState<NotifPrefs | null>(null)
   const [vapidPublicKey, setVapidPublicKey] = useState('')
   const [vapidSubject, setVapidSubject] = useState('')
   const [vapidConfigured, setVapidConfigured] = useState(false)
+
+  const [external, setExternal] = useState<ExternalChannelState>(DEFAULT_EXTERNAL_STATE)
+  const [externalDirty, setExternalDirty] = useState(false)
+  const [externalOpen, setExternalOpen] = useState(false)
+  const [testResults, setTestResults] = useState<Partial<Record<ChannelId, ChannelTestResult>>>({})
 
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
@@ -47,6 +119,25 @@ export function AdminNotifications({ path }: { path?: string }): JSX.Element {
       setVapidPublicKey(fetchedSys.vapid_public_key || '')
       setVapidSubject(fetchedSys.vapid_subject || '')
       setVapidConfigured(Boolean(fetchedSys.vapid_configured))
+      setExternal({
+        notif_public_url: fetchedSys.notif_public_url || '',
+        notif_ntfy_enabled: Boolean(fetchedSys.notif_ntfy_enabled),
+        notif_ntfy_url: fetchedSys.notif_ntfy_url || '',
+        notif_ntfy_topic: fetchedSys.notif_ntfy_topic || '',
+        notif_ntfy_token: fetchedSys.notif_ntfy_token || '',
+        notif_webhook_enabled: Boolean(fetchedSys.notif_webhook_enabled),
+        notif_webhook_url: fetchedSys.notif_webhook_url || '',
+        notif_webhook_secret: fetchedSys.notif_webhook_secret || '',
+        notif_discord_enabled: Boolean(fetchedSys.notif_discord_enabled),
+        notif_discord_webhook_url: fetchedSys.notif_discord_webhook_url || '',
+        notif_gotify_enabled: Boolean(fetchedSys.notif_gotify_enabled),
+        notif_gotify_url: fetchedSys.notif_gotify_url || '',
+        notif_gotify_token: fetchedSys.notif_gotify_token || '',
+        notif_telegram_enabled: Boolean(fetchedSys.notif_telegram_enabled),
+        notif_telegram_bot_token: fetchedSys.notif_telegram_bot_token || '',
+        notif_telegram_chat_id: fetchedSys.notif_telegram_chat_id || '',
+      })
+      setExternalDirty(false)
     }
   }, [fetchedSys])
 
@@ -73,18 +164,65 @@ export function AdminNotifications({ path }: { path?: string }): JSX.Element {
     }
   }
 
+  const updateExternalField = <K extends keyof ExternalChannelState>(key: K, value: ExternalChannelState[K]) => {
+    setExternal((prev) => ({ ...prev, [key]: value }))
+    setExternalDirty(true)
+  }
+
+  const toggleExternalChannel = async (
+    key: 'notif_ntfy_enabled' | 'notif_webhook_enabled' | 'notif_discord_enabled' | 'notif_gotify_enabled' | 'notif_telegram_enabled'
+  ) => {
+    if (saving) return
+    const prevVal = external[key]
+    const nextVal = !prevVal
+    setExternal((prev) => ({ ...prev, [key]: nextVal }))
+    setSaving(true)
+    setErrorMsg(null)
+    try {
+      await apiFetch('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ [key]: nextVal ? 'true' : 'false' }),
+      })
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+      setExternal((prev) => ({ ...prev, [key]: prevVal }))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleSave = async (e?: Event) => {
     if (e) e.preventDefault()
     setSaving(true)
     setSuccessMsg(null)
     setErrorMsg(null)
     try {
+      const payload: Record<string, string> = {
+        vapid_public_key: vapidPublicKey,
+        vapid_subject: vapidSubject,
+      }
+      if (externalDirty) {
+        payload.notif_public_url = external.notif_public_url
+        payload.notif_ntfy_enabled = external.notif_ntfy_enabled ? 'true' : 'false'
+        payload.notif_ntfy_url = external.notif_ntfy_url
+        payload.notif_ntfy_topic = external.notif_ntfy_topic
+        payload.notif_ntfy_token = external.notif_ntfy_token
+        payload.notif_webhook_enabled = external.notif_webhook_enabled ? 'true' : 'false'
+        payload.notif_webhook_url = external.notif_webhook_url
+        payload.notif_webhook_secret = external.notif_webhook_secret
+        payload.notif_discord_enabled = external.notif_discord_enabled ? 'true' : 'false'
+        payload.notif_discord_webhook_url = external.notif_discord_webhook_url
+        payload.notif_gotify_enabled = external.notif_gotify_enabled ? 'true' : 'false'
+        payload.notif_gotify_url = external.notif_gotify_url
+        payload.notif_gotify_token = external.notif_gotify_token
+        payload.notif_telegram_enabled = external.notif_telegram_enabled ? 'true' : 'false'
+        payload.notif_telegram_bot_token = external.notif_telegram_bot_token
+        payload.notif_telegram_chat_id = external.notif_telegram_chat_id
+      }
+
       await apiFetch('/admin/system-settings', {
         method: 'PUT',
-        body: JSON.stringify({
-          vapid_public_key: vapidPublicKey,
-          vapid_subject: vapidSubject,
-        }),
+        body: JSON.stringify(payload),
       })
       if (prefs) {
         await apiFetch('/admin/notifications', {
@@ -130,6 +268,58 @@ export function AdminNotifications({ path }: { path?: string }): JSX.Element {
     }
   }
 
+  const handleTestChannel = async (channel: ChannelId) => {
+    setTestResults((prev) => ({ ...prev, [channel]: { loading: true } }))
+    try {
+      const body: Record<string, string> = {
+        channel,
+        notif_public_url: external.notif_public_url,
+      }
+      if (channel === 'ntfy') {
+        body.notif_ntfy_url = external.notif_ntfy_url
+        body.notif_ntfy_topic = external.notif_ntfy_topic
+        body.notif_ntfy_token = external.notif_ntfy_token
+      } else if (channel === 'webhook') {
+        body.notif_webhook_url = external.notif_webhook_url
+        body.notif_webhook_secret = external.notif_webhook_secret
+      } else if (channel === 'discord') {
+        body.notif_discord_webhook_url = external.notif_discord_webhook_url
+      } else if (channel === 'gotify') {
+        body.notif_gotify_url = external.notif_gotify_url
+        body.notif_gotify_token = external.notif_gotify_token
+      } else if (channel === 'telegram') {
+        body.notif_telegram_bot_token = external.notif_telegram_bot_token
+        body.notif_telegram_chat_id = external.notif_telegram_chat_id
+      }
+
+      const res = await apiFetch<{ ok: boolean; message?: string; error?: string }>('/admin/notifications/test', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+
+      if (res.ok) {
+        setTestResults((prev) => ({
+          ...prev,
+          [channel]: { loading: false, ok: true, message: res.message || t('notificationsSettings.testSuccess') },
+        }))
+      } else {
+        setTestResults((prev) => ({
+          ...prev,
+          [channel]: { loading: false, ok: false, message: res.error || t('notificationsSettings.testFailed') },
+        }))
+      }
+    } catch (err: unknown) {
+      setTestResults((prev) => ({
+        ...prev,
+        [channel]: {
+          loading: false,
+          ok: false,
+          message: err instanceof Error ? err.message : t('notificationsSettings.testFailed'),
+        },
+      }))
+    }
+  }
+
   const handleCopyKey = () => {
     if (!vapidPublicKey || !navigator.clipboard) return
     navigator.clipboard
@@ -164,7 +354,31 @@ export function AdminNotifications({ path }: { path?: string }): JSX.Element {
     },
   ]
 
+  const activeExternalCount = [
+    external.notif_ntfy_enabled,
+    external.notif_webhook_enabled,
+    external.notif_discord_enabled,
+    external.notif_gotify_enabled,
+    external.notif_telegram_enabled,
+  ].filter(Boolean).length
+
+  const isNtfyActive = external.notif_ntfy_enabled && Boolean(external.notif_ntfy_url.trim() && external.notif_ntfy_topic.trim())
+  const isWebhookActive = external.notif_webhook_enabled && Boolean(external.notif_webhook_url.trim())
+  const isDiscordActive = external.notif_discord_enabled && Boolean(external.notif_discord_webhook_url.trim())
+  const isGotifyActive = external.notif_gotify_enabled && Boolean(external.notif_gotify_url.trim() && external.notif_gotify_token.trim())
+  const isTelegramActive = external.notif_telegram_enabled && Boolean(external.notif_telegram_bot_token.trim() && external.notif_telegram_chat_id.trim())
+
   const isLoading = !prefs && !fetchedSys
+
+  const renderTestFeedback = (channel: ChannelId) => {
+    const res = testResults[channel]
+    if (!res || res.loading || !res.message) return null
+    return (
+      <div className={res.ok ? s.testResultOk : s.testResultErr} role="status">
+        {res.ok ? `✅ ${res.message}` : `❌ ${res.message}`}
+      </div>
+    )
+  }
 
   return (
     <PullToRefresh onRefresh={handleRefresh}>
@@ -215,19 +429,33 @@ export function AdminNotifications({ path }: { path?: string }): JSX.Element {
                   </div>
                   <p className={s.sectionDesc}>{t('notificationsSettings.vapidDesc')}</p>
                 </div>
-                <button
-                  type="button"
-                  disabled={generating}
-                  onClick={() => void handleGenerateVAPID()}
-                  className={s.actionBtn}
-                >
-                  {generating
-                    ? t('notificationsSettings.regenerating')
-                    : t('notificationsSettings.regenerateKeys')}
-                </button>
+                <div className={s.headerActions}>
+                  <button
+                    type="button"
+                    disabled={testResults.webpush?.loading}
+                    onClick={() => void handleTestChannel('webpush')}
+                    className={s.actionBtn}
+                    aria-label={`${t('notificationsSettings.sendTest')} Web Push`}
+                  >
+                    {testResults.webpush?.loading
+                      ? t('notificationsSettings.sendingTest')
+                      : t('notificationsSettings.testWebPush')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => void handleGenerateVAPID()}
+                    className={s.actionBtn}
+                  >
+                    {generating
+                      ? t('notificationsSettings.regenerating')
+                      : t('notificationsSettings.regenerateKeys')}
+                  </button>
+                </div>
               </div>
 
               <div className={s.cardBody}>
+                {renderTestFeedback('webpush')}
                 <div className={s.fieldGroup}>
                   <label htmlFor="vapid_public_key" className={s.label}>
                     <span>{t('notificationsSettings.publicKeyLabel')}</span>
@@ -309,6 +537,419 @@ export function AdminNotifications({ path }: { path?: string }): JSX.Element {
                 </div>
               </div>
             )}
+
+            {/* 3. EXTERNAL CHANNELS (COLLAPSIBLE) */}
+            <div className={s.section}>
+              <button
+                type="button"
+                className={`${s.collapseTrigger} ${externalOpen ? s.collapseTriggerOpen : ''}`}
+                onClick={() => setExternalOpen((prev) => !prev)}
+                aria-expanded={externalOpen}
+              >
+                <div className={s.sectionHeaderContent}>
+                  <div className={s.sectionTitleRow}>
+                    <h2 className={s.sectionTitle}>
+                      <span>📡 {t('notificationsSettings.externalChannelsTitle')}</span>
+                    </h2>
+                    {activeExternalCount > 0 && (
+                      <span className={`${s.statusBadge} ${s.statusOk}`}>
+                        {t('notificationsSettings.activeCountBadge', { count: String(activeExternalCount) })}
+                      </span>
+                    )}
+                  </div>
+                  <p className={s.sectionDesc}>{t('notificationsSettings.externalChannelsDesc')}</p>
+                </div>
+                <span className={`${s.chevron} ${externalOpen ? s.chevronOpen : ''}`} aria-hidden="true">
+                  ›
+                </span>
+              </button>
+
+              {externalOpen && (
+                <div className={s.cardBody}>
+                  <div className={s.fieldGroup}>
+                    <label htmlFor="notif_public_url" className={s.label}>
+                      <span>{t('notificationsSettings.publicUrlLabel')}</span>
+                    </label>
+                    <input
+                      id="notif_public_url"
+                      name="notif_public_url"
+                      type="url"
+                      autoComplete="off"
+                      value={external.notif_public_url}
+                      onInput={(e) => updateExternalField('notif_public_url', (e.target as HTMLInputElement).value)}
+                      placeholder={t('notificationsSettings.publicUrlPlaceholder')}
+                      className={s.input}
+                    />
+                    <span className={s.fieldHint}>{t('notificationsSettings.publicUrlHint')}</span>
+                  </div>
+
+                  <div className={s.channelsStack}>
+                    {/* 1. ntfy (Primary) */}
+                    <div className={`${s.channelCard} ${s.channelCardPrimary}`}>
+                      <div className={s.channelHeader}>
+                        <div className={s.channelTitleGroup}>
+                          <div className={s.channelTitleRow}>
+                            <h3 className={s.channelTitle}>{t('notificationsSettings.ntfyTitle')}</h3>
+                            <span className={s.primaryBadge}>{t('notificationsSettings.ntfyPrimaryBadge')}</span>
+                            {isNtfyActive && (
+                              <span className={`${s.statusBadge} ${s.statusOk}`}>
+                                {t('notificationsSettings.channelConfigured')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className={s.channelControls}>
+                          <button
+                            type="button"
+                            className={s.actionBtn}
+                            disabled={testResults.ntfy?.loading}
+                            onClick={() => void handleTestChannel('ntfy')}
+                            aria-label={`${t('notificationsSettings.sendTest')} ${t('notificationsSettings.ntfyTitle')}`}
+                          >
+                            {testResults.ntfy?.loading
+                              ? t('notificationsSettings.sendingTest')
+                              : t('notificationsSettings.sendTest')}
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={external.notif_ntfy_enabled}
+                            className={external.notif_ntfy_enabled ? s.toggleOn : s.toggleOff}
+                            onClick={() => void toggleExternalChannel('notif_ntfy_enabled')}
+                            disabled={saving}
+                            aria-label={t('notificationsSettings.ntfyTitle')}
+                          >
+                            <span className={s.toggleKnob} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={s.channelFields}>
+                        <div className={s.channelFieldsGrid}>
+                          <div className={s.fieldGroup}>
+                            <label htmlFor="notif_ntfy_url" className={s.label}>
+                              <span>{t('notificationsSettings.ntfyUrlLabel')}</span>
+                            </label>
+                            <input
+                              id="notif_ntfy_url"
+                              type="url"
+                              autoComplete="off"
+                              value={external.notif_ntfy_url}
+                              onInput={(e) => updateExternalField('notif_ntfy_url', (e.target as HTMLInputElement).value)}
+                              placeholder={t('notificationsSettings.ntfyUrlPlaceholder')}
+                              className={s.input}
+                            />
+                          </div>
+                          <div className={s.fieldGroup}>
+                            <label htmlFor="notif_ntfy_topic" className={s.label}>
+                              <span>{t('notificationsSettings.ntfyTopicLabel')}</span>
+                            </label>
+                            <input
+                              id="notif_ntfy_topic"
+                              type="text"
+                              autoComplete="off"
+                              value={external.notif_ntfy_topic}
+                              onInput={(e) => updateExternalField('notif_ntfy_topic', (e.target as HTMLInputElement).value)}
+                              placeholder={t('notificationsSettings.ntfyTopicPlaceholder')}
+                              className={s.input}
+                            />
+                          </div>
+                        </div>
+                        <div className={s.fieldGroup}>
+                          <label htmlFor="notif_ntfy_token" className={s.label}>
+                            <span>{t('notificationsSettings.ntfyTokenLabel')}</span>
+                          </label>
+                          <input
+                            id="notif_ntfy_token"
+                            type="text"
+                            autoComplete="off"
+                            value={external.notif_ntfy_token}
+                            onInput={(e) => updateExternalField('notif_ntfy_token', (e.target as HTMLInputElement).value)}
+                            placeholder={t('notificationsSettings.ntfyTokenPlaceholder')}
+                            className={`${s.input} ${s.inputCode}`}
+                          />
+                        </div>
+                        {renderTestFeedback('ntfy')}
+                      </div>
+                    </div>
+
+                    {/* 2. Generic JSON Webhook */}
+                    <div className={s.channelCard}>
+                      <div className={s.channelHeader}>
+                        <div className={s.channelTitleGroup}>
+                          <div className={s.channelTitleRow}>
+                            <h3 className={s.channelTitle}>{t('notificationsSettings.webhookTitle')}</h3>
+                            {isWebhookActive && (
+                              <span className={`${s.statusBadge} ${s.statusOk}`}>
+                                {t('notificationsSettings.channelConfigured')}
+                              </span>
+                            )}
+                          </div>
+                          <p className={s.sectionDesc}>{t('notificationsSettings.webhookDesc')}</p>
+                        </div>
+                        <div className={s.channelControls}>
+                          <button
+                            type="button"
+                            className={s.actionBtn}
+                            disabled={testResults.webhook?.loading}
+                            onClick={() => void handleTestChannel('webhook')}
+                            aria-label={`${t('notificationsSettings.sendTest')} ${t('notificationsSettings.webhookTitle')}`}
+                          >
+                            {testResults.webhook?.loading
+                              ? t('notificationsSettings.sendingTest')
+                              : t('notificationsSettings.sendTest')}
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={external.notif_webhook_enabled}
+                            className={external.notif_webhook_enabled ? s.toggleOn : s.toggleOff}
+                            onClick={() => void toggleExternalChannel('notif_webhook_enabled')}
+                            disabled={saving}
+                            aria-label={t('notificationsSettings.webhookTitle')}
+                          >
+                            <span className={s.toggleKnob} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={s.channelFields}>
+                        <div className={s.fieldGroup}>
+                          <label htmlFor="notif_webhook_url" className={s.label}>
+                            <span>{t('notificationsSettings.webhookUrlLabel')}</span>
+                          </label>
+                          <input
+                            id="notif_webhook_url"
+                            type="url"
+                            autoComplete="off"
+                            value={external.notif_webhook_url}
+                            onInput={(e) => updateExternalField('notif_webhook_url', (e.target as HTMLInputElement).value)}
+                            placeholder={t('notificationsSettings.webhookUrlPlaceholder')}
+                            className={s.input}
+                          />
+                        </div>
+                        <div className={s.fieldGroup}>
+                          <label htmlFor="notif_webhook_secret" className={s.label}>
+                            <span>{t('notificationsSettings.webhookSecretLabel')}</span>
+                          </label>
+                          <input
+                            id="notif_webhook_secret"
+                            type="text"
+                            autoComplete="off"
+                            value={external.notif_webhook_secret}
+                            onInput={(e) => updateExternalField('notif_webhook_secret', (e.target as HTMLInputElement).value)}
+                            placeholder={t('notificationsSettings.webhookSecretPlaceholder')}
+                            className={`${s.input} ${s.inputCode}`}
+                          />
+                        </div>
+                        {renderTestFeedback('webhook')}
+                      </div>
+                    </div>
+
+                    {/* 3. Discord */}
+                    <div className={s.channelCard}>
+                      <div className={s.channelHeader}>
+                        <div className={s.channelTitleGroup}>
+                          <div className={s.channelTitleRow}>
+                            <h3 className={s.channelTitle}>{t('notificationsSettings.discordTitle')}</h3>
+                            {isDiscordActive && (
+                              <span className={`${s.statusBadge} ${s.statusOk}`}>
+                                {t('notificationsSettings.channelConfigured')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className={s.channelControls}>
+                          <button
+                            type="button"
+                            className={s.actionBtn}
+                            disabled={testResults.discord?.loading}
+                            onClick={() => void handleTestChannel('discord')}
+                            aria-label={`${t('notificationsSettings.sendTest')} ${t('notificationsSettings.discordTitle')}`}
+                          >
+                            {testResults.discord?.loading
+                              ? t('notificationsSettings.sendingTest')
+                              : t('notificationsSettings.sendTest')}
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={external.notif_discord_enabled}
+                            className={external.notif_discord_enabled ? s.toggleOn : s.toggleOff}
+                            onClick={() => void toggleExternalChannel('notif_discord_enabled')}
+                            disabled={saving}
+                            aria-label={t('notificationsSettings.discordTitle')}
+                          >
+                            <span className={s.toggleKnob} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={s.channelFields}>
+                        <div className={s.fieldGroup}>
+                          <label htmlFor="notif_discord_webhook_url" className={s.label}>
+                            <span>{t('notificationsSettings.discordUrlLabel')}</span>
+                          </label>
+                          <input
+                            id="notif_discord_webhook_url"
+                            type="text"
+                            autoComplete="off"
+                            value={external.notif_discord_webhook_url}
+                            onInput={(e) => updateExternalField('notif_discord_webhook_url', (e.target as HTMLInputElement).value)}
+                            placeholder={t('notificationsSettings.discordUrlPlaceholder')}
+                            className={`${s.input} ${s.inputCode}`}
+                          />
+                        </div>
+                        {renderTestFeedback('discord')}
+                      </div>
+                    </div>
+
+                    {/* 4. Gotify */}
+                    <div className={s.channelCard}>
+                      <div className={s.channelHeader}>
+                        <div className={s.channelTitleGroup}>
+                          <div className={s.channelTitleRow}>
+                            <h3 className={s.channelTitle}>{t('notificationsSettings.gotifyTitle')}</h3>
+                            {isGotifyActive && (
+                              <span className={`${s.statusBadge} ${s.statusOk}`}>
+                                {t('notificationsSettings.channelConfigured')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className={s.channelControls}>
+                          <button
+                            type="button"
+                            className={s.actionBtn}
+                            disabled={testResults.gotify?.loading}
+                            onClick={() => void handleTestChannel('gotify')}
+                            aria-label={`${t('notificationsSettings.sendTest')} ${t('notificationsSettings.gotifyTitle')}`}
+                          >
+                            {testResults.gotify?.loading
+                              ? t('notificationsSettings.sendingTest')
+                              : t('notificationsSettings.sendTest')}
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={external.notif_gotify_enabled}
+                            className={external.notif_gotify_enabled ? s.toggleOn : s.toggleOff}
+                            onClick={() => void toggleExternalChannel('notif_gotify_enabled')}
+                            disabled={saving}
+                            aria-label={t('notificationsSettings.gotifyTitle')}
+                          >
+                            <span className={s.toggleKnob} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={s.channelFields}>
+                        <div className={s.channelFieldsGrid}>
+                          <div className={s.fieldGroup}>
+                            <label htmlFor="notif_gotify_url" className={s.label}>
+                              <span>{t('notificationsSettings.gotifyUrlLabel')}</span>
+                            </label>
+                            <input
+                              id="notif_gotify_url"
+                              type="url"
+                              autoComplete="off"
+                              value={external.notif_gotify_url}
+                              onInput={(e) => updateExternalField('notif_gotify_url', (e.target as HTMLInputElement).value)}
+                              placeholder={t('notificationsSettings.gotifyUrlPlaceholder')}
+                              className={s.input}
+                            />
+                          </div>
+                          <div className={s.fieldGroup}>
+                            <label htmlFor="notif_gotify_token" className={s.label}>
+                              <span>{t('notificationsSettings.gotifyTokenLabel')}</span>
+                            </label>
+                            <input
+                              id="notif_gotify_token"
+                              type="text"
+                              autoComplete="off"
+                              value={external.notif_gotify_token}
+                              onInput={(e) => updateExternalField('notif_gotify_token', (e.target as HTMLInputElement).value)}
+                              placeholder={t('notificationsSettings.gotifyTokenPlaceholder')}
+                              className={`${s.input} ${s.inputCode}`}
+                            />
+                          </div>
+                        </div>
+                        {renderTestFeedback('gotify')}
+                      </div>
+                    </div>
+
+                    {/* 5. Telegram */}
+                    <div className={s.channelCard}>
+                      <div className={s.channelHeader}>
+                        <div className={s.channelTitleGroup}>
+                          <div className={s.channelTitleRow}>
+                            <h3 className={s.channelTitle}>{t('notificationsSettings.telegramTitle')}</h3>
+                            {isTelegramActive && (
+                              <span className={`${s.statusBadge} ${s.statusOk}`}>
+                                {t('notificationsSettings.channelConfigured')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className={s.channelControls}>
+                          <button
+                            type="button"
+                            className={s.actionBtn}
+                            disabled={testResults.telegram?.loading}
+                            onClick={() => void handleTestChannel('telegram')}
+                            aria-label={`${t('notificationsSettings.sendTest')} ${t('notificationsSettings.telegramTitle')}`}
+                          >
+                            {testResults.telegram?.loading
+                              ? t('notificationsSettings.sendingTest')
+                              : t('notificationsSettings.sendTest')}
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={external.notif_telegram_enabled}
+                            className={external.notif_telegram_enabled ? s.toggleOn : s.toggleOff}
+                            onClick={() => void toggleExternalChannel('notif_telegram_enabled')}
+                            disabled={saving}
+                            aria-label={t('notificationsSettings.telegramTitle')}
+                          >
+                            <span className={s.toggleKnob} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={s.channelFields}>
+                        <div className={s.channelFieldsGrid}>
+                          <div className={s.fieldGroup}>
+                            <label htmlFor="notif_telegram_bot_token" className={s.label}>
+                              <span>{t('notificationsSettings.telegramBotTokenLabel')}</span>
+                            </label>
+                            <input
+                              id="notif_telegram_bot_token"
+                              type="text"
+                              autoComplete="off"
+                              value={external.notif_telegram_bot_token}
+                              onInput={(e) => updateExternalField('notif_telegram_bot_token', (e.target as HTMLInputElement).value)}
+                              placeholder={t('notificationsSettings.telegramBotTokenPlaceholder')}
+                              className={`${s.input} ${s.inputCode}`}
+                            />
+                          </div>
+                          <div className={s.fieldGroup}>
+                            <label htmlFor="notif_telegram_chat_id" className={s.label}>
+                              <span>{t('notificationsSettings.telegramChatIdLabel')}</span>
+                            </label>
+                            <input
+                              id="notif_telegram_chat_id"
+                              type="text"
+                              autoComplete="off"
+                              value={external.notif_telegram_chat_id}
+                              onInput={(e) => updateExternalField('notif_telegram_chat_id', (e.target as HTMLInputElement).value)}
+                              placeholder={t('notificationsSettings.telegramChatIdPlaceholder')}
+                              className={`${s.input} ${s.inputCode}`}
+                            />
+                          </div>
+                        </div>
+                        {renderTestFeedback('telegram')}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
