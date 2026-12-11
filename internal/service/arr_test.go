@@ -2166,3 +2166,134 @@ func TestArrService_SearchTitleInArr(t *testing.T) {
 		assert.Contains(t, err.Error(), "not configured")
 	})
 }
+
+func TestArrService_GetActiveQueue(t *testing.T) {
+	t.Run("nominal parallel fetch and title reconciliation", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		defer db.Close()
+		titlesRepo := repository.NewTitleRepository(db)
+
+		radarrID := int64(101)
+		tvdbID := int64(81189)
+		movieTitleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusConfirmed,
+			RadarrID:    &radarrID,
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+		seriesTitleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TVDBID:      &tvdbID,
+		}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
+
+		var radarrCalls int
+		radarrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			radarrCalls++
+			switch r.URL.Path {
+			case "/api/v3/queue":
+				_, _ = w.Write([]byte(`{"records":[{"id":1,"movieId":101,"title":"Inception.2010","status":"downloading","trackedDownloadStatus":"ok","trackedDownloadState":"downloading","size":1000,"sizeleft":250,"timeleft":"00:03:00","protocol":"torrent","downloadClient":"qBittorrent","movie":{"id":101,"tmdbId":27205,"title":"Inception"}}]}`))
+			case "/api/v3/health":
+				_, _ = w.Write([]byte(`[{"source":"IndexerStatusCheck","type":"warning","message":"Indexer slow"}]`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer radarrSrv.Close()
+
+		sonarrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v3/queue":
+				_, _ = w.Write([]byte(`{"records":[{"id":2,"seriesId":555,"title":"Breaking.Bad.S01E01","status":"downloading","size":2000,"sizeleft":1000,"series":{"id":555,"tvdbId":81189,"title":"Breaking Bad"},"episode":{"seasonNumber":1,"episodeNumber":1,"title":"Pilot"}}]}`))
+			case "/api/v3/health":
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer sonarrSrv.Close()
+
+		svc := service.NewArrService(&config.Config{
+			RadarrURL:    radarrSrv.URL,
+			RadarrAPIKey: "r-key",
+			SonarrURL:    sonarrSrv.URL,
+			SonarrAPIKey: "s-key",
+		}, repository.NewSettingRepository(db), titlesRepo, db)
+
+		res, err := svc.GetActiveQueue(context.Background())
+		require.NoError(t, err)
+		assert.True(t, res.Radarr.Configured)
+		assert.True(t, res.Radarr.Reachable)
+		assert.Len(t, res.Radarr.Health, 1)
+		assert.True(t, res.Sonarr.Configured)
+		assert.True(t, res.Sonarr.Reachable)
+		require.Len(t, res.Queue, 2)
+
+		assert.Equal(t, "radarr", res.Queue[0].App)
+		require.NotNil(t, res.Queue[0].TitleID)
+		assert.Equal(t, movieTitleID, *res.Queue[0].TitleID)
+		assert.InDelta(t, 75.0, res.Queue[0].ProgressPercent, 0.1)
+
+		assert.Equal(t, "sonarr", res.Queue[1].App)
+		require.NotNil(t, res.Queue[1].TitleID)
+		assert.Equal(t, seriesTitleID, *res.Queue[1].TitleID)
+		require.NotNil(t, res.Queue[1].SeasonNumber)
+		assert.Equal(t, 1, *res.Queue[1].SeasonNumber)
+
+		// Second call within 15s hits cache (no extra HTTP requests)
+		callsBefore := radarrCalls
+		res2, err := svc.GetActiveQueue(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, callsBefore, radarrCalls)
+		assert.Len(t, res2.Queue, 2)
+	})
+
+	t.Run("partial outage degrades gracefully", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		defer db.Close()
+		titlesRepo := repository.NewTitleRepository(db)
+
+		badRadarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer badRadarr.Close()
+
+		goodSonarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v3/queue":
+				_, _ = w.Write([]byte(`{"records":[{"id":9,"seriesId":1,"title":"Show.S01E02","status":"queued","size":100,"sizeleft":100}]}`))
+			case "/api/v3/health":
+				_, _ = w.Write([]byte(`[]`))
+			}
+		}))
+		defer goodSonarr.Close()
+
+		svc := service.NewArrService(&config.Config{
+			RadarrURL:    badRadarr.URL,
+			RadarrAPIKey: "r-key",
+			SonarrURL:    goodSonarr.URL,
+			SonarrAPIKey: "s-key",
+		}, repository.NewSettingRepository(db), titlesRepo, db)
+
+		res, err := svc.GetActiveQueue(context.Background())
+		require.NoError(t, err)
+		assert.False(t, res.Radarr.Reachable)
+		assert.NotEmpty(t, res.Radarr.Error)
+		assert.True(t, res.Sonarr.Reachable)
+		require.Len(t, res.Queue, 1)
+		assert.Equal(t, "sonarr", res.Queue[0].App)
+	})
+
+	t.Run("unconfigured apps return empty status", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		defer db.Close()
+		svc := service.NewArrService(&config.Config{}, repository.NewSettingRepository(db), repository.NewTitleRepository(db), db)
+
+		res, err := svc.GetActiveQueue(context.Background())
+		require.NoError(t, err)
+		assert.False(t, res.Radarr.Configured)
+		assert.False(t, res.Sonarr.Configured)
+		assert.Empty(t, res.Queue)
+	})
+}

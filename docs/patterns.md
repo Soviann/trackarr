@@ -190,7 +190,8 @@
 | GET | `/api/anilist/auth` | `anilistAuth.Authorize` | Generate AniList OAuth authorize URL |
 | POST | `/api/anilist/token` | `anilistAuth.SaveToken` | Save AniList OAuth access token |
 | DELETE | `/api/anilist/token` | `anilistAuth.Disconnect` | Disconnect AniList integration |
-| GET | `/api/admin/counts` | `admin.Counts` | Library and queue totals for admin navbar badge |
+| `GET` | `/api/admin/counts` | `admin.Counts` | Library and queue totals for admin navbar badge |
+| `GET` | `/api/admin/diagnostics` | `admin.Diagnostics` | SQLite/WAL, covers, backups, cache stats, scheduler job history & recent client errors |
 | GET | `/api/admin/tasks` | `admin.ListTasks` | Task queue inspection |
 | POST | `/api/admin/tasks/{id}/retry` | `admin.RetryTask` | Retry failed task |
 | DELETE | `/api/admin/tasks/{id}` | `admin.DeleteTask` | Delete individual task |
@@ -231,6 +232,7 @@
 | GET | `/api/arr/{app}/rootfolder` | `arr.ProxyRootFolder` | Proxy root folder options from Radarr/Sonarr |
 | GET | `/api/arr/{app}/qualityprofile` | `arr.ProxyQualityProfile` | Proxy quality profile options from Radarr/Sonarr |
 | GET | `/api/arr/title/{id}` | `arr.GetTitleArr` | Get title Arr configuration, live status, episode counts, and Sonarr season details |
+| GET | `/api/arr/activity` | `arr.GetActivity` | Live Radarr/Sonarr queue items (reconciled to `title_id`) & health issues (`arr:read`, 15s cache) |
 | PUT | `/api/arr/title/{id}` | `arr.UpdateTitleArr` | Update title Arr configuration and status |
 | DELETE | `/api/arr/title/{id}` | `arr.DeleteTitleArr` | Delete movie from Radarr or series from Sonarr (`delete_files`, `add_import_exclusion`), clearing Arr ID, title/episode `downloaded_at`, and updating `sonarr_deleted_at` |
 | PUT | `/api/arr/title/{id}/seasons/{seasonNumber}` | `arr.UpdateSeasonMonitoring` | Toggle `monitored` for a single Sonarr season and return updated `ArrTitleDetails` |
@@ -367,6 +369,7 @@
 | `/admin/auth` | `AdminAuth` | `pages/AdminAuth.tsx` | Authentication & Security (840px): Access mode (hybrid/local/Google OAuth), local credentials, emergency recovery key, trusted-proxy status notice, API Keys management, and sticky AdminHeader |
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
 | `/admin/tasks` | `AdminTasks` | `pages/AdminTasks.tsx` | Background task queue & diagnostics: widescreen scannable layout (1200px), sticky AdminHeader, and centered floating batch action bar |
+| `/admin/diagnostics` | `AdminDiagnostics` | `pages/AdminDiagnostics.tsx` | Diagnostics Center: live `*arr` queue/health, SQLite/WAL storage, cache metrics, scheduler history, backups & recent browser errors |
 | `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |
 | `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched media sync (movies & series), manual watched-media catchup with mandatory dry-run preview `BottomSheet`, *Ignored Jellyfin Titles* exclusions management (`GET`/`DELETE /api/admin/jellyfin/exclusions`), and setup guides |
 | `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, live token refresh, disconnect confirmation modal, and sticky AdminHeader |

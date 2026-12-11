@@ -521,3 +521,18 @@ func TestScheduler_ExtendedCreditsCatchUp(t *testing.T) {
 		assert.Contains(t, *got.Credits, "Hans Zimmer")
 	})
 }
+
+func TestScheduler_JobStatuses(t *testing.T) {
+	var nilSched *Scheduler
+	assert.Empty(t, nilSched.JobStatuses())
+
+	db := setupSchedulerTestDB(t)
+	sched := NewScheduler(db, nil, nil, nil, nil)
+	sched.RunMaintenance(context.Background())
+
+	statuses := sched.JobStatuses()
+	require.Len(t, statuses, 1)
+	assert.Equal(t, "maintenance", statuses[0].Job)
+	assert.Equal(t, "ok", statuses[0].Status)
+	assert.False(t, statuses[0].LastRunAt.IsZero())
+}

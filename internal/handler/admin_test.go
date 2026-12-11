@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Soviann/trackarr/internal/cache"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
@@ -355,4 +359,74 @@ func TestAdminHandler_TestNotificationChannel(t *testing.T) {
 		httputil.WrapHandler(h.TestNotificationChannel)(rrBad, reqBad)
 		assert.Equal(t, http.StatusBadRequest, rrBad.Code)
 	}
+}
+
+func TestAdminHandler_Diagnostics(t *testing.T) {
+	db, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	t.Cleanup(func() { db.Close() })
+
+	dataDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "covers"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "backups"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "covers", "c1.jpg"), []byte("12345"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "backups", "backup.json"), []byte("{}"), 0o644))
+
+	taskRepo := repository.NewTaskRepository(db)
+	titleRepo := repository.NewTitleRepository(db)
+	settingRepo := repository.NewSettingRepository(db)
+	h := handler.NewAdminHandler(context.Background(), db, taskRepo, titleRepo, settingRepo, nil, nil)
+
+	c := cache.New(16, time.Minute)
+	c.Set("k", "v")
+	_, _ = c.Get("k")
+
+	sched := service.NewScheduler(db, nil, nil, nil, nil)
+	sched.RunMaintenance(context.Background())
+
+	ce := &handler.ClientErrorHandler{}
+	reqErr := httptest.NewRequest(http.MethodPost, "/api/client-errors", strings.NewReader(`{"message":"boom"}`))
+	reqErr.Header.Set("Content-Type", "application/json")
+	require.NoError(t, ce.Handle(httptest.NewRecorder(), reqErr))
+
+	h.SetDiagnosticsDeps(dataDir, c, sched, ce)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/diagnostics", nil)
+	rr := httptest.NewRecorder()
+	require.NoError(t, h.Diagnostics(rr, req))
+	assert.Equal(t, http.StatusOK, rr.Code)
+
+	var payload struct {
+		Database struct {
+			PageCount int64 `json:"page_count"`
+		} `json:"database"`
+		Covers struct {
+			Count      int   `json:"count"`
+			TotalBytes int64 `json:"total_bytes"`
+		} `json:"covers"`
+		Backups struct {
+			Count int `json:"count"`
+		} `json:"backups"`
+		Cache struct {
+			Hits uint64 `json:"hits"`
+		} `json:"cache"`
+		Scheduler []struct {
+			Job    string `json:"job"`
+			Status string `json:"status"`
+		} `json:"scheduler"`
+		ClientErrors []struct {
+			Message string `json:"message"`
+		} `json:"client_errors"`
+	}
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&payload))
+	assert.Greater(t, payload.Database.PageCount, int64(0))
+	assert.Equal(t, 1, payload.Covers.Count)
+	assert.Equal(t, int64(5), payload.Covers.TotalBytes)
+	assert.Equal(t, 1, payload.Backups.Count)
+	assert.Equal(t, uint64(1), payload.Cache.Hits)
+	require.Len(t, payload.Scheduler, 1)
+	assert.Equal(t, "maintenance", payload.Scheduler[0].Job)
+	require.Len(t, payload.ClientErrors, 1)
+	assert.Equal(t, "boom", payload.ClientErrors[0].Message)
 }

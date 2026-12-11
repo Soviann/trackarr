@@ -55,3 +55,25 @@ func TestClientErrorHandler_Handle(t *testing.T) {
 		assert.Equal(t, http.StatusNoContent, w.Code)
 	})
 }
+
+func TestClientErrorHandler_RecentBounded(t *testing.T) {
+	var nilHandler *handler.ClientErrorHandler
+	assert.Empty(t, nilHandler.Recent())
+
+	h := &handler.ClientErrorHandler{}
+	for i := 0; i < 60; i++ {
+		body := `{"message":"err-` + strings.Repeat("x", i%5) + `"}`
+		if i == 59 {
+			body = `{"message":"latest-error\nwith-newline","stack":"line1\rline2"}`
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/client-errors", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		assert.NoError(t, h.Handle(w, r))
+	}
+
+	recent := h.Recent()
+	assert.Len(t, recent, 50)
+	assert.Equal(t, "latest-error with-newline", recent[0].Message)
+	assert.Equal(t, "line1 line2", recent[0].Stack)
+}

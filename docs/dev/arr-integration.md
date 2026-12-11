@@ -117,6 +117,9 @@ When opening `ArrPushSheet`:
   - Processes deletion events (`MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`) to clear `downloaded_at` (and `radarr_id` / `sonarr_id` on full item deletion).
 - **Manual Reconciliation (`POST /api/admin/arr/reconcile`)**:
   - Enqueues `TaskTypeArrReconcile` to reconcile Radarr/Sonarr library links and episode/movie `downloaded_at` availability against live Arr state on demand from `/admin/arr`.
+- **Live Queue & Health (`GET /api/arr/activity` / `ArrService.GetActiveQueue`)**:
+  - Requires `model.ScopeArrRead`. Queries `/api/v3/queue` (`pageSize=50`, `includeUnknownMovieItems=false` / `includeUnknownSeriesItems=false`) and `/api/v3/health` on configured Radarr and Sonarr instances in parallel (4s per-app timeout, 15s in-memory cache, graceful per-app degradation).
+  - Reconciles active queue items to local `title_id` via `radarr_id`/`sonarr_id` with `tmdb_id`/`tvdb_id` fallback, surfacing progress, size, ETA, and errors in `/admin/diagnostics` and as an active download banner in `ArrPushSheet`.
 
 
 

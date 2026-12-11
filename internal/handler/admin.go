@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Soviann/trackarr/internal/cache"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/repository"
@@ -32,6 +33,10 @@ type AdminHandler struct {
 	backupSvc       *service.BackupService
 	notifDispatcher *notifications.Dispatcher
 	shutdownWG      *sync.WaitGroup // optional — joined on shutdown so RefreshAll goroutine can finish
+	dataDir         string
+	readCache       *cache.Cache
+	scheduler       *service.Scheduler
+	clientErrors    *ClientErrorHandler
 }
 
 func NewAdminHandler(serverCtx context.Context, writeDB *sql.DB, tasks *repository.TaskRepository, titles *repository.TitleRepository, settings *repository.SettingRepository, bgSvc *service.BackgroundService, backupSvc *service.BackupService) *AdminHandler {

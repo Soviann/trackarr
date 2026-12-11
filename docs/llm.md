@@ -263,6 +263,7 @@
 - `POST /api/admin/system-settings/test/{service}` : Test connection for TMDB, TVDB, Gemini, Radarr, Sonarr, Prowlarr.
 - `POST /api/admin/system-settings/vapid/generate` : Auto-generate fresh NIST P-256 VAPID keypair.
 - `GET /api/admin/counts` : Total library titles and queued items for admin navbar badge.
+- `GET /api/admin/diagnostics` : SQLite/WAL sizes & `PRAGMA` page stats, cover/backup inventories, `cache.Stats()`, `Scheduler.JobStatuses()`, and recent `/api/client-errors` ring buffer (`JWTAuth`).
 - `GET /api/admin/tasks` : List background queue tasks and dead tasks.
 - `POST /api/admin/tasks/{id}/retry` : Retry a dead task.
 - `DELETE /api/admin/tasks/{id}` : Delete individual task.
@@ -296,6 +297,7 @@
 - `POST /api/webhook/arr/{secret}` : Ingest Radarr & Sonarr download/upgrade/delete webhooks (`MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`).
 - `GET /api/arr/{app}/rootfolder` & `GET /api/arr/{app}/qualityprofile` : Proxy Radarr/Sonarr root folders and quality profiles.
 - `GET /api/arr/title/{id}` & `PUT /api/arr/title/{id}` : Check Arr library status (including Sonarr `status`, `episode_file_count`, `total_episode_count`, `size_on_disk`, and `seasons[]`) and edit quality profile / root folder / monitored flag.
+- `GET /api/arr/activity` : Live Radarr/Sonarr queue items (reconciled to `title_id`) and `/api/v3/health` warnings (`arr:read` scope, 4s timeout, 15s memory cache, graceful per-app degradation).
 - `DELETE /api/arr/title/{id}` : Delete movie from Radarr or series from Sonarr (`delete_files`, `add_import_exclusion`, defaulting to `true`), clearing `radarr_id`/`sonarr_id`, `titles.downloaded_at`, and `episodes.downloaded_at` (plus setting/clearing `sonarr_deleted_at` per `add_import_exclusion`) while preserving watch status/notes/history (`arr:write` scope).
 - `PUT /api/arr/title/{id}/seasons/{seasonNumber}` : Toggle `monitored` on a single Sonarr season (`{"monitored": bool}`, `seasonNumber >= 0`) and return updated `ArrTitleDetails` (`arr:write` scope).
 - `POST /api/arr/title/{id}/search` : Trigger immediate `MoviesSearch` (Radarr) or `SeriesSearch` (Sonarr) command via `/api/v3/command` (`arr:write` scope).

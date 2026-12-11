@@ -172,3 +172,34 @@ func TestCache_Concurrency(t *testing.T) {
 	wg.Wait()
 	require.True(t, c.Len() <= 50)
 }
+
+func TestCache_Stats(t *testing.T) {
+	c := cache.New(2, 40*time.Millisecond)
+	c.Set("k1", "v1", cache.TagTitles)
+	c.Set("k2", "v2", cache.TagStats)
+
+	// 1 hit, 1 miss
+	_, ok := c.Get("k1")
+	require.True(t, ok)
+	_, ok = c.Get("missing")
+	require.False(t, ok)
+
+	// Overflow eviction on 3rd distinct key
+	c.Set("k3", "v3", cache.TagTitles)
+
+	// Tag invalidation
+	c.Invalidate(cache.TagStats)
+
+	// TTL expiry eviction
+	time.Sleep(55 * time.Millisecond)
+	_, ok = c.Get("k3")
+	require.False(t, ok)
+
+	st := c.Stats()
+	assert.Equal(t, 2, st.MaxEntries)
+	assert.Equal(t, uint64(1), st.Hits)
+	assert.Equal(t, uint64(2), st.Misses)
+	assert.Equal(t, uint64(2), st.Evictions) // 1 overflow + 1 TTL expiry
+	assert.Equal(t, uint64(1), st.Invalidations)
+	assert.InDelta(t, 1.0/3.0, st.HitRate, 0.01)
+}

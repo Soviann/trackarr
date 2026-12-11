@@ -153,7 +153,7 @@ func Serve(distFS embed.FS) error {
 		scheduler.Start(ctx, 24*time.Hour)
 	}
 
-	r := router.NewWithNotifier(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher)
+	r := router.NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher, scheduler)
 
 	// Task queue worker
 	worker := service.NewTaskQueueWorker(taskRepo, titleRepo, pipeline, tmdbClient, anilistClient, pushSvc, settingRepo, cfg.DataDir, titleSvc, writeDB)

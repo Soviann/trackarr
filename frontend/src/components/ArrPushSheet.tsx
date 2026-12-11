@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks'
-import type { Title, TitleType, ArrTitleDetails, ArrSeasonDetails } from '../types'
+import type { Title, TitleType, ArrTitleDetails, ArrSeasonDetails, ArrActivityResponse, ArrQueueItem } from '../types'
 import { apiFetch } from '../api'
 import { getName, getCoverUrl, formatBytes } from '../utils'
 import { BottomSheet } from './BottomSheet'
@@ -95,6 +95,7 @@ export function ArrPushSheet({ open, onClose, title, onSuccess, onUnlinked, onDe
   const [rootFolders, setRootFolders] = useState<RootFolder[]>([])
   const [qualityProfiles, setQualityProfiles] = useState<QualityProfile[]>([])
   const [arrDetails, setArrDetails] = useState<ArrTitleDetails | null>(null)
+  const [activeDownloads, setActiveDownloads] = useState<ArrQueueItem[]>([])
   const [staleMissing, setStaleMissing] = useState(false)
 
   const [monitored, setMonitored] = useState('true')
@@ -119,6 +120,7 @@ export function ArrPushSheet({ open, onClose, title, onSuccess, onUnlinked, onDe
       setError(null)
       setStaleMissing(false)
       setArrDetails(null)
+      setActiveDownloads([])
       setTogglingSeason(null)
       setSearching(false)
       setSearchSuccess(false)
@@ -133,6 +135,7 @@ export function ArrPushSheet({ open, onClose, title, onSuccess, onUnlinked, onDe
     setError(null)
     setStaleMissing(false)
     setArrDetails(null)
+    setActiveDownloads([])
     setTogglingSeason(null)
     setSearching(false)
     setSearchSuccess(false)
@@ -145,11 +148,13 @@ export function ArrPushSheet({ open, onClose, title, onSuccess, onUnlinked, onDe
       apiFetch<RootFolder[]>(`/arr/${app}/rootfolder`).catch(() => [] as RootFolder[]),
       apiFetch<QualityProfile[]>(`/arr/${app}/qualityprofile`).catch(() => [] as QualityProfile[]),
       apiFetch<ArrTitleDetails>(`/arr/title/${title.id}`).catch(() => null),
-    ]).then(([settings, rfList, qpList, liveDetails]) => {
+      apiFetch<ArrActivityResponse>('/arr/activity').catch(() => null),
+    ]).then(([settings, rfList, qpList, liveDetails, activity]) => {
       if (cancelled) return
       setRootFolders(rfList)
       setQualityProfiles(qpList)
       setArrDetails(liveDetails)
+      setActiveDownloads((activity?.queue ?? []).filter(item => item.title_id === title.id))
 
       if (liveDetails?.exists) {
         setMonitored(liveDetails.monitored ? 'true' : 'false')
@@ -395,6 +400,31 @@ export function ArrPushSheet({ open, onClose, title, onSuccess, onUnlinked, onDe
             )}
           </div>
         </div>
+
+        {activeDownloads.length > 0 && (
+          <div className={s.downloadBanner} role="status">
+            <div className={s.downloadBannerHeader}>
+              <span>{t('arrPush.activeDownloadTitle')}</span>
+              <span>{activeDownloads[0].progress_percent.toFixed(0)}%</span>
+            </div>
+            {activeDownloads.map(dl => (
+              <div key={`${dl.app}-${dl.id}`} className={s.downloadItem}>
+                <div className={s.progressTrack}>
+                  <div className={s.progressFill} style={{ width: `${Math.min(100, Math.max(0, dl.progress_percent))}%` }} />
+                </div>
+                <div className={s.downloadMeta}>
+                  <span>
+                    {dl.season_number != null && dl.episode_number != null
+                      ? `S${String(dl.season_number).padStart(2, '0')}E${String(dl.episode_number).padStart(2, '0')} • `
+                      : ''}
+                    {formatBytes(dl.size_bytes - dl.size_left_bytes, locale)} / {formatBytes(dl.size_bytes, locale)}
+                  </span>
+                  {dl.time_left && <span>{t('arrPush.activeDownloadRemaining', { time: dl.time_left })}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {confirmingDelete ? (
           <div className={s.confirmSection}>

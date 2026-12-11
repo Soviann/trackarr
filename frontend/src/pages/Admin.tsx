@@ -6,7 +6,7 @@ import { routeTo } from '../routes'
 import { useTranslation, getLocaleTag } from '../i18n'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
 import { BottomSheet } from '../components/BottomSheet'
-import type { RefreshAllProgress, Settings } from '../types'
+import type { RefreshAllProgress, Settings, ArrActivityResponse, DiagnosticsResponse } from '../types'
 import s from './Admin.module.css'
 
 interface AdminCounts {
@@ -53,6 +53,16 @@ export function Admin({ path }: { path?: string }) {
   const { data: authSettings } = useApi<AuthSettings>('/admin/auth-settings')
   const { data: sysSettings } = useApi<SystemSettings>('/admin/system-settings')
   const { data: appSettings } = useApi<Settings>('/settings')
+  const { data: arrActivity } = useApi<ArrActivityResponse>('/arr/activity')
+  const { data: diagSummary } = useApi<DiagnosticsResponse>('/admin/diagnostics')
+
+  const diagnosticsWarnings =
+    (arrActivity?.radarr?.configured && !arrActivity.radarr.reachable ? 1 : 0) +
+    (arrActivity?.sonarr?.configured && !arrActivity.sonarr.reachable ? 1 : 0) +
+    (arrActivity?.radarr?.health?.length ?? 0) +
+    (arrActivity?.sonarr?.health?.length ?? 0) +
+    (diagSummary?.scheduler?.filter(j => j.status === 'error').length ?? 0) +
+    (diagSummary?.client_errors?.length ?? 0)
 
   const isMediaServerConfigured = Boolean(appSettings?.jellyfin_configured || appSettings?.plex_last_scrobble_at)
 
@@ -306,6 +316,39 @@ export function Admin({ path }: { path?: string }) {
                 <span className={`${s.badgeStatus} ${s.active}`}>{t('admin.upToDate')}</span>
               </div>
               <span className={s.cardDesc}>{t('admin.seasonAuditDesc')}</span>
+            </div>
+            <svg className={s.cardArrow} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+
+          {/* Diagnostics Center */}
+          <button
+            type="button"
+            className={s.card}
+            onClick={() => route(routeTo.adminDiagnostics())}
+            style={{
+              '--card-color': diagnosticsWarnings > 0 ? 'var(--status-warn)' : 'var(--accent)',
+              '--badge-bg': 'var(--status-warn)',
+              '--badge-color': '#000',
+            } as Record<string, string>}
+          >
+            <div className={s.cardIconWrap}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+              </svg>
+            </div>
+            <div className={s.cardContent}>
+              <div className={s.cardTop}>
+                <span className={s.cardLabel}>{t('admin.diagnostics')}</span>
+                {diagnosticsWarnings > 0 ? (
+                  <span className={s.badgeCount}>{diagnosticsWarnings}</span>
+                ) : (
+                  <span className={`${s.badgeStatus} ${s.active}`}>{t('admin.diagnosticsHealthy')}</span>
+                )}
+              </div>
+              <span className={s.cardDesc}>{t('admin.diagnosticsDesc')}</span>
             </div>
             <svg className={s.cardArrow} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="9 18 15 12 9 6" />

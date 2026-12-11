@@ -718,4 +718,98 @@ export interface ActivePlaybackSession {
   updated_at: string
 }
 
+export interface ArrHealthIssue {
+  source: string
+  type: 'warning' | 'error' | string
+  message: string
+  wiki_url?: string
+}
+
+export interface ArrAppStatus {
+  configured: boolean
+  reachable: boolean
+  error?: string
+  health: ArrHealthIssue[]
+}
+
+export interface ArrQueueItem {
+  app: 'radarr' | 'sonarr'
+  id: number
+  title_id?: number
+  title: string
+  status: string
+  tracked_download_status?: string
+  tracked_download_state?: string
+  progress_percent: number
+  size_bytes: number
+  size_left_bytes: number
+  time_left?: string
+  estimated_completion_at?: string
+  protocol?: string
+  download_client?: string
+  season_number?: number
+  episode_number?: number
+  episode_title?: string
+  error_message?: string
+}
+
+export interface ArrActivityResponse {
+  radarr: ArrAppStatus
+  sonarr: ArrAppStatus
+  queue: ArrQueueItem[]
+  fetched_at: string
+}
+
+export interface DiagnosticsSchedulerJob {
+  job: string
+  last_run_at: string
+  duration_ms: number
+  status: 'ok' | 'error' | 'skipped'
+  summary?: string
+  last_error?: string
+}
+
+export interface DiagnosticsClientError {
+  timestamp: string
+  message: string
+  stack?: string
+}
+
+export interface DiagnosticsBackupFile {
+  name: string
+  size_bytes: number
+  modified_at: string
+}
+
+export interface DiagnosticsResponse {
+  database: {
+    db_size_bytes: number
+    wal_size_bytes: number
+    page_count: number
+    freelist_count: number
+    page_size: number
+  }
+  covers: {
+    count: number
+    total_bytes: number
+  }
+  backups: {
+    count: number
+    total_bytes: number
+    files: DiagnosticsBackupFile[]
+  }
+  cache: {
+    entries: number
+    max_entries: number
+    hits: number
+    misses: number
+    evictions: number
+    invalidations: number
+    hit_rate: number
+  }
+  scheduler: DiagnosticsSchedulerJob[]
+  client_errors: DiagnosticsClientError[]
+  generated_at: string
+}
+
 

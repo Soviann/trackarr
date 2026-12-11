@@ -3,6 +3,7 @@ package cache
 import (
 	"container/list"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,12 +27,27 @@ type entry struct {
 // Cache is a thread-safe, tag-indexed in-memory read cache with bounded
 // capacity (evicting oldest on overflow) and TTL expiry.
 type Cache struct {
-	mu         sync.RWMutex
-	maxEntries int
-	ttl        time.Duration
-	entries    map[string]*entry
-	tags       map[string]map[string]struct{}
-	order      *list.List
+	mu            sync.RWMutex
+	maxEntries    int
+	ttl           time.Duration
+	entries       map[string]*entry
+	tags          map[string]map[string]struct{}
+	order         *list.List
+	hits          atomic.Uint64
+	misses        atomic.Uint64
+	evictions     atomic.Uint64
+	invalidations atomic.Uint64
+}
+
+// Stats holds a snapshot of cache performance counters and capacity.
+type Stats struct {
+	Entries       int     `json:"entries"`
+	MaxEntries    int     `json:"max_entries"`
+	Hits          uint64  `json:"hits"`
+	Misses        uint64  `json:"misses"`
+	Evictions     uint64  `json:"evictions"`
+	Invalidations uint64  `json:"invalidations"`
+	HitRate       float64 `json:"hit_rate"`
 }
 
 // New creates an initialized Cache. Non-positive maxEntries or ttl fallback
@@ -58,6 +74,7 @@ func (c *Cache) Get(key string) (any, bool) {
 	e, ok := c.entries[key]
 	if !ok {
 		c.mu.RUnlock()
+		c.misses.Add(1)
 		return nil, false
 	}
 
@@ -66,13 +83,16 @@ func (c *Cache) Get(key string) (any, bool) {
 		c.mu.Lock()
 		if e2, ok2 := c.entries[key]; ok2 && time.Now().After(e2.expiresAt) {
 			c.removeEntry(e2)
+			c.evictions.Add(1)
 		}
 		c.mu.Unlock()
+		c.misses.Add(1)
 		return nil, false
 	}
 
 	val := e.value
 	c.mu.RUnlock()
+	c.hits.Add(1)
 	return val, true
 }
 
@@ -101,6 +121,7 @@ func (c *Cache) SetWithTTL(key string, value any, ttl time.Duration, tags ...str
 		}
 		oldest := oldestElem.Value.(*entry)
 		c.removeEntry(oldest)
+		c.evictions.Add(1)
 	}
 
 	e := &entry{
@@ -144,6 +165,7 @@ func (c *Cache) Invalidate(tags ...string) {
 	for k := range keysToEvict {
 		if e, ok := c.entries[k]; ok {
 			c.removeEntry(e)
+			c.invalidations.Add(1)
 		}
 	}
 }
@@ -153,9 +175,36 @@ func (c *Cache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if n := len(c.entries); n > 0 {
+		c.invalidations.Add(uint64(n))
+	}
 	c.entries = make(map[string]*entry)
 	c.tags = make(map[string]map[string]struct{})
 	c.order.Init()
+}
+
+// Stats returns a point-in-time snapshot of cache counters and utilization.
+func (c *Cache) Stats() Stats {
+	c.mu.RLock()
+	entries := len(c.entries)
+	maxEntries := c.maxEntries
+	c.mu.RUnlock()
+
+	hits := c.hits.Load()
+	misses := c.misses.Load()
+	var hitRate float64
+	if total := hits + misses; total > 0 {
+		hitRate = float64(hits) / float64(total)
+	}
+	return Stats{
+		Entries:       entries,
+		MaxEntries:    maxEntries,
+		Hits:          hits,
+		Misses:        misses,
+		Evictions:     c.evictions.Load(),
+		Invalidations: c.invalidations.Load(),
+		HitRate:       hitRate,
+	}
 }
 
 // Len returns the current number of cached entries.

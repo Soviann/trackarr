@@ -7,6 +7,9 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 ## [Unreleased]
 
 ### Ajouté
+- **Centre de diagnostics & file `*arr` en direct (`/admin/diagnostics`, `GET /api/admin/diagnostics`, `GET /api/arr/activity`)** :
+  - Ajout de la page **Centre de diagnostics** dans l'administration (avec badge d'alerte sur le tableau de bord) regroupant la taille de la base SQLite et du journal WAL, l'inventaire des affiches et sauvegardes, les statistiques du cache mémoire, l'historique des tâches planifiées et les 50 dernières erreurs navigateur.
+  - Interrogation en parallèle de Radarr et Sonarr (file de téléchargement active et alertes de santé, cache mémoire 15 s, dégradation gracieuse par service) avec réconciliation automatique vers les fiches Trackarr et bandeau de téléchargement en direct dans `ArrPushSheet`.
 - **Routeur de notifications multicanal & alertes localisées (`internal/service/notifications/`, `/admin/notifications`)** :
   - Ajout de la diffusion parallèle (délai maximal de 5 s par canal, isolation des erreurs) vers **ntfy** (canal principal, authentification Bearer/Basic), **Webhook JSON générique** (compatible ponts WhatsApp, n8n, avec signature optionnelle `X-Trackarr-Signature` HMAC-SHA256), **Discord**, **Gotify** et **Telegram** en complément du Web Push.
   - Validation des URL des canaux (schémas `http`/`https` uniquement, blocage des adresses de métadonnées cloud `169.254.169.254`, prise en charge des instances auto-hébergées locales) et masquage des secrets dans les paramètres système.

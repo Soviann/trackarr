@@ -36,6 +36,7 @@ const AdminJellyfin = lazy(() => import('./pages/AdminJellyfin').then((m) => ({ 
 const AdminAniList = lazy(() => import('./pages/AdminAniList').then((m) => ({ default: m.AdminAniList })))
 const AdminArr = lazy(() => import('./pages/AdminArr').then((m) => ({ default: m.AdminArr })))
 const AdminSeasonAudit = lazy(() => import('./pages/AdminSeasonAudit').then((m) => ({ default: m.AdminSeasonAudit })))
+const AdminDiagnostics = lazy(() => import('./pages/AdminDiagnostics').then((m) => ({ default: m.AdminDiagnostics })))
 const Help = lazy(() => import('./pages/Help').then((m) => ({ default: m.Help })))
 const Validate = lazy(() => import('./pages/Validate').then((m) => ({ default: m.Validate })))
 const MatchReview = lazy(() => import('./pages/MatchReview').then((m) => ({ default: m.MatchReview })))
@@ -461,6 +462,7 @@ export function App() {
                 <AdminAniList path={ROUTE_PATHS.adminAniList} />
                 <AdminArr path={ROUTE_PATHS.adminArr} />
                 <AdminSeasonAudit path={ROUTE_PATHS.adminSeasonAudit} />
+                <AdminDiagnostics path={ROUTE_PATHS.adminDiagnostics} />
                 <Help path={ROUTE_PATHS.adminHelp} />
                 <AnilistCallback path={ROUTE_PATHS.anilistCallback} />
                 <MatchReview path={ROUTE_PATHS.matchReview} />

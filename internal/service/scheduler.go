@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +44,16 @@ type JellyfinMediaSyncer interface {
 	SyncUnwatchedMedia(ctx context.Context) (JellyfinMovieSyncSummary, error)
 }
 
+// SchedulerJobStatus captures the latest execution telemetry for a scheduled job.
+type SchedulerJobStatus struct {
+	Job        string    `json:"job"`
+	LastRunAt  time.Time `json:"last_run_at"`
+	DurationMs int64     `json:"duration_ms"`
+	Status     string    `json:"status"` // "ok" | "error" | "skipped"
+	Summary    string    `json:"summary,omitempty"`
+	LastError  string    `json:"last_error,omitempty"`
+}
+
 // Scheduler orchestrates periodic background jobs (daily metadata refresh,
 // periodic missing cover fetch, weekly unused cover cleanup, and annual wrapped checks).
 type Scheduler struct {
@@ -56,6 +68,8 @@ type Scheduler struct {
 	jellyfinMediaSyncer JellyfinMediaSyncer
 	dataDir             string
 	shutdownWG          *sync.WaitGroup
+	histMu              sync.RWMutex
+	jobHistory          map[string]SchedulerJobStatus
 }
 
 // SetBackupService configures automated daily SQLite + JSON backups in <dataDir>/backups.
@@ -127,7 +141,44 @@ func NewScheduler(
 		covers:            covers,
 		statsRepo:         statsRepo,
 		wrappedRepo:       wrappedRepo,
+		jobHistory:        make(map[string]SchedulerJobStatus),
 	}
+}
+
+func (s *Scheduler) recordJob(job string, start time.Time, status, summary, errMsg string) {
+	if s == nil {
+		return
+	}
+	s.histMu.Lock()
+	defer s.histMu.Unlock()
+	if s.jobHistory == nil {
+		s.jobHistory = make(map[string]SchedulerJobStatus)
+	}
+	s.jobHistory[job] = SchedulerJobStatus{
+		Job:        job,
+		LastRunAt:  start.UTC(),
+		DurationMs: time.Since(start).Milliseconds(),
+		Status:     status,
+		Summary:    summary,
+		LastError:  errMsg,
+	}
+}
+
+// JobStatuses returns a deterministic snapshot of the latest recorded status for each scheduled job.
+func (s *Scheduler) JobStatuses() []SchedulerJobStatus {
+	if s == nil {
+		return []SchedulerJobStatus{}
+	}
+	s.histMu.RLock()
+	defer s.histMu.RUnlock()
+	out := make([]SchedulerJobStatus, 0, len(s.jobHistory))
+	for _, st := range s.jobHistory {
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Job < out[j].Job
+	})
+	return out
 }
 
 // SetShutdownWG registers a WaitGroup the scheduler goroutine increments on start
@@ -229,6 +280,8 @@ func (s *Scheduler) RunMaintenance(ctx context.Context) {
 	if s == nil || s.writeDB == nil {
 		return
 	}
+	start := time.Now()
+	var errMsgs []string
 
 	var purged int64
 	err := database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
@@ -238,73 +291,110 @@ func (s *Scheduler) RunMaintenance(ctx context.Context) {
 	})
 	if err != nil {
 		log.Printf("scheduler: purge completed tasks failed: %v", err)
+		errMsgs = append(errMsgs, fmt.Sprintf("purge: %v", err))
 	} else if purged > 0 {
 		log.Printf("scheduler: purged %d old tasks", purged)
 	}
 
 	if _, err := s.writeDB.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
 		log.Printf("scheduler: wal_checkpoint failed: %v", err)
+		errMsgs = append(errMsgs, fmt.Sprintf("wal_checkpoint: %v", err))
 	} else {
 		log.Println("scheduler: wal_checkpoint(PASSIVE) completed")
 	}
 
+	backupDone := false
 	if s.backupSvc != nil && s.dataDir != "" {
 		backupDir := filepath.Join(s.dataDir, "backups")
 		if err := s.backupSvc.WriteAutomatedBackups(ctx, backupDir, 7); err != nil {
 			log.Printf("scheduler: automated backup failed: %v", err)
+			errMsgs = append(errMsgs, fmt.Sprintf("backup: %v", err))
 		} else {
 			log.Printf("scheduler: automated backup completed in %s", backupDir)
+			backupDone = true
 		}
+	}
+
+	summary := fmt.Sprintf("purged=%d backup=%t", purged, backupDone)
+	if len(errMsgs) > 0 {
+		s.recordJob("maintenance", start, "error", summary, strings.Join(errMsgs, "; "))
+	} else {
+		s.recordJob("maintenance", start, "ok", summary, "")
 	}
 }
 
 func (s *Scheduler) runInitialPass(ctx context.Context) {
 	if s.covers != nil {
+		start := time.Now()
 		log.Println("scheduler: fetching missing covers")
-		if n := s.covers.FetchMissingCovers(ctx); n > 0 {
+		n := s.covers.FetchMissingCovers(ctx)
+		if n > 0 {
 			log.Printf("scheduler: fetched %d missing covers", n)
 		}
+		s.recordJob("covers_fetch", start, "ok", fmt.Sprintf("fetched=%d", n), "")
 	}
 	s.syncJellyfinMovies(ctx)
-	if s.syncSvc != nil {
-		log.Println("scheduler: starting initial title refresh")
-		s.syncSvc.RefreshTitles(ctx)
-	}
+	s.refreshMetadata(ctx, "scheduler: starting initial title refresh")
 	s.catchUpExtendedCredits(ctx)
 	s.CheckAnnualWrapped(ctx)
 }
 
 func (s *Scheduler) runScheduledPass(ctx context.Context) {
 	s.syncJellyfinMovies(ctx)
-	if s.syncSvc != nil {
-		log.Println("scheduler: starting scheduled title refresh")
-		s.syncSvc.RefreshTitles(ctx)
-	}
+	s.refreshMetadata(ctx, "scheduler: starting scheduled title refresh")
 	s.catchUpExtendedCredits(ctx)
 	s.CheckAnnualWrapped(ctx)
 
 	if s.covers != nil {
+		start := time.Now()
 		day := time.Now().Weekday()
 		log.Printf("scheduler: starting unused covers cleanup for %s", day.String())
 		s.covers.CleanupUnusedCovers(ctx, day)
+		s.recordJob("covers_cleanup", start, "ok", fmt.Sprintf("day=%s", day.String()), "")
 	}
 
 	s.RunMaintenance(ctx)
+}
+
+func (s *Scheduler) refreshMetadata(ctx context.Context, logMsg string) {
+	if s.syncSvc == nil {
+		return
+	}
+	start := time.Now()
+	log.Println(logMsg)
+	results := s.syncSvc.RefreshTitles(ctx)
+	var errCount int
+	var lastErr string
+	for _, r := range results {
+		if r.Error != nil {
+			errCount++
+			lastErr = r.Error.Error()
+		}
+	}
+	status := "ok"
+	if errCount > 0 && errCount == len(results) {
+		status = "error"
+	}
+	s.recordJob("metadata_refresh", start, status, fmt.Sprintf("titles=%d errors=%d", len(results), errCount), lastErr)
 }
 
 func (s *Scheduler) catchUpExtendedCredits(ctx context.Context) {
 	if s == nil || s.creditsCatchUpper == nil || ctx.Err() != nil {
 		return
 	}
-	if n := s.creditsCatchUpper.CatchUpExtendedCredits(ctx); n > 0 {
+	start := time.Now()
+	n := s.creditsCatchUpper.CatchUpExtendedCredits(ctx)
+	if n > 0 {
 		log.Printf("scheduler: caught up extended credits for %d titles", n)
 	}
+	s.recordJob("extended_credits", start, "ok", fmt.Sprintf("updated=%d", n), "")
 }
 
 func (s *Scheduler) syncJellyfinMovies(ctx context.Context) {
 	if s == nil {
 		return
 	}
+	start := time.Now()
 	var (
 		summary JellyfinMovieSyncSummary
 		err     error
@@ -319,12 +409,18 @@ func (s *Scheduler) syncJellyfinMovies(ctx context.Context) {
 	}
 	if err != nil {
 		log.Printf("scheduler: jellyfin unwatched sync failed: %v", err)
+		s.recordJob("jellyfin_unwatched", start, "error", "", err.Error())
 		return
 	}
 	if summary.Created > 0 || summary.Errors > 0 {
 		log.Printf("scheduler: jellyfin unwatched sync completed (fetched=%d unwatched=%d created=%d skipped=%d errors=%d)",
 			summary.Fetched, summary.Unwatched, summary.Created, summary.Skipped, summary.Errors)
 	}
+	status := "ok"
+	if summary.Errors > 0 && summary.Created == 0 && summary.Skipped == 0 {
+		status = "error"
+	}
+	s.recordJob("jellyfin_unwatched", start, status, fmt.Sprintf("fetched=%d created=%d errors=%d", summary.Fetched, summary.Created, summary.Errors), "")
 }
 
 // CheckAnnualWrapped checks if the previous calendar year has concluded and needs

@@ -106,3 +106,14 @@ Trackarr embeds a thread-safe (`sync.RWMutex`) in-memory read cache (`internal/c
 - **Deterministic Post-Commit Invalidation**: Any write transaction (via `database.WithTxContext` and `TitleWriter`, `EpisodeWriter`, `SeasonWriter`, etc.) marks active transactions dirty with domain tags (`titles`, `stats`, `calendar`). On successful commit, all related cache entries are atomically evicted. If a write rolls back or errors out, cache entries remain intact.
 - **Operational Benefits**: Eliminates passive SQLite disk reads on dashboard browsing and mobile polling while guaranteeing 100% read-after-write consistency.
 
+---
+
+## 6. Diagnostics Center (`/admin/diagnostics`)
+
+The **Diagnostics Center** (`GET /api/admin/diagnostics` + `GET /api/arr/activity`) gives a live snapshot of Trackarr's internal health without requiring SSH or container logs:
+- **SQLite & Storage**: Main database and WAL journal sizes, `PRAGMA page_count` / `freelist_count`, cached cover count/bytes, and recent automated backups in `<dataDir>/backups/`.
+- **In-Memory Read Cache**: Live entry count, capacity, hits, misses, evictions, invalidations, and hit rate (`cache.Stats()`).
+- **Scheduled Jobs**: Last run timestamp, duration, status (`ok` / `error`), summary, and last error for each background job (`Scheduler.JobStatuses()`).
+- **Recent Browser Errors**: Bounded in-memory ring buffer of the last 50 sanitized frontend errors reported via `/api/client-errors`.
+- **Live `*arr` Queue & Health**: Reachability, `/api/v3/health` warnings, and active Radarr/Sonarr downloads reconciled to local Trackarr titles.
+

@@ -27,6 +27,10 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 }
 
 func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher) *chi.Mux {
+	return NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, shutdownWG, sharedPush, sharedDispatcher, nil)
+}
+
+func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher, scheduler *service.Scheduler) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Capture raw socket peer IP before RealIP overwrites RemoteAddr from X-Forwarded-For / X-Real-IP.
@@ -156,6 +160,7 @@ func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *s
 	// In-memory read cache with tag-based invalidation
 	readCache := cache.New(cache.DefaultMaxEntries, cache.DefaultTTL)
 	database.SetInvalidator(readCache)
+	admin.SetDiagnosticsDeps(cfg.DataDir, readCache, scheduler, clientErrors)
 	titles.SetCache(readCache)
 	library.SetCache(readCache)
 	stats.SetCache(readCache)
@@ -271,6 +276,7 @@ func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *s
 			r.Get("/admin/season-audit", httputil.WrapHandler(seasonAudit.List))
 			r.Post("/admin/season-audit/accept", httputil.WrapHandler(seasonAudit.Accept))
 			r.Post("/admin/season-audit/dismiss", httputil.WrapHandler(seasonAudit.Dismiss))
+			r.Get("/admin/diagnostics", httputil.WrapHandler(admin.Diagnostics))
 
 			clientErrorsRateLimit := mw.RateLimit(ctx, 30, time.Minute)
 			r.With(clientErrorsRateLimit).Post("/client-errors", httputil.WrapHandler(clientErrors.Handle))
@@ -355,6 +361,7 @@ func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *s
 			r.Route("/arr", func(r chi.Router) {
 				r.With(mw.RequireScope(model.ScopeArrRead)).Get("/{app}/rootfolder", httputil.WrapHandler(arr.ProxyRootFolder))
 				r.With(mw.RequireScope(model.ScopeArrRead)).Get("/{app}/qualityprofile", httputil.WrapHandler(arr.ProxyQualityProfile))
+				r.With(mw.RequireScope(model.ScopeArrRead)).Get("/activity", httputil.WrapHandler(arr.GetActivity))
 				r.With(mw.RequireScope(model.ScopeArrRead)).Get("/title/{id}", httputil.WrapHandler(arr.GetTitleArr))
 				r.With(mw.RequireScope(model.ScopeArrWrite)).Put("/title/{id}", httputil.WrapHandler(arr.UpdateTitleArr))
 				r.With(mw.RequireScope(model.ScopeArrWrite)).Delete("/title/{id}", httputil.WrapHandler(arr.DeleteTitleArr))

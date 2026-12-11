@@ -332,3 +332,16 @@ func (h *ArrHandler) SearchTitleArr(w http.ResponseWriter, r *http.Request) erro
 	})
 	return nil
 }
+
+// GetActivity returns live Radarr/Sonarr queue items and health status.
+func (h *ArrHandler) GetActivity(w http.ResponseWriter, r *http.Request) error {
+	if h.arrSvc == nil {
+		return httputil.NewAPIError(http.StatusServiceUnavailable, "Arr service unavailable")
+	}
+	res, err := h.arrSvc.GetActiveQueue(r.Context())
+	if err != nil {
+		return httputil.InternalError("Failed to fetch Arr activity", err)
+	}
+	httputil.WriteJSON(w, http.StatusOK, res)
+	return nil
+}
