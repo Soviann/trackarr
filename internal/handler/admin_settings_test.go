@@ -375,6 +375,72 @@ func TestTestArr_Validation(t *testing.T) {
 	assert.Contains(t, resp["error"], "URL et clé d'API requises")
 }
 
+func TestTestArr_StatusEndpoints(t *testing.T) {
+	_, _, _, h := setupAdminSettingsTestEnv(t)
+
+	r := chi.NewRouter()
+	r.Post("/api/admin/system-settings/test/{app}", func(w http.ResponseWriter, req *http.Request) {
+		_ = h.TestArr(w, req)
+	})
+
+	t.Run("nominal: prowlarr uses /api/v1/system/status while radarr and sonarr use /api/v3/system/status", func(t *testing.T) {
+		for _, tc := range []struct {
+			app      string
+			wantPath string
+		}{
+			{app: "prowlarr", wantPath: "/api/v1/system/status"},
+			{app: "radarr", wantPath: "/api/v3/system/status"},
+			{app: "sonarr", wantPath: "/api/v3/system/status"},
+		} {
+			t.Run(tc.app, func(t *testing.T) {
+				var gotPath, gotKey string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					gotPath = req.URL.Path
+					gotKey = req.Header.Get("X-Api-Key")
+					if req.URL.Path != tc.wantPath {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"appName":"` + tc.app + `","version":"1.2.3"}`))
+				}))
+				defer srv.Close()
+
+				body := `{"url":"` + srv.URL + `","api_key":"secret-key"}`
+				req := httptest.NewRequest("POST", "/api/admin/system-settings/test/"+tc.app, strings.NewReader(body))
+				rr := httptest.NewRecorder()
+				r.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusOK, rr.Code)
+				var resp map[string]any
+				require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+				assert.Equal(t, tc.wantPath, gotPath)
+				assert.Equal(t, "secret-key", gotKey)
+				assert.Equal(t, true, resp["ok"])
+				assert.Equal(t, "1.2.3", resp["version"])
+			})
+		}
+	})
+
+	t.Run("error: upstream 404 returns ok=false with HTTP code", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		body := `{"url":"` + srv.URL + `","api_key":"secret-key"}`
+		req := httptest.NewRequest("POST", "/api/admin/system-settings/test/prowlarr", strings.NewReader(body))
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		var resp map[string]any
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+		assert.Equal(t, false, resp["ok"])
+		assert.Contains(t, resp["error"], "404")
+	})
+}
+
 func TestGenerateVAPIDKeys(t *testing.T) {
 	_, settings, _, h := setupAdminSettingsTestEnv(t)
 

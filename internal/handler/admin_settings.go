@@ -469,7 +469,7 @@ func (h *AdminSettingsHandler) TestGemini(w http.ResponseWriter, r *http.Request
 	return nil
 }
 
-// TestArr validates connection to Radarr, Sonarr, or Prowlarr via /api/v3/system/status.
+// TestArr validates connection to Radarr, Sonarr (/api/v3/system/status), or Prowlarr (/api/v1/system/status).
 func (h *AdminSettingsHandler) TestArr(w http.ResponseWriter, r *http.Request) error {
 	app := chi.URLParam(r, "app")
 	if app != "radarr" && app != "sonarr" && app != "prowlarr" {
@@ -503,7 +503,11 @@ func (h *AdminSettingsHandler) TestArr(w http.ResponseWriter, r *http.Request) e
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	statusURL := fmt.Sprintf("%s/api/v3/system/status", baseURL)
+	apiVersion := "v3"
+	if app == "prowlarr" {
+		apiVersion = "v1"
+	}
+	statusURL := fmt.Sprintf("%s/api/%s/system/status", baseURL, apiVersion)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{

@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.2] — 2026-12-13
+
+### Corrigé
+- **Test de connexion Prowlarr (`TestArr`)** : Interrogation de `/api/v1/system/status` pour Prowlarr au lieu de `/api/v3/system/status` (réservé à Radarr et Sonarr), corrigeant l'erreur HTTP 404 lors du test dans **Admin → Stack Arr**.
+
 ## [v1.38.1] — 2026-12-13
 
 ### Corrigé
