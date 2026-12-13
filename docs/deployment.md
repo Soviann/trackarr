@@ -91,7 +91,9 @@ When launching Trackarr for the first time with a fresh database:
 | `VAPID_PRIVATE_KEY` | Web Push private key | — | Optional |
 | `VAPID_SUBJECT` | Web Push contact mailto (`mailto:user@domain.com`) | — | Optional |
 | `RADARR_URL` / `RADARR_API_KEY` | Radarr instance URL and API Key | — | Optional |
+| `RADARR_EXTERNAL_URL` | Public browser URL for Radarr "Open in Radarr" links (falls back to `RADARR_URL`) | — | Optional |
 | `SONARR_URL` / `SONARR_API_KEY` | Sonarr instance URL and API Key | — | Optional |
+| `SONARR_EXTERNAL_URL` | Public browser URL for Sonarr "Open in Sonarr" links (falls back to `SONARR_URL`) | — | Optional |
 | `PROWLARR_URL` / `PROWLARR_API_KEY` | Prowlarr instance URL and API Key | — | Optional |
 | `JELLYFIN_WEBHOOK_SECRET` | Secret token for Jellyfin webhook authentication | — | Optional |
 | `PLEX_WEBHOOK_SECRET` | Secret token for Plex webhook authentication | — | Optional |

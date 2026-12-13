@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.1] — 2026-12-13
+
+### Corrigé
+- **Liens Radarr / Sonarr dans la modale `*arr` (`ArrPushSheet` & `AdminArr`)** : Ajout des paramètres optionnels `radarr_external_url` / `sonarr_external_url` (et variables `RADARR_EXTERNAL_URL` / `SONARR_EXTERNAL_URL`) pour construire les liens navigateur « Ouvrir dans Radarr / Sonarr » avec l'URL publique lorsque l'URL API configurée est une adresse interne Docker ou LAN.
+
 ## [v1.38.0] — 2026-12-11
 
 ### Ajouté

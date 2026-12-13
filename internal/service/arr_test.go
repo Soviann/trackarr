@@ -2297,3 +2297,104 @@ func TestArrService_GetActiveQueue(t *testing.T) {
 		assert.Empty(t, res.Queue)
 	})
 }
+
+func TestArrService_GetTitleArrDetails_ExternalWebURL(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/movie/10":
+			_, _ = w.Write([]byte(`{"id":10,"titleSlug":"dune-2021","monitored":true,"qualityProfileId":1,"rootFolderPath":"/movies","hasFile":true}`))
+		case "/api/v3/series/20":
+			_, _ = w.Write([]byte(`{"id":20,"titleSlug":"severance","status":"continuing","monitored":true,"qualityProfileId":1,"rootFolderPath":"/tv","statistics":{"episodeFileCount":10,"episodeCount":10}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	db := testutil.NewTestDB(t)
+	defer db.Close()
+	titlesRepo := repository.NewTitleRepository(db)
+	settingsRepo := repository.NewSettingRepository(db)
+
+	radarrID := int64(10)
+	sonarrID := int64(20)
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2021, Status: model.TitleStatusPlanToWatch, MatchStatus: model.MatchStatusConfirmed, RadarrID: &radarrID,
+	}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeSeries, Year: 2022, Status: model.TitleStatusWatching, MatchStatus: model.MatchStatusConfirmed, SonarrID: &sonarrID,
+	}, []model.TitleName{{Name: "Severance", Language: "en", IsPrimary: true}})
+
+	t.Run("Nominal: config external URLs override internal API URLs", func(t *testing.T) {
+		svc := service.NewArrService(&config.Config{
+			RadarrURL:         ts.URL,
+			RadarrExternalURL: "https://radarr.example.com/",
+			RadarrAPIKey:      "r-key",
+			SonarrURL:         ts.URL,
+			SonarrExternalURL: "https://sonarr.example.com/",
+			SonarrAPIKey:      "s-key",
+		}, settingsRepo, titlesRepo, db)
+
+		movieDetails, err := svc.GetTitleArrDetails(context.Background(), movieID)
+		require.NoError(t, err)
+		assert.Equal(t, "https://radarr.example.com/movie/dune-2021", movieDetails.WebURL)
+
+		seriesDetails, err := svc.GetTitleArrDetails(context.Background(), seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, "https://sonarr.example.com/series/severance", seriesDetails.WebURL)
+	})
+
+	t.Run("Nominal: DB external URLs override internal API URLs when env unset", func(t *testing.T) {
+		require.NoError(t, database.WithTx(db, func(tx *sql.Tx) error {
+			w := repository.NewSettingWriter(tx)
+			if err := w.Set(context.Background(), repository.SettingKeyRadarrExternalURL, "radarr.example.com/"); err != nil {
+				return err
+			}
+			return w.Set(context.Background(), repository.SettingKeySonarrExternalURL, "https://sonarr.example.com")
+		}))
+
+		svc := service.NewArrService(&config.Config{
+			RadarrURL:    ts.URL,
+			RadarrAPIKey: "r-key",
+			SonarrURL:    ts.URL,
+			SonarrAPIKey: "s-key",
+		}, settingsRepo, titlesRepo, db)
+
+		movieDetails, err := svc.GetTitleArrDetails(context.Background(), movieID)
+		require.NoError(t, err)
+		assert.Equal(t, "https://radarr.example.com/movie/dune-2021", movieDetails.WebURL)
+
+		seriesDetails, err := svc.GetTitleArrDetails(context.Background(), seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, "https://sonarr.example.com/series/severance", seriesDetails.WebURL)
+	})
+
+	t.Run("Boundary: whitespace-only external URL falls back to internal URL", func(t *testing.T) {
+		svc := service.NewArrService(&config.Config{
+			RadarrURL:         ts.URL,
+			RadarrExternalURL: "   ",
+			RadarrAPIKey:      "r-key",
+			SonarrURL:         ts.URL,
+			SonarrExternalURL: "   ",
+			SonarrAPIKey:      "s-key",
+		}, settingsRepo, titlesRepo, db)
+
+		// Clear DB overrides first
+		require.NoError(t, database.WithTx(db, func(tx *sql.Tx) error {
+			w := repository.NewSettingWriter(tx)
+			if err := w.Set(context.Background(), repository.SettingKeyRadarrExternalURL, "   "); err != nil {
+				return err
+			}
+			return w.Set(context.Background(), repository.SettingKeySonarrExternalURL, "")
+		}))
+
+		movieDetails, err := svc.GetTitleArrDetails(context.Background(), movieID)
+		require.NoError(t, err)
+		assert.Equal(t, ts.URL+"/movie/dune-2021", movieDetails.WebURL)
+
+		seriesDetails, err := svc.GetTitleArrDetails(context.Background(), seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, ts.URL+"/series/severance", seriesDetails.WebURL)
+	})
+}

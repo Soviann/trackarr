@@ -134,6 +134,23 @@
   gap: 8px;
 }
 
+.externalUrlRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.externalUrlLabel {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--ink-dim);
+}
+
+.externalUrlHint {
+  font-size: var(--font-size-xs);
+  color: var(--ink-mute);
+}
+
 @media (min-width: 580px) {
   .connInputRow {
     flex-direction: row;

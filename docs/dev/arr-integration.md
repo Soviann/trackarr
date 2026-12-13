@@ -15,8 +15,9 @@
 
 ## Configuration Sources
 Settings are loaded with fallback priority:
-1. Environment variables: `RADARR_URL`, `RADARR_API_KEY`, `SONARR_URL`, `SONARR_API_KEY`.
-2. Database settings: `radarr_url`, `radarr_api_key`, `sonarr_url`, `sonarr_api_key`, `radarr_root_folder`, `radarr_quality_profile`, `sonarr_root_folder`, `sonarr_quality_profile`.
+1. Environment variables: `RADARR_URL`, `RADARR_EXTERNAL_URL`, `RADARR_API_KEY`, `SONARR_URL`, `SONARR_EXTERNAL_URL`, `SONARR_API_KEY`.
+2. Database settings: `radarr_url`, `radarr_external_url`, `radarr_api_key`, `sonarr_url`, `sonarr_external_url`, `sonarr_api_key`, `radarr_root_folder`, `radarr_quality_profile`, `sonarr_root_folder`, `sonarr_quality_profile`.
+3. `web_url` resolution (`ArrService.getAppWebBaseURL`): uses `radarr_external_url` / `sonarr_external_url` (env then DB) when set, falling back to `radarr_url` / `sonarr_url` so browser links in `ArrPushSheet` work even when API calls use an internal Docker/LAN URL.
 
 ## Push Workflow & ID Lookup
 When a title is pushed directly from the title detail drawer (`ArrPushSheet` via `POST /api/arr/push/:id`):

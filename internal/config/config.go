@@ -32,8 +32,10 @@ type Config struct {
 	ArrWebhookSecret          string
 	WebhookSecret             string
 	RadarrURL                 string
+	RadarrExternalURL         string
 	RadarrAPIKey              string
 	SonarrURL                 string
+	SonarrExternalURL         string
 	SonarrAPIKey              string
 	ProwlarrURL               string
 	ProwlarrAPIKey            string
@@ -63,8 +65,10 @@ func Load() (*Config, error) {
 		ArrWebhookSecret:       os.Getenv("ARR_WEBHOOK_SECRET"),
 		WebhookSecret:          os.Getenv("WEBHOOK_SECRET"),
 		RadarrURL:              os.Getenv("RADARR_URL"),
+		RadarrExternalURL:      os.Getenv("RADARR_EXTERNAL_URL"),
 		RadarrAPIKey:           os.Getenv("RADARR_API_KEY"),
 		SonarrURL:              os.Getenv("SONARR_URL"),
+		SonarrExternalURL:      os.Getenv("SONARR_EXTERNAL_URL"),
 		SonarrAPIKey:           os.Getenv("SONARR_API_KEY"),
 		ProwlarrURL:            os.Getenv("PROWLARR_URL"),
 		ProwlarrAPIKey:         os.Getenv("PROWLARR_API_KEY"),

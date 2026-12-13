@@ -298,7 +298,7 @@ func (h *AdminHandler) CancelRefreshAll(w http.ResponseWriter, r *http.Request) 
 // GetArrSettings returns Radarr/Sonarr/Prowlarr default settings.
 func (h *AdminHandler) GetArrSettings(w http.ResponseWriter, r *http.Request) error {
 	keys := []string{
-		"radarr_url", "radarr_api_key", "sonarr_url", "sonarr_api_key",
+		"radarr_url", "radarr_external_url", "radarr_api_key", "sonarr_url", "sonarr_external_url", "sonarr_api_key",
 		"prowlarr_url", "prowlarr_api_key",
 		"radarr_std_monitored", "radarr_std_search", "radarr_std_root_folder", "radarr_std_quality_profile",
 		"radarr_anime_monitored", "radarr_anime_search", "radarr_anime_root_folder", "radarr_anime_quality_profile",
@@ -326,7 +326,7 @@ func (h *AdminHandler) UpdateArrSettings(w http.ResponseWriter, r *http.Request)
 	}
 
 	allowedKeys := map[string]bool{
-		"radarr_url": true, "radarr_api_key": true, "sonarr_url": true, "sonarr_api_key": true,
+		"radarr_url": true, "radarr_external_url": true, "radarr_api_key": true, "sonarr_url": true, "sonarr_external_url": true, "sonarr_api_key": true,
 		"prowlarr_url": true, "prowlarr_api_key": true,
 		"radarr_std_monitored": true, "radarr_std_search": true, "radarr_std_root_folder": true, "radarr_std_quality_profile": true,
 		"radarr_anime_monitored": true, "radarr_anime_search": true, "radarr_anime_root_folder": true, "radarr_anime_quality_profile": true,

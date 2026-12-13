@@ -1218,6 +1218,8 @@ export const en = {
     reconcileRunning: 'Queuing...',
     reconcileQueued: 'Synchronization queued in background tasks.',
     reconcileAlreadyQueued: 'Synchronization is already queued.',
+    externalUrlLabel: 'Public Web URL (optional)',
+    externalUrlHint: 'Used for "Open in app" browser links when the API URL above is internal.',
     reconcileFailed: 'Failed to queue synchronization',
   },
   notificationsSettings: {

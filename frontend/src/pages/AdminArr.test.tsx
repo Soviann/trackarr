@@ -151,9 +151,15 @@ describe('AdminArr Page', () => {
       expect(screen.getByText('Arr Stack')).not.toBeNull()
     })
 
-    // Modify Radarr URL
+    // Modify Radarr URL & external URLs
     const radarrUrlInput = screen.getByPlaceholderText('http://radarr:7878') as HTMLInputElement
     fireEvent.input(radarrUrlInput, { target: { value: 'http://radarr.local:7878' } })
+
+    const radarrExtInput = screen.getByPlaceholderText('https://radarr.example.com') as HTMLInputElement
+    fireEvent.input(radarrExtInput, { target: { value: 'https://radarr.example.com' } })
+
+    const sonarrExtInput = screen.getByPlaceholderText('https://sonarr.example.com') as HTMLInputElement
+    fireEvent.input(sonarrExtInput, { target: { value: 'https://sonarr.example.com' } })
 
     // Click Save
     const saveButton = screen.getByText('Save Settings')
@@ -168,6 +174,20 @@ describe('AdminArr Page', () => {
       expect.objectContaining({
         method: 'PUT',
         body: expect.stringContaining('http://radarr.local:7878'),
+      })
+    )
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/admin/arr',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining('"radarr_external_url":"https://radarr.example.com"'),
+      })
+    )
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/admin/arr',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.stringContaining('"sonarr_external_url":"https://sonarr.example.com"'),
       })
     )
   })

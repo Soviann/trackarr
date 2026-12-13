@@ -85,10 +85,14 @@ func (d *DynamicConfigReloader) Get(key string) string {
 		return d.cfg.WebhookSecret
 	case "radarr_url":
 		return d.cfg.RadarrURL
+	case "radarr_external_url":
+		return d.cfg.RadarrExternalURL
 	case "radarr_api_key":
 		return d.cfg.RadarrAPIKey
 	case "sonarr_url":
 		return d.cfg.SonarrURL
+	case "sonarr_external_url":
+		return d.cfg.SonarrExternalURL
 	case "sonarr_api_key":
 		return d.cfg.SonarrAPIKey
 	case "prowlarr_url":
@@ -224,10 +228,14 @@ func (d *DynamicConfigReloader) getUnsafe(key string) string {
 		return d.cfg.WebhookSecret
 	case "radarr_url":
 		return d.cfg.RadarrURL
+	case "radarr_external_url":
+		return d.cfg.RadarrExternalURL
 	case "radarr_api_key":
 		return d.cfg.RadarrAPIKey
 	case "sonarr_url":
 		return d.cfg.SonarrURL
+	case "sonarr_external_url":
+		return d.cfg.SonarrExternalURL
 	case "sonarr_api_key":
 		return d.cfg.SonarrAPIKey
 	case "prowlarr_url":

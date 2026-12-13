@@ -62,9 +62,11 @@ type SystemSettingsResponse struct {
 	ArrWebhookSecret        string `json:"arr_webhook_secret"`
 	ArrWebhookURL           string `json:"arr_webhook_url"`
 	RadarrURL               string `json:"radarr_url"`
+	RadarrExternalURL       string `json:"radarr_external_url"`
 	RadarrAPIKey            string `json:"radarr_api_key"`
 	RadarrConfigured        bool   `json:"radarr_configured"`
 	SonarrURL               string `json:"sonarr_url"`
+	SonarrExternalURL       string `json:"sonarr_external_url"`
 	SonarrAPIKey            string `json:"sonarr_api_key"`
 	SonarrConfigured        bool   `json:"sonarr_configured"`
 	ProwlarrURL             string `json:"prowlarr_url"`
@@ -187,9 +189,11 @@ func (h *AdminSettingsHandler) GetSystemSettings(w http.ResponseWriter, r *http.
 		ArrWebhookSecret:        arrSecret,
 		ArrWebhookURL:           arrURL,
 		RadarrURL:               get("radarr_url"),
+		RadarrExternalURL:       get("radarr_external_url"),
 		RadarrAPIKey:            maskSecret(get("radarr_api_key")),
 		RadarrConfigured:        get("radarr_url") != "" && get("radarr_api_key") != "",
 		SonarrURL:               get("sonarr_url"),
+		SonarrExternalURL:       get("sonarr_external_url"),
 		SonarrAPIKey:            maskSecret(get("sonarr_api_key")),
 		SonarrConfigured:        get("sonarr_url") != "" && get("sonarr_api_key") != "",
 		ProwlarrURL:             get("prowlarr_url"),
@@ -255,8 +259,10 @@ func (h *AdminSettingsHandler) UpdateSystemSettings(w http.ResponseWriter, r *ht
 		"arr_webhook_secret":                        true,
 		"webhook_secret":                            true,
 		"radarr_url":                                true,
+		"radarr_external_url":                       true,
 		"radarr_api_key":                            true,
 		"sonarr_url":                                true,
+		"sonarr_external_url":                       true,
 		"sonarr_api_key":                            true,
 		"prowlarr_url":                              true,
 		"prowlarr_api_key":                          true,

@@ -7,8 +7,10 @@ import s from './AdminArr.module.css'
 
 interface ArrSettings {
   radarr_url?: string
+  radarr_external_url?: string
   radarr_api_key?: string
   sonarr_url?: string
+  sonarr_external_url?: string
   sonarr_api_key?: string
   prowlarr_url?: string
   prowlarr_api_key?: string
@@ -374,6 +376,22 @@ export function AdminArr({ path }: { path?: string }): JSX.Element {
                 )}
               </div>
             )}
+            <div className={s.externalUrlRow}>
+              <label htmlFor="radarr_external_url" className={s.externalUrlLabel}>
+                {t('arrSettings.externalUrlLabel')}
+              </label>
+              <input
+                id="radarr_external_url"
+                name="radarr_external_url"
+                type="text"
+                placeholder="https://radarr.example.com"
+                value={settings?.radarr_external_url || ''}
+                onInput={e => updateSetting('radarr_external_url', (e.target as HTMLInputElement).value)}
+                className={s.inputUrl}
+                autocomplete="off"
+              />
+              <span className={s.externalUrlHint}>{t('arrSettings.externalUrlHint')}</span>
+            </div>
           </div>
 
           {/* Sonarr */}
@@ -429,6 +447,22 @@ export function AdminArr({ path }: { path?: string }): JSX.Element {
                 )}
               </div>
             )}
+            <div className={s.externalUrlRow}>
+              <label htmlFor="sonarr_external_url" className={s.externalUrlLabel}>
+                {t('arrSettings.externalUrlLabel')}
+              </label>
+              <input
+                id="sonarr_external_url"
+                name="sonarr_external_url"
+                type="text"
+                placeholder="https://sonarr.example.com"
+                value={settings?.sonarr_external_url || ''}
+                onInput={e => updateSetting('sonarr_external_url', (e.target as HTMLInputElement).value)}
+                className={s.inputUrl}
+                autocomplete="off"
+              />
+              <span className={s.externalUrlHint}>{t('arrSettings.externalUrlHint')}</span>
+            </div>
           </div>
 
           {/* Prowlarr */}

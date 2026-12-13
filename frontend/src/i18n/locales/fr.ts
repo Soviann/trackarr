@@ -1220,6 +1220,8 @@ export const fr: TranslationSchema = {
     reconcileRunning: 'Mise en file...',
     reconcileQueued: 'Synchronisation planifiée dans les tâches en arrière-plan.',
     reconcileAlreadyQueued: 'Une synchronisation est déjà en file d’attente.',
+    externalUrlLabel: 'URL Web publique (optionnel)',
+    externalUrlHint: 'Utilisée pour les liens « Ouvrir dans l’app » du navigateur lorsque l’URL API ci-dessus est interne.',
     reconcileFailed: 'Impossible de lancer la synchronisation',
   },
   notificationsSettings: {

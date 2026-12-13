@@ -141,6 +141,28 @@ func (s *ArrService) getAppConfig(app string) (baseURL string, apiKey string) {
 	return strings.TrimSpace(baseURL), strings.TrimSpace(apiKey)
 }
 
+func (s *ArrService) getAppWebBaseURL(app string) string {
+	var extURL string
+	switch app {
+	case "radarr":
+		extURL = s.cfg.RadarrExternalURL
+		if extURL == "" && s.settings != nil {
+			extURL, _ = s.settings.Get(repository.SettingKeyRadarrExternalURL)
+		}
+	case "sonarr":
+		extURL = s.cfg.SonarrExternalURL
+		if extURL == "" && s.settings != nil {
+			extURL, _ = s.settings.Get(repository.SettingKeySonarrExternalURL)
+		}
+	}
+	extURL = strings.TrimSpace(extURL)
+	if extURL != "" {
+		return normalizeBaseURL(extURL)
+	}
+	baseURL, _ := s.getAppConfig(app)
+	return normalizeBaseURL(baseURL)
+}
+
 func normalizeBaseURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -430,8 +452,7 @@ func parseArrSeasons(raw interface{}) []ArrSeasonDetails {
 }
 
 func (s *ArrService) buildArrTitleDetails(app string, title *model.Title, arrID int64, arrData map[string]interface{}) *ArrTitleDetails {
-	baseURL, _ := s.getAppConfig(app)
-	baseURL = normalizeBaseURL(baseURL)
+	baseURL := s.getAppWebBaseURL(app)
 
 	isRadarr := app == "radarr"
 	slug, _ := arrData["titleSlug"].(string)
