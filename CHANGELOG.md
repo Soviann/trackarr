@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.3] — 2026-12-13
+
+### Corrigé
+- **Centre de diagnostics (`/admin/diagnostics` & `ArrService.GetActiveQueue`)** : Préservation des tranches vides non nulles (`[]` au lieu de `null`) dans le cache de 15 s de `/api/arr/activity` et ajout de protections défensives dans `AdminDiagnostics` afin d'éviter l'erreur `TypeError: Cannot read properties of null (reading 'length')` lors d'un accès depuis le tableau de bord Admin ou d'un rafraîchissement.
+
 ## [v1.38.2] — 2026-12-13
 
 ### Corrigé

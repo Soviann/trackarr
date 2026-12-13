@@ -2294,7 +2294,18 @@ func TestArrService_GetActiveQueue(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, res.Radarr.Configured)
 		assert.False(t, res.Sonarr.Configured)
+		assert.NotNil(t, res.Queue)
 		assert.Empty(t, res.Queue)
+		assert.NotNil(t, res.Radarr.Health)
+		assert.NotNil(t, res.Sonarr.Health)
+
+		// Second call within cache TTL must preserve non-nil empty slices so JSON serializes [] instead of null
+		res2, err := svc.GetActiveQueue(context.Background())
+		require.NoError(t, err)
+		assert.NotNil(t, res2.Queue)
+		assert.Empty(t, res2.Queue)
+		assert.NotNil(t, res2.Radarr.Health)
+		assert.NotNil(t, res2.Sonarr.Health)
 	})
 }
 

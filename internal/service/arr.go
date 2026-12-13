@@ -1520,9 +1520,9 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 	s.activityMu.Lock()
 	if s.activityCache != nil && time.Now().Before(s.activityCacheUntil) {
 		cached := *s.activityCache
-		cached.Queue = append([]ArrQueueItem(nil), s.activityCache.Queue...)
-		cached.Radarr.Health = append([]ArrHealthIssue(nil), s.activityCache.Radarr.Health...)
-		cached.Sonarr.Health = append([]ArrHealthIssue(nil), s.activityCache.Sonarr.Health...)
+		cached.Queue = cloneSlice(s.activityCache.Queue)
+		cached.Radarr.Health = cloneSlice(s.activityCache.Radarr.Health)
+		cached.Sonarr.Health = cloneSlice(s.activityCache.Sonarr.Health)
 		s.activityMu.Unlock()
 		return &cached, nil
 	}
@@ -1671,15 +1671,22 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 	s.activityCache = &ArrActivityResponse{
 		Radarr:    res.Radarr,
 		Sonarr:    res.Sonarr,
-		Queue:     append([]ArrQueueItem(nil), res.Queue...),
+		Queue:     cloneSlice(res.Queue),
 		FetchedAt: res.FetchedAt,
 	}
-	s.activityCache.Radarr.Health = append([]ArrHealthIssue(nil), res.Radarr.Health...)
-	s.activityCache.Sonarr.Health = append([]ArrHealthIssue(nil), res.Sonarr.Health...)
+	s.activityCache.Radarr.Health = cloneSlice(res.Radarr.Health)
+	s.activityCache.Sonarr.Health = cloneSlice(res.Sonarr.Health)
 	s.activityCacheUntil = time.Now().Add(arrActivityCacheTTL)
 	s.activityMu.Unlock()
 
 	return res, nil
+}
+
+// cloneSlice returns a non-nil shallow copy of src so JSON serialization always emits [] rather than null.
+func cloneSlice[T any](src []T) []T {
+	out := make([]T, len(src))
+	copy(out, src)
+	return out
 }
 
 func (s *ArrService) buildTitleLookupMaps() (byRadarr, bySonarr, byTMDB, byTVDB map[int64]int64) {

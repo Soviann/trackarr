@@ -53,9 +53,13 @@ export function AdminDiagnostics({ path: _path }: { path?: string }) {
   }
 
   const healthIssues = [
-    ...(arrActivity?.radarr.health ?? []).map(h => ({ ...h, app: 'Radarr' })),
-    ...(arrActivity?.sonarr.health ?? []).map(h => ({ ...h, app: 'Sonarr' })),
+    ...(arrActivity?.radarr?.health ?? []).map(h => ({ ...h, app: 'Radarr' })),
+    ...(arrActivity?.sonarr?.health ?? []).map(h => ({ ...h, app: 'Sonarr' })),
   ]
+  const arrQueue = arrActivity?.queue ?? []
+  const schedulerJobs = diag?.scheduler ?? []
+  const backupFiles = diag?.backups?.files ?? []
+  const clientErrors = diag?.client_errors ?? []
 
   const hitRatePct = diag ? `${Math.round(diag.cache.hit_rate * 100)}%` : '—'
 
@@ -90,8 +94,8 @@ export function AdminDiagnostics({ path: _path }: { path?: string }) {
         {arrActivity && (
           <>
             <div className={s.appGrid}>
-              {renderAppBadge('Radarr', arrActivity.radarr.configured, arrActivity.radarr.reachable, arrActivity.radarr.error)}
-              {renderAppBadge('Sonarr', arrActivity.sonarr.configured, arrActivity.sonarr.reachable, arrActivity.sonarr.error)}
+              {renderAppBadge('Radarr', arrActivity.radarr?.configured ?? false, arrActivity.radarr?.reachable ?? false, arrActivity.radarr?.error)}
+              {renderAppBadge('Sonarr', arrActivity.sonarr?.configured ?? false, arrActivity.sonarr?.reachable ?? false, arrActivity.sonarr?.error)}
             </div>
 
             {healthIssues.length > 0 && (
@@ -108,11 +112,11 @@ export function AdminDiagnostics({ path: _path }: { path?: string }) {
               </div>
             )}
 
-            {arrActivity.queue.length === 0 ? (
+            {arrQueue.length === 0 ? (
               <p className={s.emptyText}>{t('adminDiagnostics.arrQueueEmpty')}</p>
             ) : (
               <div className={s.queueList}>
-                {arrActivity.queue.map(item => (
+                {arrQueue.map(item => (
                   <div key={`${item.app}-${item.id}`} className={s.queueCard}>
                     <div className={s.queueTop}>
                       <span className={clsx(s.appTag, item.app === 'radarr' ? s.radarrTag : s.sonarrTag)}>
@@ -216,11 +220,11 @@ export function AdminDiagnostics({ path: _path }: { path?: string }) {
           {/* Scheduled Jobs */}
           <section className={s.section}>
             <h2 className={s.sectionTitle}>{t('adminDiagnostics.schedulerSection')}</h2>
-            {diag.scheduler.length === 0 ? (
+            {schedulerJobs.length === 0 ? (
               <p className={s.emptyText}>{t('adminDiagnostics.schedulerEmpty')}</p>
             ) : (
               <div className={s.list}>
-                {diag.scheduler.map(job => (
+                {schedulerJobs.map(job => (
                   <div key={job.job} className={s.listRow}>
                     <div className={s.rowMain}>
                       <span className={s.rowTitle}>{job.job}</span>
@@ -252,11 +256,11 @@ export function AdminDiagnostics({ path: _path }: { path?: string }) {
           {/* Backups */}
           <section className={s.section}>
             <h2 className={s.sectionTitle}>{t('adminDiagnostics.backupsSection')}</h2>
-            {diag.backups.files.length === 0 ? (
+            {backupFiles.length === 0 ? (
               <p className={s.emptyText}>{t('adminDiagnostics.backupsEmpty')}</p>
             ) : (
               <div className={s.list}>
-                {diag.backups.files.slice(0, 10).map(file => (
+                {backupFiles.slice(0, 10).map(file => (
                   <div key={file.name} className={s.listRow}>
                     <div className={s.rowMain}>
                       <span className={s.rowTitle}>{file.name}</span>
@@ -274,11 +278,11 @@ export function AdminDiagnostics({ path: _path }: { path?: string }) {
           {/* Client Errors */}
           <section className={s.section}>
             <h2 className={s.sectionTitle}>{t('adminDiagnostics.clientErrorsSection')}</h2>
-            {diag.client_errors.length === 0 ? (
+            {clientErrors.length === 0 ? (
               <p className={s.emptyText}>{t('adminDiagnostics.clientErrorsEmpty')}</p>
             ) : (
               <div className={s.list}>
-                {diag.client_errors.slice(0, 20).map((ce, i) => (
+                {clientErrors.slice(0, 20).map((ce, i) => (
                   <div key={`${ce.timestamp}-${i}`} className={s.listRow}>
                     <div className={s.rowMeta}>
                       <span>{formatRelativeTime(ce.timestamp, locale)}</span>
