@@ -3,6 +3,7 @@ import { route } from 'preact-router'
 import { useApi } from '../hooks/useApi'
 import { apiFetch } from '../api'
 import { routeTo } from '../routes'
+import { formatBytes } from '../utils'
 import { useTranslation, getLocaleTag } from '../i18n'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
 import { BottomSheet } from '../components/BottomSheet'
@@ -48,7 +49,7 @@ interface BackupSummaryResult {
 }
 
 export function Admin({ path }: { path?: string }) {
-  const { t } = useTranslation()
+  const { t, locale } = useTranslation()
   const { data: counts } = useApi<AdminCounts>('/admin/counts')
   const { data: authSettings } = useApi<AuthSettings>('/admin/auth-settings')
   const { data: sysSettings } = useApi<SystemSettings>('/admin/system-settings')
@@ -871,7 +872,7 @@ export function Admin({ path }: { path?: string }) {
 
           {selectedFile && (
             <div className={s.previewFileBadge}>
-              📁 <span>{selectedFile.name}</span> ({(selectedFile.size / 1024).toFixed(1)} KB)
+              📁 <span>{selectedFile.name}</span> ({formatBytes(selectedFile.size, locale)})
             </div>
           )}
 

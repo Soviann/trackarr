@@ -20,6 +20,10 @@ const matchSourceKeys: Record<string, TranslationKey> = {
   gemini_fuzzy: 'matchReview.sourceGeminiFuzzy',
   manual: 'matchReview.sourceManual',
   none: 'matchReview.sourceNone',
+  jellyfin_sync: 'matchReview.sourceJellyfinSync',
+  jellyfin_webhook: 'matchReview.sourceJellyfinWebhook',
+  prowlarr: 'matchReview.sourceProwlarr',
+  batch: 'matchReview.sourceBatch',
 }
 
 const STATUS_COLORS: Record<string, string> = {

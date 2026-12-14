@@ -5,7 +5,7 @@ import { apiFetch } from '../api'
 import type { ProwlarrRelease, Title, TitleType } from '../types'
 import { routeTo } from '../routes'
 import { useTitleStore } from '../store'
-import { getCoverUrl } from '../utils'
+import { formatBytes, getCoverUrl } from '../utils'
 import { haptic, HAPTIC_SHORT } from '../utils/haptic'
 import { StatusBadge } from '../components/StatusBadge'
 import { TypeBadge } from '../components/TypeBadge'
@@ -16,14 +16,6 @@ import { getLocaleTag, useTranslation, type Locale } from '../i18n'
 import { ReleaseDetailSheet } from '../components/ReleaseDetailSheet'
 import { ArrPushSheet } from '../components/ArrPushSheet'
 import s from './Releases.module.css'
-
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '0 B'
-  const units = ['B', 'Ko', 'Mo', 'Go', 'To']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  const formatted = (bytes / Math.pow(1024, i)).toFixed(i >= 3 ? 1 : 0)
-  return `${formatted} ${units[i]}`
-}
 
 function formatRelativeTime(dateStr: string, t: (k: any, p?: any) => string, locale: Locale): string {
   if (!dateStr) return ''
@@ -374,7 +366,7 @@ export function Releases(_props: { path?: string }) {
                     <div className={s.metaRow}>
                       {rel.indexer && <span className={s.indexerBadge}>{rel.indexer}</span>}
                       {rel.indexer && <span className={s.metaDot}>·</span>}
-                      <span>{formatBytes(rel.size)}</span>
+                      <span>{formatBytes(rel.size, locale)}</span>
                       <span className={s.metaDot}>·</span>
                       <span>{formatRelativeTime(rel.publish_date, t, locale)}</span>
                       <span className={s.metaDot}>·</span>

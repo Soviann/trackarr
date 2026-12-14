@@ -290,6 +290,13 @@ describe('formatMatchSource', () => {
     expect(formatMatchSource('crossref')).toBe('Anime Cross-Ref DB')
     expect(formatMatchSource('gemini_fuzzy')).toBe('Gemini AI Search')
     expect(formatMatchSource('manual')).toBe('Manual Match')
+    expect(formatMatchSource('jellyfin_sync', 'en')).toBe('Jellyfin Sync')
+    expect(formatMatchSource('jellyfin_sync', 'fr')).toBe('Synchro Jellyfin')
+    expect(formatMatchSource('jellyfin_webhook', 'en')).toBe('Jellyfin Webhook')
+    expect(formatMatchSource('jellyfin_webhook', 'fr')).toBe('Webhook Jellyfin')
+    expect(formatMatchSource('prowlarr', 'en')).toBe('Prowlarr')
+    expect(formatMatchSource('batch', 'en')).toBe('Batch Import')
+    expect(formatMatchSource('batch', 'fr')).toBe('Import en lot')
   })
 
   it('formats unknown source by replacing underscores', () => {

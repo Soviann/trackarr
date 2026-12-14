@@ -134,6 +134,10 @@ export function formatMatchSource(source: string | null | undefined, locale: Loc
     anilist_search: 'common.matchSourceAnilist',
     gemini_fuzzy: 'common.matchSourceGemini',
     manual: 'common.matchSourceManual',
+    jellyfin_sync: 'common.matchSourceJellyfinSync',
+    jellyfin_webhook: 'common.matchSourceJellyfinWebhook',
+    prowlarr: 'common.matchSourceProwlarr',
+    batch: 'common.matchSourceBatch',
   }
   const key = map[source]
   return key ? translate(locale, key) : source.replace(/_/g, ' ')

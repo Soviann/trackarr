@@ -2,7 +2,7 @@ import { useState, useMemo } from 'preact/hooks'
 import { route } from 'preact-router'
 import { routeTo } from '../routes'
 import type { CalendarEvent } from '../types'
-import { useTranslation } from '../i18n'
+import { getLocaleTag, useTranslation } from '../i18n'
 import { WatchProviderBadges } from './WatchProviderBadges'
 import { CoverImage } from './CoverImage'
 import { getCoverUrl } from '../utils'
@@ -23,7 +23,7 @@ function formatYMD(d: Date): string {
 
 export function CalendarMonthGrid({ events }: Props) {
   const { t, locale } = useTranslation()
-  const activeLocaleTag = locale === 'fr' ? 'fr-FR' : 'en-US'
+  const activeLocaleTag = getLocaleTag(locale)
 
   const weekdayNames = useMemo(() => {
     // Generate Mon-Sun short names dynamically from locale

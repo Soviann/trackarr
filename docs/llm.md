@@ -189,7 +189,7 @@
 - `seasons`: Season entries (`title_id`, `season_number`, `total_episodes`).
 - `episodes`: Episode entries (`season_id`, `episode`, `name`, `air_date`, `watched`, `watched_at`, `external_source_id`, `downloaded_at`).
 - `watch_events`: Watch history logs (`title_id`, `episode_id`, `source: 'manual'|'jellyfin'|'plex'|'emby'|'simkl'|'backfill'`, `raw_payload`, `created_at`).
-- `task_queue`: Asynchronous background jobs (`task_type`, `payload`, `status: 'pending'|'running'|'sleeping'|'dead'`, `attempts`, `run_at`, `day`, `dedup_key`).
+- `task_queue`: Asynchronous background jobs (`task_type`: `enrichment`, `refresh`, `cover_fetch`, `anilist_push_season`, `anilist_push_movie`, `radarr_push`, `sonarr_push`, `generate_wrapped`, `sonarr_delete`, `arr_reconcile`, `jellyfin_rating_push`; `payload`, `status: 'pending'|'running'|'sleeping'|'dead'`, `attempts`, `run_at`, `day`, `dedup_key`).
 - `match_events`: Match audit trail (`title_id`, `kind`, `detail`, `created_at`).
 - `season_external_ids`: Per-part AniList season mappings (`season_id`, `provider: 'anilist'`, `external_id`, `anilist_episode_count`, `anilist_start_date`, `anilist_average_score`, `sort_order`).
 - `title_relations`: Side stories, sagas, and franchise relations (`title_id`, `season_id`, `provider: 'anilist'|'tmdb'|'tvdb'`, `external_id`, `relation_type: 'PREQUEL'|'SEQUEL'|'SPIN_OFF'|'SIDE_STORY'|'ALTERNATIVE'|'COLLECTION'`, `format`, `title`, `cover_url`, `year`, `score`, `overview`, `sort_order`).

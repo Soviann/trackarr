@@ -189,7 +189,7 @@ export function Calendar(_props: { path?: string }) {
             className={`${s.typeChip}${typeFilter === 'anime' ? ` ${s.typeChipActive}` : ''}`}
             onClick={() => setTypeFilter('anime')}
           >
-            ⛩️ Anime
+            {t('stats.anime')}
           </button>
         </div>
       </div>

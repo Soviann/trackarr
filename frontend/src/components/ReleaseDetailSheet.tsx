@@ -1,12 +1,12 @@
 import { route } from 'preact-router'
 import type { ProwlarrRelease, TitleStatus, TitleType } from '../types'
 import { routeTo } from '../routes'
-import { getCoverUrl } from '../utils'
+import { formatBytes, getCoverUrl } from '../utils'
 import { BottomSheet } from './BottomSheet'
 import { StatusBadge } from './StatusBadge'
 import { TypeBadge } from './TypeBadge'
 import { CoverPlaceholder, coverBackground } from './CoverPlaceholder'
-import { useTranslation } from '../i18n'
+import { getLocaleTag, useTranslation, type Locale } from '../i18n'
 import s from './ReleaseDetailSheet.module.css'
 
 interface ReleaseDetailSheetProps {
@@ -20,18 +20,10 @@ interface ReleaseDetailSheetProps {
   existingStatus?: TitleStatus
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '0 B'
-  const units = ['B', 'Ko', 'Mo', 'Go', 'To']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  const formatted = (bytes / Math.pow(1024, i)).toFixed(i >= 3 ? 1 : 0)
-  return `${formatted} ${units[i]}`
-}
-
-function formatFullDate(dateStr: string, locale: string): string {
+function formatFullDate(dateStr: string, locale: Locale): string {
   if (!dateStr) return ''
   const date = new Date(dateStr)
-  return date.toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', {
+  return date.toLocaleDateString(getLocaleTag(locale), {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -91,7 +83,7 @@ export function ReleaseDetailSheet({
             <div className={s.metaList}>
               <div className={s.metaItem}>
                 <span>{t('releases.size')}:</span>
-                <strong>{formatBytes(release.size)}</strong>
+                <strong>{formatBytes(release.size, locale)}</strong>
               </div>
               <div className={s.metaItem}>
                 <span>{t('releases.published')}:</span>

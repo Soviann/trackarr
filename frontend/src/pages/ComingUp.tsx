@@ -160,7 +160,7 @@ export function ComingUp(_props: { path?: string }) {
             className={`${s.typeChip}${typeFilter === 'anime' ? ` ${s.typeChipActive}` : ''}`}
             onClick={() => setTypeFilter('anime')}
           >
-            ⛩️ Anime
+            {t('stats.anime')}
           </button>
           <button
             className={`${s.typeChip}${typeFilter === 'movie' ? ` ${s.typeChipActive}` : ''}`}

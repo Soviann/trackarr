@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.4] — 2026-12-14
+
+### Corrigé
+- **Localisation & cohérence UI (`i18n`)** : Traduction des sources de correspondance manquantes (`jellyfin_sync`, `jellyfin_webhook`, `prowlarr`, `batch`) dans la revue des correspondances et la fiche titre, harmonisation des unités de taille de fichiers (`formatBytes`) dans les releases et la prévisualisation d'import, et factorisation des locales régionales (`getLocaleTag`) ainsi que du libellé *Anime* dans le calendrier et les sorties à venir.
+
 ## [v1.38.3] — 2026-12-13
 
 ### Corrigé

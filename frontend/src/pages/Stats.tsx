@@ -512,7 +512,7 @@ function ActivitySection({
   locale,
 }: {
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
-  locale: string
+  locale: Locale
 }) {
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [offset, setOffset] = useState(0)
@@ -660,14 +660,14 @@ function groupByDate(evts: ActivityEvent[]): Record<string, ActivityEvent[]> {
 
 function formatDateHeader(
   dateStr: string,
-  locale: string,
+  locale: Locale,
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
 ): string {
   const today = new Date().toISOString().split('T')[0]
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().split('T')[0]
   if (dateStr === today) return t('stats.today')
   if (dateStr === yesterday) return t('stats.yesterday')
-  return new Date(dateStr).toLocaleDateString(locale === 'fr' ? 'fr-FR' : 'en-US', {
+  return new Date(dateStr).toLocaleDateString(getLocaleTag(locale), {
     day: 'numeric',
     month: 'long',
   })

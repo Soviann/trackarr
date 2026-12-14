@@ -2,7 +2,7 @@ import { useState, useMemo } from 'preact/hooks'
 import { route } from 'preact-router'
 import { routeTo } from '../routes'
 import type { CalendarEvent } from '../types'
-import { useTranslation } from '../i18n'
+import { getLocaleTag, useTranslation } from '../i18n'
 import { WatchProviderBadges } from './WatchProviderBadges'
 import { CoverImage } from './CoverImage'
 import s from './CalendarWeekTimeline.module.css'
@@ -29,7 +29,7 @@ function getMonday(d: Date): Date {
 
 export function CalendarWeekTimeline({ events }: Props) {
   const { t, locale } = useTranslation()
-  const activeLocaleTag = locale === 'fr' ? 'fr-FR' : 'en-US'
+  const activeLocaleTag = getLocaleTag(locale)
 
   const today = useMemo(() => new Date(), [])
   const todayStr = useMemo(() => formatYMD(today), [today])
