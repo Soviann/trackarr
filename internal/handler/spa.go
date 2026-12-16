@@ -91,8 +91,8 @@ func injectShareOGTags(indexHTML string, r *http.Request, dto *model.PublicShare
 	}
 
 	var meta strings.Builder
-	meta.WriteString(fmt.Sprintf(`  <meta property="og:type" content="%s" />`+"\n", ogType))
-	meta.WriteString(fmt.Sprintf(`  <meta property="og:title" content="%s" />`+"\n", html.EscapeString(ogTitle)))
+	fmt.Fprintf(&meta, `  <meta property="og:type" content="%s" />`+"\n", ogType)
+	fmt.Fprintf(&meta, `  <meta property="og:title" content="%s" />`+"\n", html.EscapeString(ogTitle))
 	meta.WriteString(`  <meta property="og:site_name" content="Trackarr" />` + "\n")
 
 	if dto.Overview != nil && strings.TrimSpace(*dto.Overview) != "" {
@@ -100,7 +100,7 @@ func injectShareOGTags(indexHTML string, r *http.Request, dto *model.PublicShare
 		if runes := []rune(desc); len(runes) > 220 {
 			desc = string(runes[:217]) + "..."
 		}
-		meta.WriteString(fmt.Sprintf(`  <meta property="og:description" content="%s" />`+"\n", html.EscapeString(desc)))
+		fmt.Fprintf(&meta, `  <meta property="og:description" content="%s" />`+"\n", html.EscapeString(desc))
 	}
 
 	if dto.CoverURL != nil && *dto.CoverURL != "" {
@@ -112,7 +112,7 @@ func injectShareOGTags(indexHTML string, r *http.Request, dto *model.PublicShare
 			}
 			imgURL = fmt.Sprintf("%s://%s%s", scheme, r.Host, imgURL)
 		}
-		meta.WriteString(fmt.Sprintf(`  <meta property="og:image" content="%s" />`+"\n", html.EscapeString(imgURL)))
+		fmt.Fprintf(&meta, `  <meta property="og:image" content="%s" />`+"\n", html.EscapeString(imgURL))
 		meta.WriteString(`  <meta name="twitter:card" content="summary_large_image" />` + "\n")
 	}
 

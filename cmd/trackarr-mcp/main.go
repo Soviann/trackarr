@@ -169,30 +169,37 @@ func main() {
 		if err := validateHTTPConfig(listenAddr, authToken); err != nil {
 			log.Fatalf("invalid http transport configuration: %v", err)
 		}
-		streamable := server.NewStreamableHTTPServer(mcpServer)
-		httpSrv := &http.Server{
-			Addr:              listenAddr,
-			Handler:           bearerAuthMiddleware(authToken, streamable),
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-
-		go func() {
-			<-ctx.Done()
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-				log.Printf("http shutdown error: %v", err)
-			}
-		}()
-
-		log.Printf("trackarr-mcp starting streamable http transport on %s (target: %s, version: %s)", listenAddr, strings.TrimRight(rawURL, "/"), version.Version)
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := serveHTTP(listenAddr, authToken, rawURL, mcpServer); err != nil {
 			log.Fatalf("http server error: %v", err)
 		}
 	default:
 		log.Fatalf("unsupported -transport %q (must be 'stdio' or 'http')", transport)
 	}
+}
+
+func serveHTTP(listenAddr, authToken, rawURL string, mcpServer *server.MCPServer) error {
+	streamable := server.NewStreamableHTTPServer(mcpServer)
+	httpSrv := &http.Server{
+		Addr:              listenAddr,
+		Handler:           bearerAuthMiddleware(authToken, streamable),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("http shutdown error: %v", err)
+		}
+	}()
+
+	log.Printf("trackarr-mcp starting streamable http transport on %s (target: %s, version: %s)", listenAddr, strings.TrimRight(rawURL, "/"), version.Version)
+	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
