@@ -142,9 +142,12 @@ func (c *TMDBClient) GetTVDetails(ctx context.Context, tmdbID int64) (*TMDBTVDet
 	return &details, nil
 }
 
-func (c *TMDBClient) GetTVSeasonEpisodes(ctx context.Context, tmdbID int64, seasonNumber int) ([]TMDBEpisode, error) {
+func (c *TMDBClient) GetTVSeasonEpisodes(ctx context.Context, tmdbID int64, seasonNumber int, language string) ([]TMDBEpisode, error) {
 	var resp tmdbSeasonResponse
-	if err := c.get(ctx, fmt.Sprintf("/tv/%d/season/%d", tmdbID, seasonNumber), nil, &resp); err != nil {
+	params := url.Values{
+		"language": {MapTMDBLanguage(language)},
+	}
+	if err := c.get(ctx, fmt.Sprintf("/tv/%d/season/%d", tmdbID, seasonNumber), params, &resp); err != nil {
 		return nil, fmt.Errorf("get season episodes: %w", err)
 	}
 	return resp.Episodes, nil

@@ -203,11 +203,35 @@ func TestTMDBGetTVDetails(t *testing.T) {
 func TestTMDBGetTVSeasonEpisodes(t *testing.T) {
 	_, client := newTestTMDBServer(t)
 
-	episodes, err := client.GetTVSeasonEpisodes(context.Background(), 1399, 1)
+	episodes, err := client.GetTVSeasonEpisodes(context.Background(), 1399, 1, "fr")
 	require.NoError(t, err)
 	assert.Len(t, episodes, 2)
 	assert.Equal(t, "Pilot", episodes[0].Name)
 	assert.Equal(t, 1, episodes[0].EpisodeNumber)
+}
+
+func TestTMDBGetTVSeasonEpisodes_PassesLanguageParam(t *testing.T) {
+	var gotLanguages []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tv/1399/season/1", func(w http.ResponseWriter, r *http.Request) {
+		gotLanguages = append(gotLanguages, r.URL.Query().Get("language"))
+		_ = json.NewEncoder(w).Encode(tmdbSeasonResponse{
+			Episodes: []TMDBEpisode{
+				{ID: 1, Name: "Pilote", EpisodeNumber: 1, SeasonNumber: 1},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client := NewTMDBClient("test-key")
+	client.SetBaseURL(srv.URL)
+
+	for _, lang := range []string{"", "fr", "en"} {
+		_, err := client.GetTVSeasonEpisodes(context.Background(), 1399, 1, lang)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"fr-FR", "fr-FR", "en-US"}, gotLanguages)
 }
 
 func TestTMDBGetTitleNames(t *testing.T) {

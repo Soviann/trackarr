@@ -1810,3 +1810,88 @@ func TestBackgroundService_CatchUpExtendedCredits_ContextCancellationAndRateLimi
 	assert.Less(t, updated, 10)
 	assert.Less(t, int(calls.Load()), 10)
 }
+
+func TestBackgroundService_EpisodeLocalizationRespectsMetadataLanguage(t *testing.T) {
+	tmdbID := int64(420000)
+	tvdbID := int64(420001)
+
+	tmdbMux := http.NewServeMux()
+	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":               tmdbID,
+			"name":             "Sanctuary",
+			"number_of_seasons": 1,
+			"seasons":          []map[string]any{{"season_number": 1, "episode_count": 1}},
+		})
+	})
+	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d/translations", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"translations": []any{}})
+	})
+	tmdbServer := httptest.NewServer(tmdbMux)
+	t.Cleanup(tmdbServer.Close)
+	tmdbClient := matching.NewTMDBClient("test-key")
+	tmdbClient.SetBaseURL(tmdbServer.URL)
+
+	tvdbMux := http.NewServeMux()
+	tvdbMux.HandleFunc(fmt.Sprintf("/series/%d/extended", tvdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"id": tvdbID, "name": "Sanctuary"},
+		})
+	})
+	tvdbMux.HandleFunc(fmt.Sprintf("/series/%d/episodes/official/fra", tvdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 1, "seriesId": tvdbID, "name": "Épisode FR", "aired": "2023-05-04", "number": 1, "seasonNumber": 1},
+				},
+			},
+		})
+	})
+	tvdbMux.HandleFunc(fmt.Sprintf("/series/%d/episodes/official/eng", tvdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 1, "seriesId": tvdbID, "name": "Episode EN", "aired": "2023-05-04", "number": 1, "seasonNumber": 1},
+				},
+			},
+		})
+	})
+	tvdbServer := httptest.NewServer(tvdbMux)
+	t.Cleanup(tvdbServer.Close)
+	tvdbClient := matching.NewTVDBClient("test-key")
+	tvdbClient.SetBaseURL(tvdbServer.URL)
+	tvdbClient.SetTokenForTest("test-token")
+
+	svc, db, titleRepo, _, episodeRepo := setupBackgroundService(t)
+	svc.SetTMDB(tmdbClient)
+	svc.SetTVDB(tvdbClient)
+
+	titleID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2023,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdbID,
+		TVDBID:      &tvdbID,
+	}, []model.TitleName{{Name: "Sanctuary", Language: "en", IsPrimary: true}})
+
+	// 1. Default (unset metadata_language) -> French ("fra")
+	require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+	gotTitle, err := titleRepo.GetByID(titleID)
+	require.NoError(t, err)
+	require.Len(t, gotTitle.Seasons, 1)
+	eps, err := episodeRepo.GetBySeasonID(gotTitle.Seasons[0].ID)
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	require.NotNil(t, eps[0].Name)
+	assert.Equal(t, "Épisode FR", *eps[0].Name)
+
+	// 2. Configured to "en" -> English ("eng")
+	testutil.SetSetting(t, db, repository.SettingKeyMetadataLanguage, "en")
+	require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+	eps, err = episodeRepo.GetBySeasonID(gotTitle.Seasons[0].ID)
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	require.NotNil(t, eps[0].Name)
+	assert.Equal(t, "Episode EN", *eps[0].Name)
+}

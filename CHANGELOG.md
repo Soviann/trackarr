@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.5] — 2026-12-16
+
+### Corrigé
+- **Localisation des titres d'épisodes (`TVDB` & `TMDB`)** : Prise en compte du paramètre `metadata_language` lors de la synchronisation des épisodes (`TVDBClient.GetSeriesEpisodes` via `/series/{id}/episodes/official/{lang}` avec repli vers `eng` puis langue d'origine pour les épisodes non traduits, et `TMDBClient.GetTVSeasonEpisodes` avec le paramètre `language`).
+
 ## [v1.38.4] — 2026-12-14
 
 ### Corrigé

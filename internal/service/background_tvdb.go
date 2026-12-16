@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"strings"
 
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
@@ -100,6 +101,17 @@ func (s *BackgroundService) refreshFromTVDB(ctx context.Context, title *reposito
 	return tvdbNames
 }
 
+func (s *BackgroundService) metadataLang() string {
+	if s.settings == nil {
+		return "fr"
+	}
+	lang, err := s.settings.Get(repository.SettingKeyMetadataLanguage)
+	if err != nil || strings.TrimSpace(lang) == "" {
+		return "fr"
+	}
+	return strings.TrimSpace(lang)
+}
+
 // refreshSeriesFromTVDB syncs season and episode listings from TVDB.
 // Returns true if TVDB season sync succeeded and at least one regular season was synced.
 func (s *BackgroundService) refreshSeriesFromTVDB(ctx context.Context, title *repository.TitleLite, result *RefreshResult) bool {
@@ -108,7 +120,7 @@ func (s *BackgroundService) refreshSeriesFromTVDB(ctx context.Context, title *re
 	}
 	tvdbID := *title.TVDBID
 
-	episodesBySeason, err := s.tvdb.GetSeriesEpisodes(ctx, tvdbID)
+	episodesBySeason, err := s.tvdb.GetSeriesEpisodes(ctx, tvdbID, s.metadataLang())
 	if err != nil {
 		log.Printf("background tvdb series episodes refresh %d: %v", title.ID, err)
 		return false

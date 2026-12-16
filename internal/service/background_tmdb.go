@@ -214,6 +214,7 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 		}
 
 		partsBySeason, _ := s.seasonExtIDs.ListPartsForTitle(ctx, title.ID, repository.ProviderAniList)
+		metaLang := s.metadataLang()
 
 		for _, tmdbSeason := range details.Seasons {
 			if err := ctx.Err(); err != nil {
@@ -223,7 +224,7 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 				continue
 			}
 
-			tmdbEpisodes, err := s.tmdb.GetTVSeasonEpisodes(ctx, *title.TMDBID, tmdbSeason.SeasonNumber)
+			tmdbEpisodes, err := s.tmdb.GetTVSeasonEpisodes(ctx, *title.TMDBID, tmdbSeason.SeasonNumber, metaLang)
 			if err != nil {
 				continue
 			}

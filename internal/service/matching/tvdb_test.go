@@ -149,12 +149,202 @@ func TestTVDBGetSeriesEpisodes(t *testing.T) {
 	_, client := newTestTVDBServer(t)
 	require.NoError(t, client.Login(context.Background()))
 
-	episodes, err := client.GetSeriesEpisodes(context.Background(), 81189)
+	episodes, err := client.GetSeriesEpisodes(context.Background(), 81189, "en")
 	require.NoError(t, err)
 	require.Contains(t, episodes, 1)
 	assert.Len(t, episodes[1], 2)
 	assert.Equal(t, "Pilot", episodes[1][0].Name)
 	assert.Equal(t, 1, episodes[1][0].Number)
+}
+
+func TestTVDBGetSeriesEpisodes_LocalizationAndFallback(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data":   map[string]string{"token": "test-jwt-token"},
+		})
+	})
+
+	var fraCalls, engCalls, origCalls int
+	// Series 9001: ep 1 has French name, ep 2 is empty in French (falls back to eng), ep 3 is empty in both (falls back to original)
+	mux.HandleFunc("/series/9001/episodes/official/fra", func(w http.ResponseWriter, _ *http.Request) {
+		fraCalls++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 1, "seriesId": 9001, "name": "Premier combat", "aired": "2023-05-04", "number": 1, "seasonNumber": 1},
+					{"id": 2, "seriesId": 9001, "name": "", "aired": "2023-05-04", "number": 2, "seasonNumber": 1},
+					{"id": 3, "seriesId": 9001, "name": "", "aired": "2023-05-04", "number": 3, "seasonNumber": 1},
+				},
+			},
+			"links": map[string]any{"next": nil},
+		})
+	})
+	mux.HandleFunc("/series/9001/episodes/official/eng", func(w http.ResponseWriter, _ *http.Request) {
+		engCalls++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 1, "seriesId": 9001, "name": "Episode 1 EN", "aired": "2023-05-04", "number": 1, "seasonNumber": 1},
+					{"id": 2, "seriesId": 9001, "name": "Episode 2 EN", "aired": "2023-05-04", "number": 2, "seasonNumber": 1},
+					{"id": 3, "seriesId": 9001, "name": "", "aired": "2023-05-04", "number": 3, "seasonNumber": 1},
+				},
+			},
+			"links": map[string]any{"next": nil},
+		})
+	})
+	mux.HandleFunc("/series/9001/episodes/official", func(w http.ResponseWriter, _ *http.Request) {
+		origCalls++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 1, "seriesId": 9001, "name": "第一話", "aired": "2023-05-04", "number": 1, "seasonNumber": 1},
+					{"id": 2, "seriesId": 9001, "name": "第二話", "aired": "2023-05-04", "number": 2, "seasonNumber": 1},
+					{"id": 3, "seriesId": 9001, "name": "第三話", "aired": "2023-05-04", "number": 3, "seasonNumber": 1},
+				},
+			},
+			"links": map[string]any{"next": nil},
+		})
+	})
+
+	// Series 9002: fully translated in French -> should not call eng or original
+	var s9002EngCalls, s9002OrigCalls int
+	mux.HandleFunc("/series/9002/episodes/official/fra", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 10, "seriesId": 9002, "name": "Pilote", "aired": "2020-01-01", "number": 1, "seasonNumber": 1},
+				},
+			},
+			"links": map[string]any{"next": nil},
+		})
+	})
+	mux.HandleFunc("/series/9002/episodes/official/eng", func(w http.ResponseWriter, _ *http.Request) {
+		s9002EngCalls++
+		w.WriteHeader(http.StatusNotFound)
+	})
+	mux.HandleFunc("/series/9002/episodes/official", func(w http.ResponseWriter, _ *http.Request) {
+		s9002OrigCalls++
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client := NewTVDBClient("test-tvdb-key")
+	client.SetBaseURL(srv.URL)
+	require.NoError(t, client.Login(context.Background()))
+
+	eps, err := client.GetSeriesEpisodes(context.Background(), 9001, "fr")
+	require.NoError(t, err)
+	require.Len(t, eps[1], 3)
+	assert.Equal(t, "Premier combat", eps[1][0].Name)
+	assert.Equal(t, "Episode 2 EN", eps[1][1].Name)
+	assert.Equal(t, "第三話", eps[1][2].Name)
+	assert.Equal(t, 1, fraCalls)
+	assert.Equal(t, 1, engCalls)
+	assert.Equal(t, 1, origCalls)
+
+	eps2, err := client.GetSeriesEpisodes(context.Background(), 9002, "fr")
+	require.NoError(t, err)
+	require.Len(t, eps2[1], 1)
+	assert.Equal(t, "Pilote", eps2[1][0].Name)
+	assert.Equal(t, 0, s9002EngCalls)
+	assert.Equal(t, 0, s9002OrigCalls)
+}
+
+func TestTVDBGetSeriesEpisodes_EmptyAndErrorFallbacks(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data":   map[string]string{"token": "test-jwt-token"},
+		})
+	})
+
+	// Series 9003: fra returns empty episode list, eng returns actual episodes
+	mux.HandleFunc("/series/9003/episodes/official/fra", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data":   map[string]any{"episodes": []any{}},
+			"links":  map[string]any{"next": nil},
+		})
+	})
+	mux.HandleFunc("/series/9003/episodes/official/eng", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 20, "seriesId": 9003, "name": "English Fallback", "aired": "2024-01-01", "number": 1, "seasonNumber": 1},
+				},
+			},
+			"links": map[string]any{"next": nil},
+		})
+	})
+
+	// Series 9004: fra and eng 404, original returns episode
+	mux.HandleFunc("/series/9004/episodes/official/fra", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	mux.HandleFunc("/series/9004/episodes/official/eng", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	mux.HandleFunc("/series/9004/episodes/official", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"episodes": []map[string]any{
+					{"id": 30, "seriesId": 9004, "name": "Original Title", "aired": "2024-01-01", "number": 1, "seasonNumber": 1},
+				},
+			},
+			"links": map[string]any{"next": nil},
+		})
+	})
+
+	// Series 9005: all fail -> error
+	mux.HandleFunc("/series/9005/episodes/official/fra", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/series/9005/episodes/official/eng", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/series/9005/episodes/official", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client := NewTVDBClient("test-tvdb-key")
+	client.SetBaseURL(srv.URL)
+	require.NoError(t, client.Login(context.Background()))
+
+	// Empty fra -> eng
+	eps3, err := client.GetSeriesEpisodes(context.Background(), 9003, "")
+	require.NoError(t, err)
+	require.Len(t, eps3[1], 1)
+	assert.Equal(t, "English Fallback", eps3[1][0].Name)
+
+	// 404 fra & eng -> original
+	eps4, err := client.GetSeriesEpisodes(context.Background(), 9004, "fr-FR")
+	require.NoError(t, err)
+	require.Len(t, eps4[1], 1)
+	assert.Equal(t, "Original Title", eps4[1][0].Name)
+
+	// Unsupported language -> eng -> original
+	eps4Unsupported, err := client.GetSeriesEpisodes(context.Background(), 9004, "ko")
+	require.NoError(t, err)
+	require.Len(t, eps4Unsupported[1], 1)
+	assert.Equal(t, "Original Title", eps4Unsupported[1][0].Name)
+
+	// All fail -> error
+	_, err = client.GetSeriesEpisodes(context.Background(), 9005, "fr")
+	assert.Error(t, err)
 }
 
 func TestTVDBLogin(t *testing.T) {
