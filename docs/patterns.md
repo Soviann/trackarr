@@ -79,7 +79,7 @@
 | `Episode` | `GetBySeasonID`, `GetByID`, `GetByIDAndTitleID`, `ListRewatchableByTitleID`, `ListRewatchableBySeasonID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle`, `MarkRewatchedBatch`, `SyncWatchState`, `ClearDownloadedForTitle` |
 | `WatchEvent` | `CountByTitleID`, `ListByTitle`, `GetByIDAndTitleID`, `SummarizeByEpisodeID`, `SummarizeByTitleID` | `Create`, `BatchCreate`, `UpdateCreatedAt`, `Delete` |
 | `Task` | `GetByID`, `ListPending`, `ListDead`, `ListPaginated`, `CountByStatus` | `Enqueue`, `EnqueueWithDelay`, `FetchDue`, `Complete`, `Fail`, `RetryDead`, `ResetRunning`, `Delete`, `DeleteBatch`, `PurgeCompletedTasks` |
-| `SeasonExternalID` | `Get`, `ListParts`, `ListPartsForTitle` | `Add`, `Delete`, `DeletePart`, `Reorder`, `UpdatePartMeta` (Multi-part season support) |
+| `SeasonExternalID` | `Get`, `ListParts`, `ListPartsForTitle` | `Add`, `Stamp`, `StampIfEmpty`, `Delete`, `DeletePart`, `Reorder`, `UpdatePartMeta` (Multi-part season support) |
 | `Genre` | `ListWithCounts` | `ReplaceForTitle` |
 | `Setting` | `Get` | `Set`, `Delete` |
 | `MatchEvent` | `ListRecent` (includes cover URL join) | `Create` |

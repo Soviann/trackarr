@@ -982,3 +982,40 @@ func TestTitleService_ClearsCreditsRefreshedAtOnTMDBChange(t *testing.T) {
 		assert.Nil(t, got.CreditsRefreshedAt)
 	})
 }
+
+func TestTitleService_Rematch_PreservesAniListID(t *testing.T) {
+	db, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	defer db.Close()
+
+	titleRepo := repository.NewTitleRepository(db)
+	taskRepo := repository.NewTaskRepository(db)
+	svc := service.NewTitleService(db, titleRepo, taskRepo, nil)
+
+	anilistID := int64(154587)
+	titleID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		AniListID:   &anilistID,
+	}, []model.TitleName{{Name: "Frieren", Language: "en", IsPrimary: true}})
+
+	newTMDB := int64(209867)
+	seriesType := model.TitleTypeSeries
+	require.NoError(t, svc.Rematch(context.Background(), db, titleID, nil, &newTMDB, nil, nil, &seriesType, false))
+
+	got, err := titleRepo.GetByID(titleID)
+	require.NoError(t, err)
+	require.NotNil(t, got.AniListID, "AniListID must be preserved on TMDB rematch")
+	assert.Equal(t, anilistID, *got.AniListID)
+
+	tasks, err := taskRepo.ListPending()
+	require.NoError(t, err)
+	require.NotEmpty(t, tasks)
+	var payload service.EnrichmentPayload
+	require.NoError(t, json.Unmarshal([]byte(tasks[0].Payload), &payload))
+	assert.Equal(t, anilistID, payload.AniListID, "enrichment payload must preserve existing AniListID")
+	assert.True(t, payload.IsAnime, "enrichment payload must preserve IsAnime")
+}

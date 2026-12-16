@@ -250,6 +250,12 @@ func (s *TitleService) Rematch(ctx context.Context, db *sql.DB, id int64, imdbID
 	} else if tmdbID == nil && title.TVDBID != nil {
 		payloadTVDB = *title.TVDBID
 	}
+	payloadAniList := int64(0)
+	if anilistID != nil {
+		payloadAniList = *anilistID
+	} else if title.AniListID != nil {
+		payloadAniList = *title.AniListID
+	}
 	payloadType := title.Type
 	if titleType != nil && *titleType != "" {
 		payloadType = *titleType
@@ -260,9 +266,11 @@ func (s *TitleService) Rematch(ctx context.Context, db *sql.DB, id int64, imdbID
 		TitleName:     title.PrimaryName(),
 		Year:          title.Year,
 		TitleType:     payloadType,
+		IsAnime:       title.IsAnime || payloadAniList != 0,
 		IMDBID:        payloadIMDB,
 		TMDBID:        payloadTMDB,
 		TVDBID:        payloadTVDB,
+		AniListID:     payloadAniList,
 		PreserveMatch: true,
 	})
 	if err != nil {

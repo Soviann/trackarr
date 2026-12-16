@@ -1818,10 +1818,10 @@ func TestBackgroundService_EpisodeLocalizationRespectsMetadataLanguage(t *testin
 	tmdbMux := http.NewServeMux()
 	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id":               tmdbID,
-			"name":             "Sanctuary",
+			"id":                tmdbID,
+			"name":              "Sanctuary",
 			"number_of_seasons": 1,
-			"seasons":          []map[string]any{{"season_number": 1, "episode_count": 1}},
+			"seasons":           []map[string]any{{"season_number": 1, "episode_count": 1}},
 		})
 	})
 	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d/translations", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
@@ -1894,4 +1894,74 @@ func TestBackgroundService_EpisodeLocalizationRespectsMetadataLanguage(t *testin
 	require.Len(t, eps, 1)
 	require.NotNil(t, eps[0].Name)
 	assert.Equal(t, "Episode EN", *eps[0].Name)
+}
+
+func TestRefreshByID_StampsSeason1AniListID(t *testing.T) {
+	tmdbID := int64(209867)
+	anilistID := int64(154587)
+
+	tmdbMux := http.NewServeMux()
+	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":                tmdbID,
+			"name":              "Frieren",
+			"status":            "Ended",
+			"number_of_seasons": 1,
+			"seasons":           []map[string]any{{"season_number": 1, "episode_count": 1}},
+		})
+	})
+	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d/season/1", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"season_number": 1,
+			"episodes": []map[string]any{
+				{"episode_number": 1, "name": "The Journey's End", "air_date": "2023-09-29"},
+			},
+		})
+	})
+	tmdbMux.HandleFunc(fmt.Sprintf("/tv/%d/translations", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"translations": []any{}})
+	})
+	tmdbMux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	tmdbServer := httptest.NewServer(tmdbMux)
+	t.Cleanup(tmdbServer.Close)
+	tmdbClient := matching.NewTMDBClient("test-key")
+	tmdbClient.SetBaseURL(tmdbServer.URL)
+
+	svc, db, titleRepo, _, _ := setupBackgroundService(t)
+	svc.SetTMDB(tmdbClient)
+
+	titleID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		IsAnime:     true,
+		Year:        2023,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdbID,
+		AniListID:   &anilistID,
+	}, []model.TitleName{{Name: "Frieren", Language: "en", IsPrimary: true}})
+
+	require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+
+	got, err := titleRepo.GetByID(titleID)
+	require.NoError(t, err)
+	require.Len(t, got.Seasons, 1)
+	require.NotNil(t, got.Seasons[0].AniListID, "Season 1 must inherit title AniListID when created by TMDB refresh")
+	assert.Equal(t, "154587", *got.Seasons[0].AniListID)
+
+	// Boundary: an existing user-confirmed Season 1 AniList mapping must survive subsequent refreshes
+	// without getting overwritten or duplicated.
+	s1ID := got.Seasons[0].ID
+	require.NoError(t, database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+		w := repository.NewSeasonExternalIDWriter(tx)
+		if err := w.Delete(context.Background(), s1ID, repository.ProviderAniList); err != nil {
+			return err
+		}
+		return w.Add(context.Background(), s1ID, repository.ProviderAniList, "999999")
+	}))
+	require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+	got, err = titleRepo.GetByID(titleID)
+	require.NoError(t, err)
+	require.NotNil(t, got.Seasons[0].AniListID)
+	assert.Equal(t, "999999", *got.Seasons[0].AniListID)
+	assert.Len(t, got.Seasons[0].AniListParts, 1)
 }

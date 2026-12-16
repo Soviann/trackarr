@@ -290,6 +290,9 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 							if err != nil {
 								return err
 							}
+							if err := stampSeasonAniListID(ctx, tx, season, title.AniListID); err != nil {
+								return err
+							}
 							if err := repository.NewEpisodeWriter(tx).UpsertBatch(ctx, season.ID, entries); err != nil {
 								return err
 							}
@@ -318,6 +321,9 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 			_ = database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
 				season, err := repository.NewSeasonWriter(tx).Upsert(ctx, title.ID, targetSeasonNum, tmdbSeason.EpisodeCount)
 				if err != nil {
+					return err
+				}
+				if err := stampSeasonAniListID(ctx, tx, season, title.AniListID); err != nil {
 					return err
 				}
 				if err := repository.NewEpisodeWriter(tx).UpsertBatch(ctx, season.ID, entries); err != nil {

@@ -154,6 +154,9 @@ func (s *BackgroundService) refreshSeriesFromTVDB(ctx context.Context, title *re
 			if err != nil {
 				return err
 			}
+			if err := stampSeasonAniListID(ctx, tx, season, title.AniListID); err != nil {
+				return err
+			}
 			if err := repository.NewEpisodeWriter(tx).UpsertBatch(ctx, season.ID, entries); err != nil {
 				return err
 			}

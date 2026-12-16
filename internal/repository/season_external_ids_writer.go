@@ -41,6 +41,23 @@ func (w *SeasonExternalIDWriter) Add(ctx context.Context, seasonID int64, provid
 	return w.Stamp(ctx, seasonID, provider, externalID)
 }
 
+// StampIfEmpty writes the (seasonID, provider, externalID) mapping only when
+// the season has no existing mapping for that provider, preventing refreshes
+// from appending a stale/duplicate part onto a user-confirmed season.
+func (w *SeasonExternalIDWriter) StampIfEmpty(ctx context.Context, seasonID int64, provider, externalID string) error {
+	var count int
+	if err := w.tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM season_external_ids WHERE season_id = ? AND provider = ?`,
+		seasonID, provider,
+	).Scan(&count); err != nil {
+		return fmt.Errorf("season_external_ids count: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	return w.Stamp(ctx, seasonID, provider, externalID)
+}
+
 // Delete removes all (seasonID, provider) parts inside the caller's transaction.
 func (w *SeasonExternalIDWriter) Delete(ctx context.Context, seasonID int64, provider string) error {
 	if _, err := w.tx.ExecContext(ctx,

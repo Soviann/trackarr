@@ -211,7 +211,7 @@ func stampSeasonAniListID(ctx context.Context, tx *sql.Tx, season *model.Season,
 	if titleAniListID == nil || *titleAniListID == 0 || season.SeasonNumber != 1 {
 		return nil
 	}
-	return repository.NewSeasonExternalIDWriter(tx).Stamp(
+	return repository.NewSeasonExternalIDWriter(tx).StampIfEmpty(
 		ctx, season.ID, repository.ProviderAniList, strconv.FormatInt(*titleAniListID, 10),
 	)
 }

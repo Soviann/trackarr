@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.7] — 2026-12-16
+
+### Corrigé
+- **Préservation du lien AniList lors d'un rematch** : Transmission de l'`anilist_id` et du drapeau `is_anime` existants dans le payload d'enrichissement de `TitleService.Rematch`, et copie automatique de l'`anilist_id` du titre sur la Saison 1 (`StampIfEmpty`) lors de la création/mise à jour des saisons par `refreshFromTMDB` et `refreshFromTVDB`, sans écraser une association de saison déjà confirmée.
+
 ## [v1.38.6] — 2026-12-16
 
 ### Corrigé
