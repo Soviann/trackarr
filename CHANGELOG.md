@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.38.6] — 2026-12-16
+
+### Corrigé
+- **Qualité & Lint CI (`cmd/trackarr-mcp` & `handler/spa`)** : Résolution des alertes `golangci-lint` (`gocritic: exitAfterDefer` dans `cmd/trackarr-mcp/main.go` et `staticcheck: QF1012` dans `internal/handler/spa.go`).
+
 ## [v1.38.5] — 2026-12-16
 
 ### Corrigé
