@@ -15,6 +15,7 @@ import s from './FranchiseRelationsSection.module.css'
 interface FranchiseRelationsSectionProps {
   relations?: TitleRelation[]
   accentHex?: string | null
+  watchCount?: number | null
   onOpenHistory?: () => void
   initialOpenDrawer?: boolean
 }
@@ -35,6 +36,7 @@ export function clearRelationArrIds(relations: TitleRelation[], titleId: number)
 export function FranchiseRelationsSection({
   relations: initialRelations = [],
   accentHex,
+  watchCount,
   onOpenHistory,
   initialOpenDrawer = false,
 }: FranchiseRelationsSectionProps) {
@@ -382,6 +384,14 @@ export function FranchiseRelationsSection({
               <div className={s.hubInfo}>
                 <div className={s.hubTitleRow}>
                   <span className={s.hubTitle}>{t('details.watchHistory')}</span>
+                  {(watchCount ?? 0) > 1 && (
+                    <span
+                      className={s.watchCountBadge}
+                      aria-label={t('details.watchCountAria', { count: watchCount ?? 0 })}
+                    >
+                      ×{watchCount}
+                    </span>
+                  )}
                 </div>
                 <div className={s.hubSubline}>
                   <span className={s.hubHistorySubtext}>

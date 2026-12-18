@@ -18,6 +18,7 @@ import { getMatchingProviders } from '../utils/providers'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { coverBackground } from '../components/CoverPlaceholder'
 import { CoverImage } from '../components/CoverImage'
+import { StatusBadge } from '../components/StatusBadge'
 import { TitleHistory } from '../components/TitleHistory'
 import { FranchiseRelationsSection } from '../components/FranchiseRelationsSection'
 import { BottomSheet } from '../components/BottomSheet'
@@ -123,6 +124,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const name = getName(title)
   const altNames = getAlternativeNames(title)
   const isSonarrDeleted = title.type === 'series' && title.sonarr_id == null && Boolean(title.sonarr_deleted_at)
+  const showProwlarrCheck = title.status === 'plan_to_watch' && !title.downloaded_at && Boolean(settings?.prowlarr_configured)
   const current = sortedSeasons.find((ss) => ss.season_number === activeSeason)
     ?? sortedSeasons.find((ss) => (ss.episodes ?? []).some((e) => !e.watched))
     ?? sortedSeasons[sortedSeasons.length - 1]
@@ -571,6 +573,19 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                     : t('details.sendToArr', { app: title.type === 'movie' ? 'Radarr' : 'Sonarr' })}
                 </button>
               )}
+              {showProwlarrCheck && (
+                <button
+                  type="button"
+                  onClick={() => route(`${routeTo.releases()}?q=${encodeURIComponent(name)}`)}
+                  className={s.desktopActionBtn}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  {t('details.checkProwlarrBtn')}
+                </button>
+              )}
             </div>
 
             <div className={s.desktopActionRow}>
@@ -643,6 +658,12 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           {/* Details card (fiche technique) */}
           <div className={s.card}>
             <div className={s.cardLabel}>{t('details.mediaDetails')}</div>
+            <div className={s.detailRow}>
+              <span className={s.detailKey}>{t('editSheet.status')}</span>
+              <span className={s.detailVal}>
+                <StatusBadge status={title.status} caughtUp={title.caught_up} />
+              </span>
+            </div>
             <div className={s.detailRow}>
               <span className={s.detailKey}>{t('details.added')}</span>
               <span className={s.detailVal}>{formatDate(title.created_at)}</span>
@@ -731,7 +752,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             )}
             <div className={clsx(s.detailRow, s.mobileOnlyArrRow)}>
               <span className={s.detailKey}>{title.type === 'movie' ? 'Radarr' : 'Sonarr'}</span>
-              <span className={s.detailVal}>
+              <span className={clsx(s.detailVal, s.arrActionsGroup)}>
                 {isSonarrDeleted ? (
                   <div className={s.arrDeletedGroup}>
                     <span className={s.sonarrDeletedBadge}>
@@ -774,6 +795,19 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                     )}
                   </button>
                 )}
+                {showProwlarrCheck && (
+                  <button
+                    type="button"
+                    onClick={() => route(`${routeTo.releases()}?q=${encodeURIComponent(name)}`)}
+                    className={`${s.arrAddBtn} ${s.prowlarrBtn}`}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                    {t('details.checkProwlarrBtn')}
+                  </button>
+                )}
               </span>
             </div>
             {title.original_title && title.original_title !== name && (
@@ -812,12 +846,6 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           <TitleDetailHero
             title={title}
             name={name}
-            prowlarrConfigured={Boolean(settings?.prowlarr_configured)}
-            onOpenTrailer={() => {
-              setTrailerIframeLoaded(false)
-              setShowTrailer(true)
-            }}
-            onCheckProwlarr={() => route(`${routeTo.releases()}?q=${encodeURIComponent(name)}`)}
           />
 
           {/* Hero & Rating Action Row */}
@@ -839,15 +867,33 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           </div>
 
           {/* Synopsis card */}
-          {title.overview && (
+          {(title.overview || title.trailer_key) && (
             <div className={s.card}>
-              <div className={s.cardLabel}>{t('details.overview')}</div>
-              <div className={`${s.synopsisText} ${!synopsisExpanded ? s.synopsisClamped : ''}`}>
-                {title.overview}
+              <div className={s.overviewHeader}>
+                <div className={s.cardLabel}>{t('details.overview')}</div>
+                {title.trailer_key && (
+                  <button
+                    type="button"
+                    className={s.trailerBtn}
+                    onClick={() => {
+                      setTrailerIframeLoaded(false)
+                      setShowTrailer(true)
+                    }}
+                  >
+                    ▶ {t('details.trailerBtn')}
+                  </button>
+                )}
               </div>
-              <button className={s.synopsisToggle} onClick={() => setSynopsisExpanded(!synopsisExpanded)}>
-                {synopsisExpanded ? t('details.showLess') : t('details.showMore')}
-              </button>
+              {title.overview && (
+                <>
+                  <div className={`${s.synopsisText} ${!synopsisExpanded ? s.synopsisClamped : ''}`}>
+                    {title.overview}
+                  </div>
+                  <button className={s.synopsisToggle} onClick={() => setSynopsisExpanded(!synopsisExpanded)}>
+                    {synopsisExpanded ? t('details.showLess') : t('details.showMore')}
+                  </button>
+                </>
+              )}
             </div>
           )}
 
@@ -872,6 +918,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
           <FranchiseRelationsSection
             relations={title.relations}
             accentHex={title.accent_hex}
+            watchCount={title.watch_count}
             onOpenHistory={() => setShowHistory(true)}
           />
 

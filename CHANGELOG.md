@@ -6,6 +6,14 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.40.1] — 2026-12-18
+
+### Modifié
+- **Épuration de la hero cover sur `TitleDetail`** : déplacement du badge de statut vers *Media Details*, du compteur `×N` vers la ligne *Watch History* (`FranchiseRelationsSection`), du bouton `▶ Trailer` dans l'en-tête de la carte *Overview*, et du bouton *Check Prowlarr* sur la ligne *Radarr / Sonarr* (icône SVG et style unifiés).
+
+### Corrigé
+- **Marges mobiles de `NextEpisodeHero`** : alignement des bandeaux *Estimated total runtime* et *Movie watchlist* sur les marges latérales (`var(--space-lg)`) des autres cartes en vue mobile.
+
 ## [v1.40.0] — 2026-12-18
 
 ### Ajouté

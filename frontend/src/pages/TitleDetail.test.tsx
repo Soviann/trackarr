@@ -48,9 +48,18 @@ vi.mock('../context/UndoContext', () => ({
 }))
 
 vi.mock('../components/FranchiseRelationsSection', () => ({
-  FranchiseRelationsSection: ({ onOpenHistory }: { onOpenHistory?: () => void }) =>
+  FranchiseRelationsSection: ({
+    watchCount,
+    onOpenHistory,
+  }: {
+    watchCount?: number | null
+    onOpenHistory?: () => void
+  }) =>
     onOpenHistory ? (
-      <button type="button" data-testid="open-history-btn" onClick={onOpenHistory} />
+      <div>
+        <button type="button" data-testid="open-history-btn" onClick={onOpenHistory} />
+        {(watchCount ?? 0) > 1 && <span>×{watchCount}</span>}
+      </div>
     ) : null,
 }))
 
@@ -2030,7 +2039,7 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       expect(screen.getByText('Drama')).toBeTruthy()
       expect(screen.getByText('Sci-Fi')).toBeTruthy()
 
-      fireEvent.click(screen.getByRole('button', { name: /Check Prowlarr/ }))
+      fireEvent.click(screen.getAllByRole('button', { name: /Check Prowlarr/ })[0])
       expect(mockRoute).toHaveBeenCalledWith('/releases?q=Regular%20Series')
 
       fireEvent.click(screen.getByRole('button', { name: /Trailer/ }))

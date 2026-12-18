@@ -113,6 +113,19 @@
   flex-shrink: 0;
 }
 
+.watchCountBadge {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-elev));
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .hubSubline {
   display: flex;
   align-items: center;

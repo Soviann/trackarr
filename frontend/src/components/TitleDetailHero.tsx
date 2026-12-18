@@ -2,7 +2,6 @@ import clsx from 'clsx'
 import type { Title } from '../types'
 import { getTypeLabel } from '../utils'
 import { CoverImage } from './CoverImage'
-import { StatusBadge } from './StatusBadge'
 import { useTranslation } from '../i18n'
 import s from '../pages/TitleDetail.module.css'
 
@@ -67,17 +66,11 @@ export function TitleDetailTopBar({
 export interface TitleDetailHeroProps {
   title: Title
   name: string
-  prowlarrConfigured: boolean
-  onOpenTrailer: () => void
-  onCheckProwlarr: () => void
 }
 
 export function TitleDetailHero({
   title,
   name,
-  prowlarrConfigured,
-  onOpenTrailer,
-  onCheckProwlarr,
 }: TitleDetailHeroProps) {
   const { t, locale } = useTranslation()
   const typeLabel = getTypeLabel(title.type, locale)
@@ -108,37 +101,6 @@ export function TitleDetailHero({
             {genres.map((g) => <span key={g} className={s.genrePill}>{g}</span>)}
           </div>
         )}
-        <div className={s.statusRow}>
-          <div className={s.statusBadgesGroup}>
-            <StatusBadge status={title.status} caughtUp={title.caught_up} />
-            {(title.watch_count ?? 0) > 1 && (
-              <span
-                className={s.watchCountBadge}
-                aria-label={t('details.watchCountAria', { count: title.watch_count ?? 0 })}
-              >
-                ×{title.watch_count}
-              </span>
-            )}
-          </div>
-          {title.trailer_key && (
-            <button
-              type="button"
-              className={s.rewatchBtn}
-              onClick={onOpenTrailer}
-            >
-              ▶ {t('details.trailerBtn')}
-            </button>
-          )}
-          {title.status === 'plan_to_watch' && !title.downloaded_at && prowlarrConfigured && (
-            <button
-              type="button"
-              className={s.rewatchBtn}
-              onClick={onCheckProwlarr}
-            >
-              🔍 {t('details.checkProwlarrBtn')}
-            </button>
-          )}
-        </div>
       </div>
     </div>
   )

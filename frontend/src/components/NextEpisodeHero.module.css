@@ -1,5 +1,5 @@
 .container {
-  margin: 16px 0 8px 0;
+  margin: 16px var(--space-lg) 8px;
   display: flex;
   flex-direction: column;
   gap: 10px;
