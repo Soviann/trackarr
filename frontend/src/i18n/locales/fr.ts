@@ -467,6 +467,7 @@ export const fr: TranslationSchema = {
     unknownTitle: 'Inconnu',
     dayLabel: 'jour {day}',
     selectedCount: '{count} sélectionnée(s)',
+    retrySelected: 'Réessayer la sélection',
     deleteBatchConfirm: 'Supprimer {count} tâches ?',
     deleteSingleConfirm: 'Supprimer cette tâche ?',
   },

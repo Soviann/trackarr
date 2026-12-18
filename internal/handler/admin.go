@@ -73,7 +73,7 @@ func (h *AdminHandler) Counts(w http.ResponseWriter, r *http.Request) error {
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]int{
 		"dead_tasks":          deadCount,
-		"pending_validations": statusCounts.PendingReview,
+		"pending_validations": statusCounts.PendingReview + statusCounts.Unconfirmed,
 	})
 	return nil
 }
@@ -134,22 +134,47 @@ func (h *AdminHandler) DeleteTask(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// DeleteTasksBatch removes multiple tasks.
-func (h *AdminHandler) DeleteTasksBatch(w http.ResponseWriter, r *http.Request) error {
+func parseTaskBatchIDs(r *http.Request) ([]int64, error) {
 	var req struct {
 		IDs []int64 `json:"ids"`
 	}
 	if err := httputil.ReadJSON(r, &req, 1<<20); err != nil {
-		return httputil.BadRequest("Invalid JSON")
+		return nil, httputil.BadRequest("Invalid JSON")
 	}
 	if len(req.IDs) > deleteTasksBatchMaxIDs {
-		return httputil.BadRequest(fmt.Sprintf("too many IDs (max %d)", deleteTasksBatchMaxIDs))
+		return nil, httputil.BadRequest(fmt.Sprintf("too many IDs (max %d)", deleteTasksBatchMaxIDs))
+	}
+	return req.IDs, nil
+}
+
+// DeleteTasksBatch removes multiple tasks.
+func (h *AdminHandler) DeleteTasksBatch(w http.ResponseWriter, r *http.Request) error {
+	ids, err := parseTaskBatchIDs(r)
+	if err != nil {
+		return err
 	}
 
 	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
-		return repository.NewTaskWriter(tx).DeleteBatch(r.Context(), req.IDs)
+		return repository.NewTaskWriter(tx).DeleteBatch(r.Context(), ids)
 	}); err != nil {
 		return httputil.InternalError("delete batch tasks", err)
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// RetryTasksBatch resets multiple dead tasks to pending.
+func (h *AdminHandler) RetryTasksBatch(w http.ResponseWriter, r *http.Request) error {
+	ids, err := parseTaskBatchIDs(r)
+	if err != nil {
+		return err
+	}
+
+	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
+		return repository.NewTaskWriter(tx).RetryDeadBatch(r.Context(), ids)
+	}); err != nil {
+		return httputil.InternalError("retry batch tasks", err)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

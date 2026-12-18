@@ -1303,58 +1303,60 @@ func (r *TitleRepository) ListByTMDBIDs(ctx context.Context, tmdbIDs []int64) ([
 	return r.listByInt64Column(ctx, "t.tmdb_id", tmdbIDs, "t.id ASC")
 }
 
-// ListByPersonNames returns all local titles whose credits JSON contains an entry
-// matching any provided name (case-insensitive and accent-tolerant), without pagination caps.
+// ListByPersonNames returns all local titles credited to any provided name
+// (case-insensitive and accent-tolerant) via title_credits, without pagination caps.
 func (r *TitleRepository) ListByPersonNames(ctx context.Context, names []string) ([]model.Title, error) {
-	targetSet := make(map[string]bool, len(names))
+	seenNames := make(map[string]bool, len(names))
+	normNames := make([]string, 0, len(names))
 	for _, name := range names {
 		normName := normalizePersonText(name)
-		if normName != "" {
-			targetSet[normName] = true
+		if normName != "" && !seenNames[normName] {
+			seenNames[normName] = true
+			normNames = append(normNames, normName)
 		}
 	}
-	if len(targetSet) == 0 {
+	if len(normNames) == 0 {
 		return []model.Title{}, nil
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, credits
-		FROM titles
-		WHERE credits IS NOT NULL
-		  AND credits != ''
-		  AND credits != '[]'
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("list titles by person names: %w", err)
-	}
-
+	const chunkSize = 500
+	seenTitleIDs := make(map[int64]bool)
 	var matchedIDs []int64
-	for rows.Next() {
-		var titleID int64
-		var rawCredits string
-		if err := rows.Scan(&titleID, &rawCredits); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan title credits: %w", err)
+
+	for i := 0; i < len(normNames); i += chunkSize {
+		end := min(i+chunkSize, len(normNames))
+		chunk := normNames[i:end]
+
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for j, n := range chunk {
+			placeholders[j] = "?"
+			args[j] = n
 		}
-		var entries []creditEntryJSON
-		if err := json.Unmarshal([]byte(rawCredits), &entries); err != nil {
-			continue
+
+		query := `SELECT DISTINCT title_id FROM title_credits WHERE name_norm IN (` + strings.Join(placeholders, ",") + `)`
+		rows, err := r.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list titles by person names: %w", err)
 		}
-		for _, entry := range entries {
-			if strings.TrimSpace(entry.Name) == "" {
-				continue
+
+		for rows.Next() {
+			var titleID int64
+			if err := rows.Scan(&titleID); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan title credits: %w", err)
 			}
-			if targetSet[normalizePersonText(entry.Name)] {
+			if !seenTitleIDs[titleID] {
+				seenTitleIDs[titleID] = true
 				matchedIDs = append(matchedIDs, titleID)
-				break
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate title credits: %w", err)
+		}
 		rows.Close()
-		return nil, fmt.Errorf("iterate title credits: %w", err)
 	}
-	rows.Close()
 
 	return r.listByInt64Column(ctx, "t.id", matchedIDs, "t.updated_at DESC, t.id ASC")
 }

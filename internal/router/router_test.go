@@ -963,3 +963,207 @@ func TestDiscoverRoutes_AuthAndBehavior(t *testing.T) {
 	mux.ServeHTTP(rrNotFound, reqNotFound)
 	assert.Equal(t, http.StatusNotFound, rrNotFound.Code)
 }
+
+func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
+	t.Run("rejects unauthenticated, API-key-only, and invalid JWT requests with 401", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		t.Cleanup(func() { database.SetInvalidator(nil) })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+		mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+		apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+		_, rawToken, err := apiKeySvc.CreateKey(ctx, "All Scopes Key", []string{
+			model.ScopeLibraryRead,
+			model.ScopeLibraryWrite,
+			model.ScopeLibraryDelete,
+			model.ScopeArrRead,
+			model.ScopeArrWrite,
+		})
+		require.NoError(t, err)
+
+		endpoints := []struct {
+			method string
+			path   string
+			body   string
+		}{
+			{http.MethodGet, "/api/admin/counts", ""},
+			{http.MethodPost, "/api/admin/tasks/batch-retry", `{"ids":[1]}`},
+		}
+		cases := []struct {
+			name  string
+			setup func(*http.Request)
+		}{
+			{
+				name:  "unauthenticated",
+				setup: func(r *http.Request) {},
+			},
+			{
+				name: "API key in Authorization Bearer header",
+				setup: func(r *http.Request) {
+					r.Header.Set("Authorization", "Bearer "+rawToken)
+				},
+			},
+			{
+				name: "API key in X-Api-Key header",
+				setup: func(r *http.Request) {
+					r.Header.Set("X-Api-Key", rawToken)
+				},
+			},
+			{
+				name: "expired JWT cookie",
+				setup: func(r *http.Request) {
+					expired := signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(-time.Hour))
+					r.AddCookie(&http.Cookie{Name: "token", Value: expired})
+				},
+			},
+			{
+				name: "wrong-secret JWT cookie",
+				setup: func(r *http.Request) {
+					wrong := signRouterTestJWT(t, "wrong-secret-0123456789abcdef0123456789", time.Now().Add(time.Hour))
+					r.AddCookie(&http.Cookie{Name: "token", Value: wrong})
+				},
+			},
+		}
+
+		for _, ep := range endpoints {
+			for _, tc := range cases {
+				t.Run(ep.method+"_"+ep.path+"_"+tc.name, func(t *testing.T) {
+					req := httptest.NewRequest(ep.method, ep.path, strings.NewReader(ep.body))
+					tc.setup(req)
+					rr := httptest.NewRecorder()
+					mux.ServeHTTP(rr, req)
+					assert.Equal(t, http.StatusUnauthorized, rr.Code)
+				})
+			}
+		}
+	})
+
+	t.Run("aligns counts with review-count and batch-retries selected dead tasks end-to-end", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		t.Cleanup(func() { database.SetInvalidator(nil) })
+
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2024,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusPendingReview,
+		}, []model.TitleName{{Name: "Pending Review Title", Language: "en", IsPrimary: true}})
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2023,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusUnconfirmed,
+		}, []model.TitleName{{Name: "Unconfirmed Title", Language: "en", IsPrimary: true}})
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2020,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Confirmed Title", Language: "en", IsPrimary: true}})
+
+		dead1 := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+		dead2 := testutil.EnqueueTask(t, db, model.TaskTypeRefresh, `{"title_id": 2}`, nil)
+		pending := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 3}`, nil)
+		for _, id := range []int64{dead1, dead2} {
+			_, err := db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7 WHERE id = ?`, id)
+			require.NoError(t, err)
+		}
+		_, err := db.Exec(`UPDATE task_queue SET attempts = 2, day = 3 WHERE id = ?`, pending)
+		require.NoError(t, err)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		_, cidr, err := net.ParseCIDR("172.18.0.0/24")
+		require.NoError(t, err)
+		cfg := &config.Config{
+			JWTSecret:                 testRouterJWTSecret,
+			TrustedProxyHeader:        "X-Auth-Request-Email",
+			TrustedProxyCIDRs:         []net.IPNet{*cidr},
+			TrustedProxyAllowedEmails: []string{"owner@example.com"},
+		}
+		mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+		jwtCookie := &http.Cookie{Name: "token", Value: signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(time.Hour))}
+
+		// 1. /api/admin/counts matches /api/titles/review-count.
+		reqCounts := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		reqCounts.AddCookie(jwtCookie)
+		rrCounts := httptest.NewRecorder()
+		mux.ServeHTTP(rrCounts, reqCounts)
+		require.Equal(t, http.StatusOK, rrCounts.Code)
+
+		var adminCounts map[string]int
+		require.NoError(t, json.NewDecoder(rrCounts.Body).Decode(&adminCounts))
+		assert.Equal(t, 2, adminCounts["dead_tasks"])
+		assert.Equal(t, 2, adminCounts["pending_validations"])
+
+		reqReview := httptest.NewRequest(http.MethodGet, "/api/titles/review-count", nil)
+		reqReview.AddCookie(jwtCookie)
+		rrReview := httptest.NewRecorder()
+		mux.ServeHTTP(rrReview, reqReview)
+		require.Equal(t, http.StatusOK, rrReview.Code)
+
+		var reviewBody map[string]int
+		require.NoError(t, json.NewDecoder(rrReview.Body).Decode(&reviewBody))
+		assert.Equal(t, reviewBody["count"], adminCounts["pending_validations"])
+
+		// 2. Boundary & error validation on POST /api/admin/tasks/batch-retry.
+		tooMany := make([]int64, 1001)
+		for i := range tooMany {
+			tooMany[i] = int64(i + 1)
+		}
+		tooManyBody, err := json.Marshal(map[string][]int64{"ids": tooMany})
+		require.NoError(t, err)
+
+		for _, badBody := range []string{"{bad", string(tooManyBody)} {
+			reqBad := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(badBody))
+			reqBad.AddCookie(jwtCookie)
+			rrBad := httptest.NewRecorder()
+			mux.ServeHTTP(rrBad, reqBad)
+			assert.Equal(t, http.StatusBadRequest, rrBad.Code)
+		}
+
+		// Empty ids returns 204 No Content.
+		reqEmpty := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(`{"ids":[]}`))
+		reqEmpty.AddCookie(jwtCookie)
+		rrEmpty := httptest.NewRecorder()
+		mux.ServeHTTP(rrEmpty, reqEmpty)
+		assert.Equal(t, http.StatusNoContent, rrEmpty.Code)
+
+		// 3. Nominal batch-retry (via trusted proxy) resets only dead tasks.
+		reqBatch := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(fmt.Sprintf(`{"ids":[%d,%d,%d]}`, dead1, dead2, pending)))
+		reqBatch.RemoteAddr = "172.18.0.10:55555"
+		reqBatch.Header.Set("X-Auth-Request-Email", "owner@example.com")
+		rrBatch := httptest.NewRecorder()
+		mux.ServeHTTP(rrBatch, reqBatch)
+		require.Equal(t, http.StatusNoContent, rrBatch.Code)
+
+		taskRepo := repository.NewTaskRepository(db)
+		for _, id := range []int64{dead1, dead2} {
+			task, getErr := taskRepo.GetByID(id)
+			require.NoError(t, getErr)
+			assert.Equal(t, model.TaskStatusPending, task.Status)
+			assert.Equal(t, 0, task.Attempts)
+			assert.Equal(t, 1, task.Day)
+		}
+		pendingTask, err := taskRepo.GetByID(pending)
+		require.NoError(t, err)
+		assert.Equal(t, 2, pendingTask.Attempts)
+		assert.Equal(t, 3, pendingTask.Day)
+
+		reqCountsAfter := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		reqCountsAfter.AddCookie(jwtCookie)
+		rrCountsAfter := httptest.NewRecorder()
+		mux.ServeHTTP(rrCountsAfter, reqCountsAfter)
+		require.Equal(t, http.StatusOK, rrCountsAfter.Code)
+
+		var afterCounts map[string]int
+		require.NoError(t, json.NewDecoder(rrCountsAfter.Body).Decode(&afterCounts))
+		assert.Equal(t, 0, afterCounts["dead_tasks"])
+		assert.Equal(t, 2, afterCounts["pending_validations"])
+	})
+}

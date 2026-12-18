@@ -465,6 +465,7 @@ export const en = {
     unknownTitle: 'Unknown',
     dayLabel: 'day {day}',
     selectedCount: '{count} selected',
+    retrySelected: 'Retry selected',
     deleteBatchConfirm: 'Delete {count} tasks?',
     deleteSingleConfirm: 'Delete this task?',
   },

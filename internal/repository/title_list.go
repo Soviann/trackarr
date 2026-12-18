@@ -44,7 +44,7 @@ type TitleFilter struct {
 	IncludeNoRelease bool     // when false + date filter active, exclude NULL release_date
 	Genres           []string // filter by these genres
 	GenreOp          string   // "AND" | "OR", defaults to "OR"
-	Person           *string  // filter by credit name (json_each on credits column)
+	Person           *string  // filter by credit name (title_credits table)
 	PersonRole       string   // optional role filter ("all", "actor", "director", "writer", "composer")
 	OriginCountries  []string // OR match on origin_country
 	MyRatingMin      *int     // my_rating >= this
@@ -315,25 +315,19 @@ func appendPersonFilterCondition(conditions []string, args []any, filter TitleFi
 	if filter.Person == nil {
 		return conditions, args
 	}
-	person := strings.TrimSpace(*filter.Person)
-	if person == "" {
+	normPerson := normalizePersonText(*filter.Person)
+	if normPerson == "" {
 		return conditions, args
 	}
 
-	var roleClause string
-	switch strings.ToLower(strings.TrimSpace(filter.PersonRole)) {
-	case "director":
-		roleClause = ` AND json_extract(je.value, '$.role') = 'Director'`
-	case "writer":
-		roleClause = ` AND json_extract(je.value, '$.role') = 'Writer'`
-	case "composer":
-		roleClause = ` AND json_extract(je.value, '$.role') = 'Composer'`
-	case "actor":
-		roleClause = ` AND json_extract(je.value, '$.role') NOT IN ('Director', 'Writer', 'Composer') AND json_extract(je.value, '$.role') IS NOT NULL AND trim(json_extract(je.value, '$.role')) != ''`
+	roleFilter := strings.ToLower(strings.TrimSpace(filter.PersonRole))
+	switch roleFilter {
+	case "director", "writer", "composer", "actor":
+		conditions = append(conditions, `EXISTS (SELECT 1 FROM title_credits tc WHERE tc.title_id = t.id AND tc.name_norm = ? AND tc.role = ?)`)
+		args = append(args, normPerson, roleFilter)
+	default:
+		conditions = append(conditions, `EXISTS (SELECT 1 FROM title_credits tc WHERE tc.title_id = t.id AND tc.name_norm = ?)`)
+		args = append(args, normPerson)
 	}
-
-	cond := `CASE WHEN t.credits IS NOT NULL AND t.credits != '' AND t.credits != '[]' AND json_valid(t.credits) = 1 AND json_type(t.credits) = 'array' THEN EXISTS (SELECT 1 FROM json_each(t.credits) je WHERE je.type = 'object' AND json_extract(je.value, '$.name') = ? COLLATE NOCASE` + roleClause + `) ELSE 0 END = 1`
-	conditions = append(conditions, cond)
-	args = append(args, person)
 	return conditions, args
 }

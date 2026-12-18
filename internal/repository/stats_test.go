@@ -258,26 +258,22 @@ func TestStatsRepo_TopActors_And_Directors(t *testing.T) {
 	// Dune: Watched movie, directed by Denis Villeneuve, written by Frank Herbert, music by Hans Zimmer, starring Timothée Chalamet & Zendaya
 	duneCredits := `[{"name":"Denis Villeneuve","role":"Director"},{"name":"Frank Herbert","role":"Writer"},{"name":"Hans Zimmer","role":"Composer"},{"name":"Timothée Chalamet","role":"Paul Atreides"},{"name":"Zendaya","role":"Chani"}]`
 	id1 := createTitle(t, db, "Dune", model.TitleTypeMovie, false, model.TitleStatusCompleted, ptr(9))
-	_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, duneCredits, id1)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id1, repository.TitleUpdate{Credits: &duneCredits})
 
 	// Dune 2: Watched movie, directed by Denis Villeneuve, music by Hans Zimmer, starring Timothée Chalamet & Florence Pugh
 	dune2Credits := `[{"name":"Denis Villeneuve","role":"Director"},{"name":"Hans Zimmer","role":"Composer"},{"name":"Timothée Chalamet","role":"Paul Atreides"},{"name":"Florence Pugh","role":"Princess Irulan"}]`
 	id2 := createTitle(t, db, "Dune Part Two", model.TitleTypeMovie, false, model.TitleStatusCompleted, ptr(10))
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, dune2Credits, id2)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id2, repository.TitleUpdate{Credits: &dune2Credits})
 
 	// Wonka: Watching movie, starring Timothée Chalamet, directed by Paul King
 	wonkaCredits := `[{"name":"Paul King","role":"Director"},{"name":"Timothée Chalamet","role":"Willy Wonka"}]`
 	id3 := createTitle(t, db, "Wonka", model.TitleTypeMovie, false, model.TitleStatusWatching, ptr(8))
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, wonkaCredits, id3)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id3, repository.TitleUpdate{Credits: &wonkaCredits})
 
 	// Unwatched movie in plan_to_watch should NOT count
 	oppenheimerCredits := `[{"name":"Christopher Nolan","role":"Director"},{"name":"Cillian Murphy","role":"J. Robert Oppenheimer"},{"name":"Florence Pugh","role":"Jean Tatlock"}]`
 	id4 := createTitle(t, db, "Oppenheimer", model.TitleTypeMovie, false, model.TitleStatusPlanToWatch, nil)
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, oppenheimerCredits, id4)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id4, repository.TitleUpdate{Credits: &oppenheimerCredits})
 
 	// Test TopActors
 	actors, err := repo.TopActors(context.Background(), 10)
@@ -540,30 +536,26 @@ func TestStatsRepo_TopWriters_And_Composers(t *testing.T) {
 	// Movie 1 (completed): Multi-role person (Director + Writer + Cast), plus Writer & Composer
 	c1 := `[{"name":"Quentin Tarantino","role":"Director"},{"name":"Quentin Tarantino","role":"Writer"},{"name":"Quentin Tarantino","role":"Jimmie"},{"name":"Roger Avary","role":"Writer"},{"name":"Hans Zimmer","role":"Composer"},{"name":"Uma Thurman","role":"Mia"}]`
 	id1 := createTitle(t, db, "Movie One", model.TitleTypeMovie, false, model.TitleStatusCompleted, ptr(9))
-	_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, c1, id1)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id1, repository.TitleUpdate{Credits: &c1})
 
 	// Series 1 (watching): Duplicate Writer entry on same title should still count once
 	c2 := `[{"name":"Craig Mazin","role":"Writer"},{"name":"Craig Mazin","role":"Writer"},{"name":"Hans Zimmer","role":"Composer"},{"name":"Pedro Pascal","role":"Joel"}]`
 	id2 := createTitle(t, db, "Series One", model.TitleTypeSeries, false, model.TitleStatusWatching, ptr(9))
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, c2, id2)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id2, repository.TitleUpdate{Credits: &c2})
 
 	// Anime 1 (dropped WITH last_watched_at set): should count because it was watched
 	c3 := `[{"name":"Craig Mazin","role":"Writer"},{"name":"Yoko Kanno","role":"Composer"},{"name":"Spike Actor","role":"Spike"}]`
 	id3 := createTitle(t, db, "Anime Watched Dropped", model.TitleTypeSeries, true, model.TitleStatusDropped, ptr(8))
-	_, err = db.Exec(`UPDATE titles SET credits = ?, last_watched_at = CURRENT_TIMESTAMP WHERE id = ?`, c3, id3)
-	require.NoError(t, err)
+	watchedAt := time.Now().UTC()
+	testutil.UpdateTitle(t, db, id3, repository.TitleUpdate{Credits: &c3, LastWatchedAt: &watchedAt})
 
 	// Unwatched plan_to_watch and unwatched dropped (last_watched_at IS NULL): must NOT count
 	c4 := `[{"name":"Unwatched Writer","role":"Writer"},{"name":"Unwatched Composer","role":"Composer"},{"name":"Unwatched Actor","role":"Lead"}]`
 	id4 := createTitle(t, db, "Plan Movie", model.TitleTypeMovie, false, model.TitleStatusPlanToWatch, nil)
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, c4, id4)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id4, repository.TitleUpdate{Credits: &c4})
 
 	id5 := createTitle(t, db, "Never Watched Dropped", model.TitleTypeMovie, false, model.TitleStatusDropped, nil)
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, c4, id5)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, id5, repository.TitleUpdate{Credits: &c4})
 
 	// Direct repository convenience methods
 	writers, err := repo.TopWriters(context.Background(), 10)
@@ -613,19 +605,19 @@ func TestStatsRepo_CrewRankings_Filters(t *testing.T) {
 	pastYearTime := time.Date(2024, 6, 15, 20, 0, 0, 0, time.UTC)
 
 	movieID := createTitle(t, db, "Movie Filter", model.TitleTypeMovie, false, model.TitleStatusCompleted, ptr(9))
-	_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`,
-		`[{"name":"Dir Movie","role":"Director"},{"name":"Writer Movie","role":"Writer"},{"name":"Comp Movie","role":"Composer"},{"name":"Actor Movie","role":"Hero"}]`, movieID)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, movieID, repository.TitleUpdate{
+		Credits: ptr(`[{"name":"Dir Movie","role":"Director"},{"name":"Writer Movie","role":"Writer"},{"name":"Comp Movie","role":"Composer"},{"name":"Actor Movie","role":"Hero"}]`),
+	})
 
 	seriesID := createTitle(t, db, "Series Filter", model.TitleTypeSeries, false, model.TitleStatusCompleted, ptr(8))
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`,
-		`[{"name":"Dir Series","role":"Director"},{"name":"Writer Series","role":"Writer"},{"name":"Comp Series","role":"Composer"},{"name":"Actor Series","role":"Detective"}]`, seriesID)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, seriesID, repository.TitleUpdate{
+		Credits: ptr(`[{"name":"Dir Series","role":"Director"},{"name":"Writer Series","role":"Writer"},{"name":"Comp Series","role":"Composer"},{"name":"Actor Series","role":"Detective"}]`),
+	})
 
 	animeID := createTitle(t, db, "Anime Filter", model.TitleTypeSeries, true, model.TitleStatusWatching, ptr(10))
-	_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`,
-		`[{"name":"Dir Anime","role":"Director"},{"name":"Writer Anime","role":"Writer"},{"name":"Comp Anime","role":"Composer"},{"name":"Actor Anime","role":"Protagonist"}]`, animeID)
-	require.NoError(t, err)
+	testutil.UpdateTitle(t, db, animeID, repository.TitleUpdate{
+		Credits: ptr(`[{"name":"Dir Anime","role":"Director"},{"name":"Writer Anime","role":"Writer"},{"name":"Comp Anime","role":"Composer"},{"name":"Actor Anime","role":"Protagonist"}]`),
+	})
 
 	// Multiple watch events in 2024 for movie (must still count distinct title = 1)
 	testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: movieID, Source: model.WatchEventSourcePlex, CreatedAt: pastYearTime})
@@ -736,14 +728,13 @@ func TestStatsRepo_CrewRankings_BoundaryAndError(t *testing.T) {
 			cName := fmt.Sprintf("Composer %02d", i)
 			credits := fmt.Sprintf(`[{"name":%q,"role":"Writer"},{"name":%q,"role":"Composer"}]`, wName, cName)
 			id := createTitle(t, db, fmt.Sprintf("Cap Title %02d", i), model.TitleTypeMovie, false, model.TitleStatusCompleted, nil)
-			_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, credits, id)
-			require.NoError(t, err)
+			testutil.UpdateTitle(t, db, id, repository.TitleUpdate{Credits: &credits})
 		}
 		// Give Writer 01 and Composer 01 a second title so they sort first with count=2
 		extraID := createTitle(t, db, "Cap Title Extra", model.TitleTypeMovie, false, model.TitleStatusCompleted, nil)
-		_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`,
-			`[{"name":"Writer 01","role":"Writer"},{"name":"Composer 01","role":"Composer"}]`, extraID)
-		require.NoError(t, err)
+		testutil.UpdateTitle(t, db, extraID, repository.TitleUpdate{
+			Credits: ptr(`[{"name":"Writer 01","role":"Writer"},{"name":"Composer 01","role":"Composer"}]`),
+		})
 
 		resp, err := repo.GetAll(context.Background())
 		require.NoError(t, err)
@@ -762,12 +753,12 @@ func TestStatsRepo_CrewRankings_BoundaryAndError(t *testing.T) {
 		badRows := []string{`{malformed`, `{"name":"ObjectNotArray","role":"Writer"}`, `[123, null, "str"]`, `[{"name":"  ","role":"Writer"},{"name":"BlankRole","role":""}]`}
 		for i, raw := range badRows {
 			id := createTitle(t, db, fmt.Sprintf("Bad Credits %d", i), model.TitleTypeMovie, false, model.TitleStatusCompleted, nil)
-			_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, raw, id)
-			require.NoError(t, err)
+			testutil.UpdateTitle(t, db, id, repository.TitleUpdate{Credits: &raw})
 		}
 		validID := createTitle(t, db, "Valid Credits", model.TitleTypeMovie, false, model.TitleStatusCompleted, nil)
-		_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, `[{"name":"Valid Writer","role":"Writer"}]`, validID)
-		require.NoError(t, err)
+		testutil.UpdateTitle(t, db, validID, repository.TitleUpdate{
+			Credits: ptr(`[{"name":"Valid Writer","role":"Writer"}]`),
+		})
 
 		resp, err := repo.GetAll(context.Background())
 		require.NoError(t, err)
@@ -790,6 +781,31 @@ func TestStatsRepo_CrewRankings_BoundaryAndError(t *testing.T) {
 		assert.Error(t, err)
 		_, err = repo.TopComposers(ctx, 10)
 		assert.Error(t, err)
+	})
+
+	t.Run("queries title_credits rather than parsing titles.credits JSON", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewStatsRepository(db)
+
+		indexedID := createTitle(t, db, "Indexed Title", model.TitleTypeMovie, false, model.TitleStatusCompleted, nil)
+		testutil.UpdateTitle(t, db, indexedID, repository.TitleUpdate{
+			Credits: ptr(`[{"name":"Indexed Director","role":"Director"},{"name":"Indexed Writer","role":"Writer"},{"name":"Indexed Composer","role":"Composer"},{"name":"Indexed Actor","role":"Lead"}]`),
+		})
+		// Clear titles.credits raw JSON directly while keeping title_credits intact.
+		_, err := db.Exec(`UPDATE titles SET credits = NULL WHERE id = ?`, indexedID)
+		require.NoError(t, err)
+
+		// Insert raw JSON directly without syncing title_credits; must NOT show up in topPeopleFiltered.
+		rawOnlyID := createTitle(t, db, "Raw JSON Only", model.TitleTypeMovie, false, model.TitleStatusCompleted, nil)
+		_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, `[{"name":"Raw Only Director","role":"Director"}]`, rawOnlyID)
+		require.NoError(t, err)
+
+		resp, err := repo.GetAll(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, []model.PersonStat{{Name: "Indexed Actor", Count: 1}}, resp.TopActors)
+		assert.Equal(t, []model.PersonStat{{Name: "Indexed Director", Count: 1}}, resp.TopDirectors)
+		assert.Equal(t, []model.PersonStat{{Name: "Indexed Writer", Count: 1}}, resp.TopWriters)
+		assert.Equal(t, []model.PersonStat{{Name: "Indexed Composer", Count: 1}}, resp.TopComposers)
 	})
 }
 

@@ -190,6 +190,33 @@ func (w *TaskWriter) RetryDead(ctx context.Context, id int64) error {
 	return nil
 }
 
+// RetryDeadBatch resets multiple dead tasks to pending for a fresh retry cycle.
+// Non-dead tasks and nonexistent IDs are left untouched.
+func (w *TaskWriter) RetryDeadBatch(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	now := time.Now()
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		chunk := ids[start:end]
+
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)+2)
+		args = append(args, now, now)
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query := `UPDATE task_queue SET status = 'pending', attempts = 0, day = 1, run_at = ?, updated_at = ? WHERE id IN (` + strings.Join(placeholders, ",") + `) AND status = 'dead'`
+		if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("retry dead batch tasks: %w", err)
+		}
+	}
+	return nil
+}
+
 // ResetRunning resets all tasks in 'running' status back to 'pending'. Called
 // at startup to rescue tasks interrupted by a crash.
 func (w *TaskWriter) ResetRunning(ctx context.Context) error {

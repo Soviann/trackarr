@@ -314,14 +314,15 @@
   right: 0;
   max-width: 1200px;
   margin: 0 auto;
-  height: 64px;
+  min-height: 64px;
   background: var(--bg-elev2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-card);
-  padding: 0 var(--space-lg);
+  padding: var(--space-sm) var(--space-lg);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-sm);
   z-index: 999;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
@@ -332,9 +333,15 @@
   color: var(--ink);
 }
 
+.actionButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-shrink: 0;
+}
+
+.batchRetryBtn,
 .batchDeleteBtn {
-  background: var(--status-crit);
-  color: #fff;
   border: none;
   padding: 8px 18px;
   border-radius: var(--radius-button);
@@ -345,10 +352,22 @@
   transition: opacity 0.15s ease;
 }
 
+.batchRetryBtn {
+  background: var(--accent);
+  color: #000;
+}
+
+.batchDeleteBtn {
+  background: var(--status-crit);
+  color: #fff;
+}
+
+.batchRetryBtn:hover:not(:disabled),
 .batchDeleteBtn:hover:not(:disabled) {
   opacity: 0.9;
 }
 
+.batchRetryBtn:disabled,
 .batchDeleteBtn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -358,5 +377,17 @@
   .actionBar {
     left: var(--space-md);
     right: var(--space-md);
+  }
+}
+
+@media (max-width: 540px) {
+  .actionBar {
+    flex-wrap: wrap;
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .batchRetryBtn,
+  .batchDeleteBtn {
+    padding: 8px 14px;
   }
 }

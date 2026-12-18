@@ -95,7 +95,7 @@ stateDiagram-v2
     Running --> Completed : Success (Deleted from Queue)
     Running --> Sleeping : Transient Error (Backoff exponential)
     Sleeping --> Pending : RunAt time reached
-    Dead --> Pending : Admin 1-Click Retry (/admin/tasks)
+    Dead --> Pending : Admin Retry (single or batch /admin/tasks)
     Running --> Pending : Server restart (ResetRunning recovery)
     Running --> Dead : Max Attempts Reached (Retained for inspection)
 ```
@@ -142,7 +142,7 @@ To avoid SQLite corruption, `database is locked` panics, and orphaned `running` 
 
 ### Web UI Management
 - **Task Monitor (`/admin/tasks`)**: View real-time status of pending, sleeping, running, and dead tasks.
-- **Dead Task Retry**: Single-click retry button to reschedule dead tasks back to `pending`.
+- **Dead Task Retry**: Single-click retry button per task (`POST /api/admin/tasks/{id}/retry`) plus multi-select **Retry selected** (`POST /api/admin/tasks/batch-retry`) in the selection bar whenever at least one selected task is `dead`, resetting only selected `dead` tasks back to `pending` (`attempts = 0`, `day = 1`) while leaving non-dead tasks untouched.
 - **Manual Full Refresh (`POST /api/admin/refresh-all`)**: Runs a persistent background sweep across the entire media catalog.
   - **Prioritization**: Scans titles sorted by `last_refreshed_at ASC NULLS FIRST, id ASC` so never-refreshed titles are prioritized before recently updated titles.
   - **Cursor Persistence**: Job state and cursor (`cursor_id`, `processed_titles`, `total_titles`, `status`) are saved in the `settings` table (`refresh_job_progress`) after every batch, enabling graceful pause, cancel, and resumption across container restarts.

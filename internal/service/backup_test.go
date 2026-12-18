@@ -411,3 +411,73 @@ func TestBackupService_WriteAutomatedBackupsAndVacuum(t *testing.T) {
 	_, err = os.Stat(oldFile)
 	assert.True(t, os.IsNotExist(err), "old backup should be rotated out")
 }
+
+func TestBackupService_V2ImportPopulatesTitleCredits(t *testing.T) {
+	src := setupBackupService(t)
+	ctx := context.Background()
+
+	credits := `[{"name":"Denis Villeneuve","role":"Director"},{"name":"Timothée Chalamet","role":"Paul Atreides"},{"name":"Ghost Name","role":""}]`
+	createTestTitle(t, src.db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2021,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		Credits:     &credits,
+	}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+
+	badCredits := `{malformed`
+	createTestTitle(t, src.db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2022,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		Credits:     &badCredits,
+	}, []model.TitleName{{Name: "Malformed", Language: "en", IsPrimary: true}})
+
+	exported, err := src.svc.ExportJSON(ctx)
+	require.NoError(t, err)
+
+	dst := setupBackupService(t)
+	res, err := dst.svc.Import(bytes.NewReader(exported), "trackarr-backup.json", false)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Created)
+
+	titles, err := dst.titleRepo.ListAll()
+	require.NoError(t, err)
+	require.Len(t, titles, 2)
+
+	var duneID int64
+	for _, tt := range titles {
+		if tt.PrimaryName() == "Dune" {
+			duneID = tt.ID
+		}
+	}
+	require.NotZero(t, duneID)
+
+	type creditRow struct {
+		name     string
+		nameNorm string
+		role     string
+	}
+	rows, err := dst.db.QueryContext(ctx, `SELECT name, name_norm, role FROM title_credits WHERE title_id = ? ORDER BY name_norm, role`, duneID)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	var got []creditRow
+	for rows.Next() {
+		var r creditRow
+		require.NoError(t, rows.Scan(&r.name, &r.nameNorm, &r.role))
+		got = append(got, r)
+	}
+	require.NoError(t, rows.Err())
+
+	assert.Equal(t, []creditRow{
+		{name: "Denis Villeneuve", nameNorm: "denis villeneuve", role: "director"},
+		{name: "Ghost Name", nameNorm: "ghost name", role: ""},
+		{name: "Timothée Chalamet", nameNorm: "timothee chalamet", role: "actor"},
+	}, got)
+
+	var totalRows int
+	require.NoError(t, dst.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM title_credits`).Scan(&totalRows))
+	assert.Equal(t, 3, totalRows)
+}
