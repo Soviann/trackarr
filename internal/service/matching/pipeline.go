@@ -33,6 +33,7 @@ const (
 // Pipeline orchestrates the media matching process through an ordered chain of
 // MatchStrategy steps. The first strategy to return matched=true wins.
 type Pipeline struct {
+	mu         sync.RWMutex
 	tmdb       *TMDBClient
 	tvdb       *TVDBClient
 	anilist    *AniListClient
@@ -40,6 +41,7 @@ type Pipeline struct {
 	crossDB    *CrossRefDB // may be nil if not loaded
 	dataDir    string
 	strategies []MatchStrategy
+	limiter    RateLimiter
 }
 
 func isNilAI(ai AIProvider) bool {
@@ -74,8 +76,46 @@ func NewPipeline(tmdb *TMDBClient, anilist *AniListClient, gemini AIProvider, cr
 	return p
 }
 
-// SetTMDB injects the TMDB client into the pipeline.
-func (p *Pipeline) SetTMDB(tmdb *TMDBClient) { p.tmdb = tmdb }
+// SetTMDB injects the TMDB client into the pipeline, re-attaching any configured
+// rate limiter so DynamicConfigReloader hot-reloads preserve rate limiting.
+func (p *Pipeline) SetTMDB(tmdb *TMDBClient) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if tmdb != nil && p.limiter != nil {
+		tmdb.SetRateLimiter(p.limiter)
+	}
+	p.tmdb = tmdb
+}
+
+// SetRateLimiter injects an optional rate limiter into the pipeline and attaches
+// it to the current TMDB client (preserved across future SetTMDB hot-reloads).
+func (p *Pipeline) SetRateLimiter(l RateLimiter) {
+	if p == nil {
+		return
+	}
+	if isNilRateLimiter(l) {
+		l = nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.limiter = l
+	if p.tmdb != nil {
+		p.tmdb.SetRateLimiter(l)
+	}
+}
+
+// RateLimiter returns the rate limiter configured on the pipeline, if any.
+func (p *Pipeline) RateLimiter() RateLimiter {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.limiter
+}
 
 // SetTVDB injects the TVDB client into the pipeline.
 func (p *Pipeline) SetTVDB(tvdb *TVDBClient) { p.tvdb = tvdb }
@@ -102,7 +142,14 @@ func (p *Pipeline) SetAIProvider(ai AIProvider) {
 func (p *Pipeline) SetAniList(anilist *AniListClient) { p.anilist = anilist }
 
 // TMDB returns the underlying TMDB client.
-func (p *Pipeline) TMDB() *TMDBClient { return p.tmdb }
+func (p *Pipeline) TMDB() *TMDBClient {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.tmdb
+}
 
 // TVDB returns the underlying TVDB client.
 func (p *Pipeline) TVDB() *TVDBClient { return p.tvdb }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -19,6 +20,8 @@ type TMDBClient struct {
 	apiKey     string
 	httpClient *http.Client
 	baseURL    string // overridable for tests
+	mu         sync.RWMutex
+	limiter    RateLimiter
 }
 
 func NewTMDBClient(apiKey string) *TMDBClient {
@@ -33,6 +36,28 @@ func NewTMDBClient(apiKey string) *TMDBClient {
 
 // SetBaseURL overrides the TMDB base URL (for tests).
 func (c *TMDBClient) SetBaseURL(u string) { c.baseURL = u }
+
+// SetRateLimiter attaches an optional rate limiter used to pace outbound discovery requests.
+func (c *TMDBClient) SetRateLimiter(l RateLimiter) {
+	if c == nil {
+		return
+	}
+	if isNilRateLimiter(l) {
+		l = nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limiter = l
+}
+
+func (c *TMDBClient) rateLimiter() RateLimiter {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.limiter
+}
 
 func (c *TMDBClient) get(ctx context.Context, path string, params url.Values, dest any) error {
 	if params == nil {
