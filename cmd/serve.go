@@ -122,6 +122,9 @@ func Serve(distFS embed.FS) error {
 	// across background refresh, cover fetch and task queue worker so three
 	// independent loops don't burn 6rps in parallel.
 	externalAPILimiter := service.NewAPILimiter(2, 1)
+	if pipeline != nil {
+		pipeline.SetRateLimiter(externalAPILimiter)
+	}
 
 	coverSvc := service.NewCoverService(writeDB, titleRepo, tmdbClient, anilistClient, cfg.DataDir)
 	coverSvc.SetAPILimiter(externalAPILimiter)
@@ -153,7 +156,7 @@ func Serve(distFS embed.FS) error {
 		scheduler.Start(ctx, 24*time.Hour)
 	}
 
-	r := router.NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher, scheduler)
+	r := router.NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher, scheduler, externalAPILimiter)
 
 	// Task queue worker
 	worker := service.NewTaskQueueWorker(taskRepo, titleRepo, pipeline, tmdbClient, anilistClient, pushSvc, settingRepo, cfg.DataDir, titleSvc, writeDB)
