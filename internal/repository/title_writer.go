@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -45,6 +46,12 @@ func (w *TitleWriter) Create(ctx context.Context, title *model.Title, names []mo
 
 	if err := w.insertNames(ctx, id, names); err != nil {
 		return 0, err
+	}
+
+	if title.Credits != nil {
+		if err := w.syncCreditsTx(ctx, id, *title.Credits); err != nil {
+			return 0, err
+		}
 	}
 
 	return id, nil
@@ -293,6 +300,12 @@ func (w *TitleWriter) Update(ctx context.Context, id int64, update TitleUpdate) 
 		return fmt.Errorf("update title: %w", err)
 	}
 
+	if update.Credits != nil {
+		if err := w.syncCreditsTx(ctx, id, *update.Credits); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -331,7 +344,7 @@ func (w *TitleWriter) UpdateCreditsCatchUp(ctx context.Context, id int64, credit
 	if err != nil {
 		return fmt.Errorf("update credits catch-up: %w", err)
 	}
-	return nil
+	return w.syncCreditsTx(ctx, id, credits)
 }
 
 // MarkCreditsRefreshed stamps credits_refreshed_at without mutating credits or
@@ -899,6 +912,15 @@ func (w *TitleWriter) Merge(ctx context.Context, destID, sourceID int64, seasonO
 		return fmt.Errorf("delete source title: %w", err)
 	}
 
+	// 6. Re-sync relational credits for destID from the coalesced titles.credits column.
+	var destCredits string
+	if err := w.tx.QueryRowContext(ctx, `SELECT COALESCE(credits, '') FROM titles WHERE id = ?`, destID).Scan(&destCredits); err != nil {
+		return fmt.Errorf("read dest credits after merge: %w", err)
+	}
+	if err := w.syncCreditsTx(ctx, destID, destCredits); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -964,4 +986,167 @@ func (w *TitleWriter) MarkDownloaded(ctx context.Context, id int64, downloadedAt
 		return fmt.Errorf("mark title downloaded: %w", err)
 	}
 	return nil
+}
+
+// syncCreditsTx replaces relational title_credits rows for titleID from the
+// serialized JSON credits array. Empty, malformed, or non-array payloads clear
+// existing rows and return nil.
+func (w *TitleWriter) syncCreditsTx(ctx context.Context, titleID int64, rawCredits string) error {
+	_, err := w.syncCreditsCountTx(ctx, titleID, rawCredits)
+	return err
+}
+
+func (w *TitleWriter) syncCreditsCountTx(ctx context.Context, titleID int64, rawCredits string) (int, error) {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM title_credits WHERE title_id = ?`, titleID); err != nil {
+		return 0, fmt.Errorf("delete title credits: %w", err)
+	}
+
+	trimmed := strings.TrimSpace(rawCredits)
+	if trimmed == "" || trimmed == "[]" {
+		return 0, nil
+	}
+
+	var rawEntries []json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &rawEntries); err != nil {
+		return 0, nil
+	}
+	if len(rawEntries) == 0 {
+		return 0, nil
+	}
+
+	type creditRow struct {
+		name     string
+		nameNorm string
+		role     string
+	}
+	type creditKey struct {
+		nameNorm string
+		role     string
+	}
+
+	seen := make(map[creditKey]struct{}, len(rawEntries))
+	rows := make([]creditRow, 0, len(rawEntries))
+	for _, raw := range rawEntries {
+		var entry creditEntryJSON
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			continue
+		}
+		name := strings.TrimSpace(entry.Name)
+		if name == "" {
+			continue
+		}
+		nameNorm := normalizePersonText(name)
+		if nameNorm == "" {
+			continue
+		}
+		role := classifyCreditRole(entry.Role)
+		key := creditKey{nameNorm: nameNorm, role: role}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		rows = append(rows, creditRow{
+			name:     name,
+			nameNorm: nameNorm,
+			role:     role,
+		})
+	}
+
+	if len(rows) == 0 {
+		return 0, nil
+	}
+
+	const creditBatchSize = 200
+	for i := 0; i < len(rows); i += creditBatchSize {
+		end := min(i+creditBatchSize, len(rows))
+		chunk := rows[i:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)*4)
+		for j, r := range chunk {
+			placeholders[j] = "(?, ?, ?, ?)"
+			args = append(args, titleID, r.name, r.nameNorm, r.role)
+		}
+		query := `INSERT INTO title_credits (title_id, name, name_norm, role) VALUES ` + strings.Join(placeholders, ",")
+		if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
+			return 0, fmt.Errorf("insert title credits: %w", err)
+		}
+	}
+
+	return len(rows), nil
+}
+
+// BackfillTitleCredits populates the relational title_credits index from
+// titles.credits once when title_credits is empty. It reads candidate rows and
+// closes the cursor before opening a write transaction so SQLite's single write
+// connection cannot deadlock, and re-checks emptiness inside the transaction
+// for idempotency.
+func BackfillTitleCredits(ctx context.Context, db *sql.DB) (int, error) {
+	var exists int
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM title_credits LIMIT 1)`).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("check title_credits empty: %w", err)
+	}
+	if exists != 0 {
+		return 0, nil
+	}
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT id, credits
+		FROM titles
+		WHERE credits IS NOT NULL
+		  AND TRIM(credits) != ''
+		  AND TRIM(credits) != '[]'
+	`)
+	if err != nil {
+		return 0, fmt.Errorf("list titles for credits backfill: %w", err)
+	}
+
+	type titleCreditSeed struct {
+		id      int64
+		credits string
+	}
+	var seeds []titleCreditSeed
+	for rows.Next() {
+		var seed titleCreditSeed
+		if err := rows.Scan(&seed.id, &seed.credits); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan title credits for backfill: %w", err)
+		}
+		seeds = append(seeds, seed)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("iterate titles for credits backfill: %w", err)
+	}
+	rows.Close()
+
+	if len(seeds) == 0 {
+		return 0, nil
+	}
+
+	backfilled := 0
+	if err := database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		var existsInTx int
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM title_credits LIMIT 1)`).Scan(&existsInTx); err != nil {
+			return fmt.Errorf("re-check title_credits empty: %w", err)
+		}
+		if existsInTx != 0 {
+			return nil
+		}
+
+		w := NewTitleWriter(tx)
+		for _, seed := range seeds {
+			inserted, err := w.syncCreditsCountTx(ctx, seed.id, seed.credits)
+			if err != nil {
+				return fmt.Errorf("backfill credits for title %d: %w", seed.id, err)
+			}
+			if inserted > 0 {
+				backfilled++
+			}
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+
+	return backfilled, nil
 }

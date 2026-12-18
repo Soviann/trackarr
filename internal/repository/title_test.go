@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -3531,6 +3532,301 @@ func TestTitleRepository_ListByPersonNames(t *testing.T) {
 		cancelledCtx, cancel := context.WithCancel(ctx)
 		cancel()
 		_, err := repo.ListByPersonNames(cancelledCtx, []string{"Denis Villeneuve"})
+		assert.Error(t, err)
+	})
+}
+
+type titleCreditRow struct {
+	name     string
+	nameNorm string
+	role     string
+}
+
+func fetchTitleCreditsRows(t *testing.T, db *sql.DB, titleID int64) []titleCreditRow {
+	t.Helper()
+	rows, err := db.Query(`SELECT name, name_norm, role FROM title_credits WHERE title_id = ? ORDER BY name_norm ASC, role ASC`, titleID)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	var out []titleCreditRow
+	for rows.Next() {
+		var r titleCreditRow
+		require.NoError(t, rows.Scan(&r.name, &r.nameNorm, &r.role))
+		out = append(out, r)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func TestTitleWriter_TitleCreditsSync(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nominal Create, Update, UpdateCreditsCatchUp, MarkCreditsRefreshed, Merge, Delete, BatchDelete", func(t *testing.T) {
+		db := setupTestDB(t)
+
+		// Create with accents, whitespace, multi-role, duplicate (name_norm, role), blank role, and actor role.
+		initialCredits := `[
+			{"name":"  Denis   Villeneuve ","role":"Director"},
+			{"name":"Denis Villeneuve","role":"Writer"},
+			{"name":"Hans Zimmer","role":"Composer"},
+			{"name":"Timothée Chalamet","role":"Paul Atreides"},
+			{"name":"Timothee Chalamet","role":"Narrator"},
+			{"name":"Ghost Person","role":""}
+		]`
+		id1 := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2021,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			Credits:     &initialCredits,
+		}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+
+		assert.Equal(t, []titleCreditRow{
+			{name: "Denis   Villeneuve", nameNorm: "denis villeneuve", role: "director"},
+			{name: "Denis Villeneuve", nameNorm: "denis villeneuve", role: "writer"},
+			{name: "Ghost Person", nameNorm: "ghost person", role: ""},
+			{name: "Hans Zimmer", nameNorm: "hans zimmer", role: "composer"},
+			{name: "Timothée Chalamet", nameNorm: "timothee chalamet", role: "actor"},
+		}, fetchTitleCreditsRows(t, db, id1))
+
+		// Update with Credits == nil leaves title_credits intact.
+		newStatus := model.TitleStatusWatching
+		testutil.UpdateTitle(t, db, id1, repository.TitleUpdate{Status: &newStatus})
+		assert.Len(t, fetchTitleCreditsRows(t, db, id1), 5)
+
+		// Update with Credits replaces previous rows.
+		updatedCredits := `[{"name":"Greta Gerwig","role":"Director"},{"name":"Ludwig Göransson","role":"Composer"}]`
+		testutil.UpdateTitle(t, db, id1, repository.TitleUpdate{Credits: &updatedCredits})
+		assert.Equal(t, []titleCreditRow{
+			{name: "Greta Gerwig", nameNorm: "greta gerwig", role: "director"},
+			{name: "Ludwig Göransson", nameNorm: "ludwig goransson", role: "composer"},
+		}, fetchTitleCreditsRows(t, db, id1))
+
+		// Update with empty array clears rows.
+		emptyCredits := "[]"
+		testutil.UpdateTitle(t, db, id1, repository.TitleUpdate{Credits: &emptyCredits})
+		assert.Empty(t, fetchTitleCreditsRows(t, db, id1))
+
+		// UpdateCreditsCatchUp populates title_credits while preserving updated_at.
+		_, err := db.Exec(`UPDATE titles SET updated_at = '2020-01-01 00:00:00' WHERE id = ?`, id1)
+		require.NoError(t, err)
+		catchUpCredits := `[{"name":"Céline Sciamma","role":"Director"},{"name":"Noémie Merlant","role":"Marianne"}]`
+		ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).UpdateCreditsCatchUp(ctx, id1, catchUpCredits, ts)
+		}))
+		assert.Equal(t, []titleCreditRow{
+			{name: "Céline Sciamma", nameNorm: "celine sciamma", role: "director"},
+			{name: "Noémie Merlant", nameNorm: "noemie merlant", role: "actor"},
+		}, fetchTitleCreditsRows(t, db, id1))
+
+		// MarkCreditsRefreshed leaves title_credits intact.
+		require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).MarkCreditsRefreshed(ctx, id1, ts.Add(time.Hour))
+		}))
+		assert.Len(t, fetchTitleCreditsRows(t, db, id1), 2)
+
+		// Merge Case A: dest has nil credits, source has credits -> coalesces and cascades source.
+		destNoCredits := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2020,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Dest No Credits", Language: "en", IsPrimary: true}})
+		srcCredits := `[{"name":"Source Director","role":"Director"}]`
+		srcWithCredits := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2020,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusUnconfirmed,
+			Credits:     &srcCredits,
+		}, []model.TitleName{{Name: "Src With Credits", Language: "en", IsPrimary: true}})
+		require.Len(t, fetchTitleCreditsRows(t, db, srcWithCredits), 1)
+		testutil.MergeTitles(t, db, destNoCredits, srcWithCredits, 0)
+		assert.Equal(t, []titleCreditRow{{name: "Source Director", nameNorm: "source director", role: "director"}}, fetchTitleCreditsRows(t, db, destNoCredits))
+		assert.Empty(t, fetchTitleCreditsRows(t, db, srcWithCredits))
+
+		// Merge Case B: dest already has credits -> keeps dest credits and cascades source.
+		destCredits := `[{"name":"Dest Director","role":"Director"}]`
+		destKeep := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2020,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			Credits:     &destCredits,
+		}, []model.TitleName{{Name: "Dest Keep", Language: "en", IsPrimary: true}})
+		srcDiscard := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2020,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusUnconfirmed,
+			Credits:     &srcCredits,
+		}, []model.TitleName{{Name: "Src Discard", Language: "en", IsPrimary: true}})
+		testutil.MergeTitles(t, db, destKeep, srcDiscard, 0)
+		assert.Equal(t, []titleCreditRow{{name: "Dest Director", nameNorm: "dest director", role: "director"}}, fetchTitleCreditsRows(t, db, destKeep))
+		assert.Empty(t, fetchTitleCreditsRows(t, db, srcDiscard))
+
+		// Delete and BatchDelete cascade title_credits.
+		testutil.DeleteTitle(t, db, destKeep)
+		assert.Empty(t, fetchTitleCreditsRows(t, db, destKeep))
+		assert.Len(t, fetchTitleCreditsRows(t, db, id1), 2)
+
+		testutil.BatchDeleteTitles(t, db, []int64{id1, destNoCredits})
+		var remaining int
+		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM title_credits`).Scan(&remaining))
+		assert.Equal(t, 0, remaining)
+	})
+
+	t.Run("boundary: chunked insert > 200 rows, nil/blank/non-object filtering", func(t *testing.T) {
+		db := setupTestDB(t)
+
+		// > 200 entries (250 actors) verifies chunking stays below SQLite bind limits.
+		parts := make([]string, 0, 255)
+		for i := 1; i <= 250; i++ {
+			parts = append(parts, fmt.Sprintf(`{"name":"Actor %03d","role":"Role %03d"}`, i, i))
+		}
+		// Include invalid/skippable elements in the same array.
+		parts = append(parts, `123`, `null`, `"str"`, `{"name":"   ","role":"Director"}`, `{"name":"\u0301","role":"Director"}`)
+		largeCredits := "[" + strings.Join(parts, ",") + "]"
+
+		idLarge := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2024,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			Credits:     &largeCredits,
+		}, []model.TitleName{{Name: "Ensemble", Language: "en", IsPrimary: true}})
+		assert.Len(t, fetchTitleCreditsRows(t, db, idLarge), 250)
+
+		// Nil, empty, whitespace, and null JSON payloads produce 0 rows.
+		nilID := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusPlanToWatch, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Nil Credits", Language: "en", IsPrimary: true}})
+		assert.Empty(t, fetchTitleCreditsRows(t, db, nilID))
+
+		for _, raw := range []string{"", "   ", "[]", "null"} {
+			r := raw
+			testutil.UpdateTitle(t, db, nilID, repository.TitleUpdate{Credits: &r})
+			assert.Empty(t, fetchTitleCreditsRows(t, db, nilID))
+		}
+	})
+
+	t.Run("error and malformed payloads: skip malformed JSON gracefully and fail on cancelled ctx", func(t *testing.T) {
+		db := setupTestDB(t)
+
+		good := `[{"name":"Christopher Nolan","role":"Director"}]`
+		id := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2010,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+			Credits:     &good,
+		}, []model.TitleName{{Name: "Inception", Language: "en", IsPrimary: true}})
+		require.Len(t, fetchTitleCreditsRows(t, db, id), 1)
+
+		// Malformed or non-array payloads clear old rows and return no error.
+		for _, bad := range []string{`{malformed`, `{"name":"ObjectNotArray","role":"Director"}`, `"[1,2]"`, `123`} {
+			b := bad
+			testutil.UpdateTitle(t, db, id, repository.TitleUpdate{Credits: &b})
+			assert.Empty(t, fetchTitleCreditsRows(t, db, id))
+		}
+
+		cancelledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		err := database.WithTxContext(cancelledCtx, db, func(tx *sql.Tx) error {
+			return repository.NewTitleWriter(tx).UpdateCreditsCatchUp(cancelledCtx, id, good, time.Now().UTC())
+		})
+		assert.Error(t, err)
+	})
+}
+
+func TestBackfillTitleCredits(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nominal: backfills existing titles.credits once and stays idempotent", func(t *testing.T) {
+		db := setupTestDB(t)
+
+		id1 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2021, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Dune", Language: "en", IsPrimary: true}})
+		id2 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2016, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Arrival", Language: "en", IsPrimary: true}})
+		idBad := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2015, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Malformed", Language: "en", IsPrimary: true}})
+
+		// Simulate pre-059 rows where titles.credits is populated without title_credits rows.
+		_, err := db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`,
+			`[{"name":"Denis Villeneuve","role":"Director"},{"name":"Timothée Chalamet","role":"Paul"}]`, id1)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`,
+			`[{"name":"Jóhann Jóhannsson","role":"Composer"},{"name":"Ghost","role":""}]`, id2)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, `{malformed`, idBad)
+		require.NoError(t, err)
+
+		var countBefore int
+		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM title_credits`).Scan(&countBefore))
+		require.Equal(t, 0, countBefore)
+
+		n, err := repository.BackfillTitleCredits(ctx, db)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+
+		assert.Equal(t, []titleCreditRow{
+			{name: "Denis Villeneuve", nameNorm: "denis villeneuve", role: "director"},
+			{name: "Timothée Chalamet", nameNorm: "timothee chalamet", role: "actor"},
+		}, fetchTitleCreditsRows(t, db, id1))
+		assert.Equal(t, []titleCreditRow{
+			{name: "Ghost", nameNorm: "ghost", role: ""},
+			{name: "Jóhann Jóhannsson", nameNorm: "johann johannsson", role: "composer"},
+		}, fetchTitleCreditsRows(t, db, id2))
+		assert.Empty(t, fetchTitleCreditsRows(t, db, idBad))
+
+		// Add another raw-SQL title after backfill; second run must be a no-op because title_credits is non-empty.
+		id3 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2020, Status: model.TitleStatusPlanToWatch, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Late Raw", Language: "en", IsPrimary: true}})
+		_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, `[{"name":"Late Director","role":"Director"}]`, id3)
+		require.NoError(t, err)
+
+		n2, err := repository.BackfillTitleCredits(ctx, db)
+		require.NoError(t, err)
+		assert.Equal(t, 0, n2)
+		assert.Empty(t, fetchTitleCreditsRows(t, db, id3))
+	})
+
+	t.Run("boundary: empty DB or only empty/malformed credits returns 0", func(t *testing.T) {
+		db := setupTestDB(t)
+
+		n, err := repository.BackfillTitleCredits(ctx, db)
+		require.NoError(t, err)
+		assert.Equal(t, 0, n)
+
+		idEmpty := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2020, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Empty", Language: "en", IsPrimary: true}})
+		_, err = db.Exec(`UPDATE titles SET credits = '[]' WHERE id = ?`, idEmpty)
+		require.NoError(t, err)
+
+		idBad := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2020, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Bad", Language: "en", IsPrimary: true}})
+		_, err = db.Exec(`UPDATE titles SET credits = '{bad' WHERE id = ?`, idBad)
+		require.NoError(t, err)
+
+		n, err = repository.BackfillTitleCredits(ctx, db)
+		require.NoError(t, err)
+		assert.Equal(t, 0, n)
+	})
+
+	t.Run("error: cancelled context returns error", func(t *testing.T) {
+		db := setupTestDB(t)
+		cancelledCtx, cancel := context.WithCancel(ctx)
+		cancel()
+
+		_, err := repository.BackfillTitleCredits(cancelledCtx, db)
 		assert.Error(t, err)
 	})
 }

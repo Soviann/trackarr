@@ -52,6 +52,13 @@ func Serve(distFS embed.FS) error {
 	if err := database.Migrate(writeDB); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	backfilled, err := repository.BackfillTitleCredits(ctx, writeDB)
+	if err != nil {
+		return fmt.Errorf("backfill title credits: %w", err)
+	}
+	if backfilled > 0 {
+		log.Printf("[Trackarr] Backfilled title_credits for %d titles", backfilled)
+	}
 
 	// Background refresh job (all writes — use writeDB)
 	titleRepo := repository.NewTitleRepository(writeDB)

@@ -49,7 +49,7 @@ func TestMigrate_CreatesAllTables(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify all tables exist
-	tables := []string{"titles", "title_names", "seasons", "episodes", "watch_events", "settings", "title_names_trigram_fts"}
+	tables := []string{"titles", "title_names", "title_credits", "seasons", "episodes", "watch_events", "settings", "title_names_trigram_fts"}
 	for _, table := range tables {
 		var name string
 		err := db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&name)
@@ -304,4 +304,50 @@ func TestWithTxContext_Invalidator(t *testing.T) {
 		require.NoError(t, database.RollbackTx(txRollback))
 		assert.Empty(t, inv.invalidations)
 	})
+}
+
+func TestMigrate_059_TitleCreditsUpAndDown(t *testing.T) {
+	db, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	defer db.Close()
+
+	require.NoError(t, database.Migrate(db))
+
+	var tableName string
+	err = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='title_credits'`).Scan(&tableName)
+	require.NoError(t, err)
+	assert.Equal(t, "title_credits", tableName)
+
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('title_credits') ORDER BY cid`)
+	require.NoError(t, err)
+	var cols []string
+	for rows.Next() {
+		var col string
+		require.NoError(t, rows.Scan(&col))
+		cols = append(cols, col)
+	}
+	require.NoError(t, rows.Err())
+	rows.Close()
+	assert.Equal(t, []string{"title_id", "name", "name_norm", "role"}, cols)
+
+	for _, idx := range []string{"idx_title_credits_norm_role", "idx_title_credits_title"} {
+		var idxName string
+		err = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&idxName)
+		require.NoError(t, err, "index %s should exist", idx)
+	}
+
+	// Down migration 059 -> 058 drops indexes and table cleanly.
+	require.NoError(t, database.MigrateTo(db, 58))
+	err = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='title_credits'`).Scan(&tableName)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+	for _, idx := range []string{"idx_title_credits_norm_role", "idx_title_credits_title"} {
+		var idxName string
+		err = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&idxName)
+		assert.ErrorIs(t, err, sql.ErrNoRows, "index %s should be dropped", idx)
+	}
+
+	// Re-applying migrations restores table and indexes.
+	require.NoError(t, database.Migrate(db))
+	err = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='title_credits'`).Scan(&tableName)
+	require.NoError(t, err)
 }
