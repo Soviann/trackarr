@@ -3,9 +3,10 @@ import { useState } from 'preact/hooks'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { TitleDetail, applyArrDeletedToTitle } from './TitleDetail'
 import { useApi } from '../hooks/useApi'
-import { apiFetch } from '../api'
+import { apiFetch, getTitleRecommendations } from '../api'
 import { setLocale } from '../i18n'
-import type { EpisodeHistory, Title } from '../types'
+import { setPreferredMetadataLanguage } from '../utils'
+import type { EpisodeHistory, TMDBDiscoveryItem, Title } from '../types'
 
 const mockInvalidate = vi.fn()
 const mockRoute = vi.fn()
@@ -25,6 +26,7 @@ vi.mock('../hooks/useApi', () => ({
 
 vi.mock('../api', () => ({
   apiFetch: vi.fn(),
+  getTitleRecommendations: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock('../hooks/useScrollRestoration', () => ({
@@ -90,6 +92,7 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
   beforeEach(() => {
     setLocale('en')
     vi.resetAllMocks()
+    vi.mocked(getTitleRecommendations).mockResolvedValue([])
   })
 
   afterEach(() => {
@@ -1370,6 +1373,544 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       fireEvent.keyDown(window, { key: '1' })
       expect(screen.queryByText('— S1 First')).toBeNull()
       expect(screen.getByText('— S2 First')).toBeTruthy()
+    })
+  })
+
+  describe('RecommendationsCarousel integration', () => {
+    const movieWithTmdb: Title = {
+      ...mockNormalSeries,
+      id: 100,
+      type: 'movie',
+      tmdb_id: 27205,
+      tvdb_id: null,
+      series_status: null,
+      original_title: 'Inception',
+      names: [{ id: 1, title_id: 100, name: 'Inception', language: 'en', is_primary: true }],
+    }
+
+    const recUnownedMovie: TMDBDiscoveryItem = {
+      tmdb_id: 157336,
+      media_type: 'movie',
+      type: 'movie',
+      title: 'Interstellar',
+      year: 2014,
+      cover_url: 'https://image.tmdb.org/t/p/w500/interstellar.jpg',
+      vote_average: 8.4,
+      popularity: 110,
+      is_anime: false,
+      in_library: false,
+    }
+
+    const recOwnedAnimeSeries: TMDBDiscoveryItem = {
+      tmdb_id: 37854,
+      media_type: 'tv',
+      type: 'series',
+      title: 'Steins;Gate',
+      year: 2011,
+      cover_url: 'https://image.tmdb.org/t/p/w500/sg.jpg',
+      vote_average: 8.9,
+      popularity: 95,
+      is_anime: true,
+      in_library: true,
+      local_title_id: 42,
+      status: 'completed',
+      my_rating: 10,
+      imdb_id: 'tt1910272',
+    }
+
+    const recUnownedSeries: TMDBDiscoveryItem = {
+      tmdb_id: 1396,
+      media_type: 'tv',
+      type: 'series',
+      title: 'Breaking Bad',
+      year: 2008,
+      cover_url: null,
+      vote_average: 8.9,
+      popularity: 140,
+      is_anime: false,
+      in_library: false,
+    }
+
+    let originalMatchMedia: typeof window.matchMedia
+    let originalIntersectionObserver: typeof window.IntersectionObserver
+
+    const stubMatchMedia = (matches: boolean) => {
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+    }
+
+    const installMockIntersectionObserver = () => {
+      let callback: IntersectionObserverCallback | null = null
+      const observe = vi.fn()
+      const disconnect = vi.fn()
+      class MockIntersectionObserver implements IntersectionObserver {
+        readonly root: Element | Document | null = null
+        readonly rootMargin: string = ''
+        readonly scrollMargin: string = ''
+        readonly thresholds: ReadonlyArray<number> = []
+        constructor(cb: IntersectionObserverCallback) {
+          callback = cb
+        }
+        observe = observe
+        unobserve = vi.fn()
+        disconnect = disconnect
+        takeRecords = () => []
+      }
+      vi.stubGlobal('IntersectionObserver', MockIntersectionObserver)
+      return {
+        observe,
+        disconnect,
+        trigger: (isIntersecting: boolean) => {
+          callback?.(
+            [{ isIntersecting } as IntersectionObserverEntry],
+            {} as IntersectionObserver
+          )
+        },
+      }
+    }
+
+    beforeEach(() => {
+      originalMatchMedia = window.matchMedia
+      originalIntersectionObserver = window.IntersectionObserver
+      setPreferredMetadataLanguage('fr')
+      mockInvalidate.mockResolvedValue(undefined)
+    })
+
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia
+      if (originalIntersectionObserver === undefined) {
+        // @ts-expect-error restoring undefined IntersectionObserver in jsdom
+        delete window.IntersectionObserver
+      } else {
+        window.IntersectionObserver = originalIntersectionObserver
+      }
+      setPreferredMetadataLanguage('fr')
+    })
+
+    it('omits RecommendationsCarousel when tmdb_id is null or 0', () => {
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: { ...movieWithTmdb, tmdb_id: null }, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="100" />)
+      expect(screen.queryByText('Similar recommendations')).toBeNull()
+      expect(getTitleRecommendations).not.toHaveBeenCalled()
+
+      cleanup()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: { ...movieWithTmdb, tmdb_id: 0 }, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="100" />)
+      expect(screen.queryByText('Similar recommendations')).toBeNull()
+      expect(getTitleRecommendations).not.toHaveBeenCalled()
+    })
+
+    it('safely handles undefined IntersectionObserver without crashing and supports manual expand', async () => {
+      // @ts-expect-error simulating environment without IntersectionObserver
+      delete window.IntersectionObserver
+      stubMatchMedia(true)
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([recUnownedMovie])
+
+      render(<TitleDetail id="100" />)
+
+      const toggleBtn = screen.getByRole('button', { name: /Similar recommendations/i })
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(getTitleRecommendations).not.toHaveBeenCalled()
+
+      fireEvent.click(toggleBtn)
+
+      await waitFor(() => {
+        expect(getTitleRecommendations).toHaveBeenCalledWith(100, expect.any(AbortSignal))
+        expect(screen.getByText('Interstellar')).toBeTruthy()
+      })
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('lazy-loads via IntersectionObserver on desktop/tablet, renders cards/badges/links, and supports Hide in library', async () => {
+      stubMatchMedia(true)
+      const io = installMockIntersectionObserver()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([
+        recUnownedMovie,
+        recOwnedAnimeSeries,
+      ])
+
+      render(<TitleDetail id="100" />)
+
+      expect(io.observe).toHaveBeenCalledOnce()
+      expect(getTitleRecommendations).not.toHaveBeenCalled()
+
+      io.trigger(true)
+
+      await waitFor(() => {
+        expect(getTitleRecommendations).toHaveBeenCalledWith(100, expect.any(AbortSignal))
+        expect(screen.getByText('Interstellar')).toBeTruthy()
+        expect(screen.getByText('Steins;Gate')).toBeTruthy()
+      })
+
+      expect(io.disconnect).toHaveBeenCalled()
+      expect(screen.getByText('2014')).toBeTruthy()
+      expect(screen.getByText('★ 8.4')).toBeTruthy()
+      expect(screen.getByText('Anime')).toBeTruthy()
+      expect(screen.getByText('Completed')).toBeTruthy()
+      expect(screen.getByText('★ 10/10')).toBeTruthy()
+
+      // Owned card links to /title/42 and routes on click
+      const ownedLink = screen.getByRole('link', { name: 'Steins;Gate' })
+      expect(ownedLink.getAttribute('href')).toBe('/title/42')
+      fireEvent.click(ownedLink)
+      expect(mockRoute).toHaveBeenCalledWith('/title/42')
+
+      // External links exist for TMDB and IMDb
+      const externalTmdbLinks = screen.getAllByRole('link', { name: 'Open on TMDB' })
+      expect(externalTmdbLinks.length).toBe(2)
+      expect(externalTmdbLinks[0].getAttribute('href')).toBe('https://www.themoviedb.org/movie/157336')
+      const imdbLink = screen.getByRole('link', { name: 'Open on IMDb' })
+      expect(imdbLink.getAttribute('href')).toBe('https://www.imdb.com/title/tt1910272/')
+
+      // Hide in library toggle filters owned card
+      const hideChip = screen.getByRole('button', { name: 'Hide in library' })
+      expect(hideChip.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(hideChip)
+      expect(hideChip.getAttribute('aria-pressed')).toBe('true')
+      expect(screen.queryByText('Steins;Gate')).toBeNull()
+      expect(screen.getByText('Interstellar')).toBeTruthy()
+    })
+
+    it('hides section silently when IntersectionObserver auto-loads empty array', async () => {
+      stubMatchMedia(true)
+      const io = installMockIntersectionObserver()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([])
+
+      render(<TitleDetail id="100" />)
+      expect(screen.getByText('Similar recommendations')).toBeTruthy()
+
+      io.trigger(true)
+
+      await waitFor(() => {
+        expect(getTitleRecommendations).toHaveBeenCalledWith(100, expect.any(AbortSignal))
+        expect(screen.queryByText('Similar recommendations')).toBeNull()
+      })
+    })
+
+    it('does not auto-observe on mobile (< 640px) and shows inline empty notice on manual expand empty', async () => {
+      stubMatchMedia(false)
+      const io = installMockIntersectionObserver()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([])
+
+      render(<TitleDetail id="100" />)
+
+      expect(io.observe).not.toHaveBeenCalled()
+      expect(getTitleRecommendations).not.toHaveBeenCalled()
+
+      const toggleBtn = screen.getByRole('button', { name: /Similar recommendations/i })
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+
+      fireEvent.click(toggleBtn)
+
+      await waitFor(() => {
+        expect(getTitleRecommendations).toHaveBeenCalledWith(100, expect.any(AbortSignal))
+        expect(screen.getByText('No recommendations available for this title.')).toBeTruthy()
+      })
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('adds unowned item via + Plan to Watch, updates card to owned, invalidates store, and supports Undo', async () => {
+      stubMatchMedia(true)
+      const io = installMockIntersectionObserver()
+      const createdMovie: Title = {
+        ...movieWithTmdb,
+        id: 501,
+        tmdb_id: 157336,
+        year: 2014,
+        status: 'plan_to_watch',
+        my_rating: null,
+        names: [{ id: 2, title_id: 501, name: 'Interstellar', language: 'fr', is_primary: true }],
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([recUnownedMovie])
+      vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+        if (path === '/titles' && init?.method === 'POST') return createdMovie
+        if (path === '/titles/501' && init?.method === 'DELETE') return undefined
+        return {}
+      })
+
+      render(<TitleDetail id="100" />)
+      io.trigger(true)
+
+      const planBtn = await screen.findByRole('button', { name: '+ Plan to Watch' })
+      expect(screen.queryByRole('button', { name: 'Hide in library' })).toBeNull()
+
+      fireEvent.click(planBtn)
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith(
+          '/titles',
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'movie',
+              is_anime: false,
+              year: 2014,
+              status: 'plan_to_watch',
+              match_status: 'confirmed',
+              tmdb_id: 157336,
+              cover_url: 'https://image.tmdb.org/t/p/w500/interstellar.jpg',
+              names: [{ name: 'Interstellar', language: 'fr', is_primary: true }],
+            }),
+          })
+        )
+      })
+
+      expect(mockInvalidate).toHaveBeenCalled()
+      expect(mockShowUndo).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Added "Interstellar" to Plan to Watch',
+          onUndo: expect.any(Function),
+        })
+      )
+
+      // Card transitions to owned state and Hide in library chip appears
+      await waitFor(() => {
+        const ownedCardLink = screen.getByRole('link', { name: 'Interstellar' })
+        expect(ownedCardLink.getAttribute('href')).toBe('/title/501')
+        expect(screen.getByText('Plan to Watch')).toBeTruthy()
+      })
+      const hideChip = screen.getByRole('button', { name: 'Hide in library' })
+      fireEvent.click(hideChip)
+      expect(screen.getByText('All recommended titles are already in your library.')).toBeTruthy()
+      fireEvent.click(hideChip)
+
+      // Trigger Undo callback
+      const undoArg = mockShowUndo.mock.calls[0][0] as { onUndo: () => Promise<void> }
+      await undoArg.onUndo()
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith('/titles/501', { method: 'DELETE' })
+        expect(screen.getByRole('button', { name: '+ Plan to Watch' })).toBeTruthy()
+      })
+      expect(screen.queryByRole('link', { name: 'Interstellar' })).toBeNull()
+    })
+
+    it('creates series with resolve_external_ids=true on Sonarr click and opens ArrPushSheet', async () => {
+      stubMatchMedia(true)
+      const io = installMockIntersectionObserver()
+      const createdSeries: Title = {
+        ...mockNormalSeries,
+        id: 601,
+        type: 'series',
+        tmdb_id: 1396,
+        tvdb_id: 81189,
+        year: 2008,
+        status: 'plan_to_watch',
+        names: [{ id: 3, title_id: 601, name: 'Breaking Bad', language: 'fr', is_primary: true }],
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([recUnownedSeries])
+      vi.mocked(apiFetch).mockImplementation(async (path: string, init?: RequestInit) => {
+        if (path === '/titles' && init?.method === 'POST') return createdSeries
+        if (path === '/admin/arr') return { sonarr_std_root_folder: '/tv', sonarr_std_quality_profile: '1' }
+        if (path === '/arr/sonarr/rootfolder') return [{ id: 1, path: '/tv' }]
+        if (path === '/arr/sonarr/qualityprofile') return [{ id: 1, name: 'HD' }]
+        if (path === '/arr/title/601') return { app: 'sonarr', exists: false }
+        return {}
+      })
+
+      render(<TitleDetail id="100" />)
+      io.trigger(true)
+
+      const sonarrBtn = await screen.findByRole('button', {
+        name: 'Add and send "Breaking Bad" to Sonarr',
+      })
+      fireEvent.click(sonarrBtn)
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith(
+          '/titles',
+          expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'series',
+              is_anime: false,
+              year: 2008,
+              status: 'plan_to_watch',
+              match_status: 'confirmed',
+              tmdb_id: 1396,
+              cover_url: null,
+              names: [{ name: 'Breaking Bad', language: 'fr', is_primary: true }],
+              resolve_external_ids: true,
+            }),
+          })
+        )
+      })
+      expect(mockInvalidate).toHaveBeenCalled()
+
+      await waitFor(() => {
+        const sendBtn = screen.getByRole('button', { name: 'Send to Sonarr' }) as HTMLButtonElement
+        expect(sendBtn.disabled).toBe(false)
+      })
+      expect(screen.queryByText(/Missing TVDB ID/i)).toBeNull()
+    })
+
+    it('resets state cleanly when title.id changes and surfaces fetch errors with retry + French locale', async () => {
+      stubMatchMedia(true)
+      const io = installMockIntersectionObserver()
+      const secondMovie: Title = {
+        ...movieWithTmdb,
+        id: 200,
+        tmdb_id: 603,
+        original_title: 'The Matrix',
+        names: [{ id: 4, title_id: 200, name: 'The Matrix', language: 'en', is_primary: true }],
+      }
+
+      let currentTitle = movieWithTmdb
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: currentTitle, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      vi.mocked(getTitleRecommendations)
+        .mockRejectedValueOnce(new Error('Gateway timeout'))
+        .mockResolvedValueOnce([recUnownedMovie])
+        .mockResolvedValueOnce([recUnownedSeries])
+
+      const { rerender } = render(<TitleDetail id="100" />)
+      io.trigger(true)
+
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toContain('Gateway timeout')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await waitFor(() => {
+        expect(screen.getByText('Interstellar')).toBeTruthy()
+      })
+
+      // Switch to title 200 -> old items clear and observer re-arms for 200
+      currentTitle = secondMovie
+      setLocale('fr')
+      rerender(<TitleDetail id="200" />)
+
+      await waitFor(() => {
+        expect(screen.queryByText('Interstellar')).toBeNull()
+        expect(screen.getByText('Recommandations similaires')).toBeTruthy()
+      })
+
+      io.trigger(true)
+      await waitFor(() => {
+        expect(getTitleRecommendations).toHaveBeenLastCalledWith(200, expect.any(AbortSignal))
+        expect(screen.getByText('Breaking Bad')).toBeTruthy()
+      })
+    })
+
+    it('surfaces error banner when + Plan to Watch or Undo fails and preserves toggle state without refetching', async () => {
+      stubMatchMedia(true)
+      const io = installMockIntersectionObserver()
+      const createdMovie: Title = {
+        ...movieWithTmdb,
+        id: 701,
+        tmdb_id: 157336,
+        year: 2014,
+        status: 'plan_to_watch',
+        names: [{ id: 5, title_id: 701, name: 'Interstellar', language: 'fr', is_primary: true }],
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: movieWithTmdb, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(getTitleRecommendations).mockResolvedValueOnce([recUnownedMovie])
+      vi.mocked(apiFetch)
+        .mockRejectedValueOnce(new Error('POST failed'))
+        .mockResolvedValueOnce(createdMovie)
+        .mockRejectedValueOnce(new Error('DELETE failed'))
+
+      render(<TitleDetail id="100" />)
+      io.trigger(true)
+
+      const planBtn = await screen.findByRole('button', { name: '+ Plan to Watch' })
+
+      // Collapse & re-expand should not trigger a second getTitleRecommendations call
+      const toggleBtn = screen.getByRole('button', { name: /Similar recommendations/i })
+      fireEvent.click(toggleBtn)
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByText('Interstellar')).toBeNull()
+      fireEvent.click(toggleBtn)
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByText('Interstellar')).toBeTruthy()
+      expect(getTitleRecommendations).toHaveBeenCalledTimes(1)
+
+      // 1. + Plan to Watch failure
+      fireEvent.click(screen.getByRole('button', { name: '+ Plan to Watch' }))
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Failed to add "Interstellar"')
+      })
+      expect(screen.getByRole('button', { name: '+ Plan to Watch' })).toBeTruthy()
+
+      // 2. + Plan to Watch succeeds, then Undo fails
+      fireEvent.click(screen.getByRole('button', { name: '+ Plan to Watch' }))
+      await waitFor(() => expect(mockShowUndo).toHaveBeenCalledOnce())
+
+      const undoArg = mockShowUndo.mock.calls[0][0] as { onUndo: () => Promise<void> }
+      await undoArg.onUndo()
+
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Failed to undo addition')
+      })
+      expect(screen.getByRole('link', { name: 'Interstellar' })).toBeTruthy()
     })
   })
 })

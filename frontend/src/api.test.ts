@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { apiFetch, ApiError } from './api'
+import { apiFetch, ApiError, getTitleRecommendations, getTrendingDiscovery } from './api'
 import { browserNav, PROXY_FORBIDDEN_EVENT, setProxyAuthConfig } from './utils/proxyAuth'
 
 describe('apiFetch', () => {
@@ -93,5 +93,70 @@ describe('apiFetch', () => {
     expect(handler).toHaveBeenCalledOnce()
 
     window.removeEventListener(PROXY_FORBIDDEN_EVENT, handler)
+  })
+})
+
+describe('discovery API helpers', () => {
+  let fetchMock: ReturnType<typeof vi.fn>
+  let errorSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => [],
+      text: async () => '',
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    errorSpy.mockRestore()
+  })
+
+  it('getTitleRecommendations fetches /api/titles/{id}/recommendations without double /api prefix', async () => {
+    const mockItems = [
+      {
+        tmdb_id: 155,
+        media_type: 'movie',
+        type: 'movie',
+        title: 'The Dark Knight',
+        year: 2008,
+        cover_url: 'https://image.tmdb.org/t/p/w500/dk.jpg',
+        vote_average: 8.5,
+        popularity: 120,
+        is_anime: false,
+        in_library: false,
+      },
+    ]
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => mockItems,
+      text: async () => '',
+    })
+
+    const controller = new AbortController()
+    const res = await getTitleRecommendations(42, controller.signal)
+
+    expect(res).toEqual(mockItems)
+    expect(errorSpy).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/titles/42/recommendations')
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ signal: controller.signal })
+  })
+
+  it('getTrendingDiscovery defaults to type=all and passes optional type & AbortSignal', async () => {
+    await getTrendingDiscovery()
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/discover/trending?type=all')
+    expect(errorSpy).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    await getTrendingDiscovery('anime', controller.signal)
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/discover/trending?type=anime')
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ signal: controller.signal })
+    expect(errorSpy).not.toHaveBeenCalled()
   })
 })

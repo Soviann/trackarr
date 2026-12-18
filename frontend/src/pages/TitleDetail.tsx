@@ -30,6 +30,7 @@ import { BottomSheet } from '../components/BottomSheet'
 import { PullToRefresh } from '../components/PullToRefresh'
 import { NextEpisodeHero } from '../components/NextEpisodeHero'
 import { PersonalNotesCard } from '../components/PersonalNotesCard'
+import { RecommendationsCarousel } from '../components/RecommendationsCarousel'
 import { routeTo } from '../routes'
 import { useTitleStore } from '../store'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
@@ -1308,6 +1309,13 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             accentHex={title.accent_hex}
             onOpenHistory={() => setShowHistory(true)}
           />
+
+          {/* Similar TMDB Recommendations */}
+          {title.tmdb_id != null && title.tmdb_id > 0 && (
+            <div className={s.recommendationsWrap}>
+              <RecommendationsCarousel titleId={title.id} accentHex={title.accent_hex} />
+            </div>
+          )}
         </div>
       </div>
 

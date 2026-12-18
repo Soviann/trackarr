@@ -53,6 +53,8 @@ vi.mock('./store', async () => {
 
 vi.mock('./api', () => ({
   apiFetch: vi.fn().mockResolvedValue([]),
+  getTitleRecommendations: vi.fn().mockResolvedValue([]),
+  getTrendingDiscovery: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock('./hooks/usePush', () => ({
