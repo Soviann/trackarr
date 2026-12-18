@@ -41,9 +41,10 @@ func (h *ReleasesHandler) List(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	releaseType := r.URL.Query().Get("type")
+	query := r.URL.Query().Get("q")
 	forceRefresh := r.URL.Query().Get("refresh") == "true"
 
-	releases, err := h.prowlarrSvc.GetReleases(r.Context(), releaseType, forceRefresh)
+	releases, err := h.prowlarrSvc.SearchReleases(r.Context(), releaseType, query, forceRefresh)
 	if err != nil {
 		return httputil.InternalError("Failed to fetch releases from Prowlarr", err)
 	}

@@ -16,6 +16,7 @@ type TrustedProxyConfig struct {
 	Header        string
 	CIDRs         []net.IPNet
 	AllowedEmails []string
+	TokenVersion  *TokenVersionStore
 }
 
 type rawRemoteIPValue struct {

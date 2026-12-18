@@ -463,6 +463,124 @@
   color: var(--accent);
 }
 
+.autoBackupHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.autoBackupRunBtn {
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.autoBackupRunBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.autoBackupRunBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.autoBackupList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.autoBackupRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  flex-wrap: wrap;
+}
+
+.autoBackupMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.autoBackupBadge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  background: var(--bg-elev2);
+  color: var(--accent);
+  border: 1px solid var(--border);
+}
+
+.autoBackupName {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--ink);
+  word-break: break-all;
+}
+
+.autoBackupInfo {
+  font-size: 11px;
+  color: var(--ink-dim);
+}
+
+.autoBackupActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.autoBackupActionBtn {
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.autoBackupActionBtn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.autoBackupDeleteBtn {
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  color: var(--danger, #e5534b);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.autoBackupDeleteBtn:hover {
+  border-color: var(--danger, #e5534b);
+}
+
 .importDivider {
   height: 1px;
   background: var(--border);

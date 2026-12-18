@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { apiFetch } from '../api'
 import { AdminHeader } from '../components/AdminHeader'
 import { useTranslation, getLocaleTag } from '../i18n'
+import { isWebAuthnSupported, registerPasskey } from '../utils/webauthn'
 import type { APIKey, APIKeyScope, CreateAPIKeyResponse } from '../types'
 import s from './AdminAuth.module.css'
 
@@ -56,12 +57,25 @@ export function AdminAuth({ path }: { path?: string }): JSX.Element {
   const [newCreatedToken, setNewCreatedToken] = useState<string | null>(null)
   const [copiedToken, setCopiedToken] = useState(false)
 
+  // Session revocation & Passkeys
+  const [revokingAll, setRevokingAll] = useState(false)
+  const [revokeAllSuccess, setRevokeAllSuccess] = useState('')
+  const [revokeAllError, setRevokeAllError] = useState('')
+  const [passkeys, setPasskeys] = useState<{ id: number; label: string; created_at: string; last_used_at?: string }[]>([])
+  const [passkeyLabel, setPasskeyLabel] = useState('')
+  const [registeringPasskey, setRegisteringPasskey] = useState(false)
+  const [passkeySuccess, setPasskeySuccess] = useState('')
+  const [passkeyError, setPasskeyError] = useState('')
+
   const fetchSettings = async () => {
     try {
       const data = await apiFetch<AuthSettingsResponse>('/admin/auth-settings')
       setSettings(data)
       setAuthMode(data.auth_mode)
       setUsername(data.username || 'admin')
+      if (!data.proxy_auth_enabled) {
+        fetchPasskeys()
+      }
     } catch (err) {
       console.error('Failed to load auth settings:', err)
     } finally {
@@ -80,10 +94,61 @@ export function AdminAuth({ path }: { path?: string }): JSX.Element {
     }
   }
 
+  const fetchPasskeys = async () => {
+    try {
+      const data = await apiFetch<{ passkeys: { id: number; label: string; created_at: string; last_used_at?: string }[] }>('/auth/passkeys')
+      setPasskeys(data.passkeys || [])
+    } catch {
+      // Ignored when proxy auth is active
+    }
+  }
+
   useEffect(() => {
     fetchSettings()
     fetchApiKeys()
   }, [])
+
+  const handleRevokeAllSessions = async () => {
+    setRevokingAll(true)
+    setRevokeAllSuccess('')
+    setRevokeAllError('')
+    try {
+      await apiFetch('/auth/sessions/revoke-all', { method: 'POST' })
+      setRevokeAllSuccess(t('adminAuth.revokeAllSuccess'))
+    } catch (err: unknown) {
+      setRevokeAllError(err instanceof Error ? err.message : t('common.error'))
+    } finally {
+      setRevokingAll(false)
+    }
+  }
+
+  const handleRegisterPasskey = async (e: Event) => {
+    e.preventDefault()
+    if (!passkeyLabel.trim()) return
+    setRegisteringPasskey(true)
+    setPasskeySuccess('')
+    setPasskeyError('')
+    try {
+      await registerPasskey(passkeyLabel.trim())
+      setPasskeyLabel('')
+      setPasskeySuccess(t('adminAuth.passkeyAddedSuccess'))
+      await fetchPasskeys()
+    } catch (err: unknown) {
+      setPasskeyError(err instanceof Error ? err.message : t('common.error'))
+    } finally {
+      setRegisteringPasskey(false)
+    }
+  }
+
+  const handleDeletePasskey = async (id: number) => {
+    setPasskeyError('')
+    try {
+      await apiFetch(`/auth/passkeys/${id}`, { method: 'DELETE' })
+      await fetchPasskeys()
+    } catch (err: unknown) {
+      setPasskeyError(err instanceof Error ? err.message : t('common.error'))
+    }
+  }
 
   const handleToggleScope = (scope: APIKeyScope) => {
     setSelectedScopes((prev) =>
@@ -394,6 +459,75 @@ export function AdminAuth({ path }: { path?: string }): JSX.Element {
             >
               {regeneratingKey ? t('adminAuth.generatingKey') : t('adminAuth.generateKey')}
             </button>
+          </div>
+
+          {/* SECTION 3B: ACTIVE SESSIONS */}
+          <div className={s.section}>
+            <h2 className={s.sectionTitle}>{t('adminAuth.revokeSessionsTitle')}</h2>
+            <div className={s.sectionDesc}>{t('adminAuth.revokeSessionsDesc')}</div>
+            {revokeAllSuccess && <div className={s.alertSuccess}>{revokeAllSuccess}</div>}
+            {revokeAllError && <div className={s.alertError}>{revokeAllError}</div>}
+            <button
+              type="button"
+              onClick={handleRevokeAllSessions}
+              disabled={revokingAll}
+              className={s.btnSecondary}
+            >
+              {revokingAll ? t('adminAuth.revokingAll') : t('adminAuth.revokeAllBtn')}
+            </button>
+          </div>
+
+          {/* SECTION 3C: PASSKEYS (WEBAUTHN) */}
+          <div className={s.section}>
+            <h2 className={s.sectionTitle}>{t('adminAuth.passkeysTitle')}</h2>
+            <div className={s.sectionDesc}>{t('adminAuth.passkeysDesc')}</div>
+            {typeof window !== 'undefined' && window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' && (
+              <div className={s.alertError}>{t('adminAuth.passkeyHttpsWarning')}</div>
+            )}
+            {passkeySuccess && <div className={s.alertSuccess}>{passkeySuccess}</div>}
+            {passkeyError && <div className={s.alertError}>{passkeyError}</div>}
+
+            {isWebAuthnSupported() && (
+              <form onSubmit={handleRegisterPasskey} className={s.form}>
+                <div className={s.inputGroup}>
+                  <input
+                    type="text"
+                    value={passkeyLabel}
+                    onInput={(e) => setPasskeyLabel((e.target as HTMLInputElement).value)}
+                    placeholder={t('adminAuth.passkeyLabelPlaceholder')}
+                    className={s.input}
+                    required
+                  />
+                </div>
+                <button type="submit" disabled={registeringPasskey || !passkeyLabel.trim()} className={s.btnPrimary}>
+                  {registeringPasskey ? t('adminAuth.passkeyRegistering') : t('adminAuth.passkeyRegisterBtn')}
+                </button>
+              </form>
+            )}
+
+            {passkeys.length === 0 ? (
+              <div className={s.sectionDesc}>{t('adminAuth.passkeyEmpty')}</div>
+            ) : (
+              <div className={s.keysList}>
+                {passkeys.map((pk) => (
+                  <div key={pk.id} className={s.keyRow}>
+                    <div className={s.keyMeta}>
+                      <span className={s.keyName}>{pk.label}</span>
+                      <span className={s.keyDates}>
+                        {new Date(pk.created_at).toLocaleDateString(getLocaleTag())}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePasskey(pk.id)}
+                      className={s.btnDangerSmall}
+                    >
+                      {t('adminAuth.passkeyDeleteBtn')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
             </>
           )}

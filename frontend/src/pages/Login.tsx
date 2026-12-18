@@ -4,6 +4,7 @@ import { apiFetch } from '../api'
 import { routeTo } from '../routes'
 import { useTranslation } from '../i18n'
 import { setProxyAuthConfig, triggerGuardedProxyReload, browserNav } from '../utils/proxyAuth'
+import { isWebAuthnSupported, loginWithPasskey } from '../utils/webauthn'
 import s from './Login.module.css'
 
 declare global {
@@ -23,6 +24,7 @@ interface PublicConfig {
   google_client_id?: string
   google_auth_enabled: boolean
   password_auth_enabled: boolean
+  passkey_auth_enabled?: boolean
   auth_mode: 'google' | 'password' | 'hybrid'
   setup_required: boolean
   proxy_auth_enabled?: boolean
@@ -223,7 +225,8 @@ export function Login({ path }: { path?: string }) {
 
   const showPasswordForm = !isRecovering && config.password_auth_enabled
   const showGoogleAuth = !isRecovering && config.google_auth_enabled
-  const showDivider = showPasswordForm && showGoogleAuth
+  const showPasskeyAuth = !isRecovering && !config.proxy_auth_enabled && Boolean(config.passkey_auth_enabled) && isWebAuthnSupported()
+  const showDivider = showPasswordForm && (showGoogleAuth || showPasskeyAuth)
 
   return (
     <div className={s.page}>
@@ -379,6 +382,29 @@ export function Login({ path }: { path?: string }) {
               <div className={s.googleBtnContainer}>
                 <div ref={btnRef} />
               </div>
+            )}
+
+            {/* Passkey / WebAuthn Button */}
+            {showPasskeyAuth && (
+              <button
+                type="button"
+                className={s.secondaryBtn}
+                disabled={submitting}
+                onClick={async () => {
+                  setLoginError('')
+                  setSubmitting(true)
+                  try {
+                    await loginWithPasskey()
+                    route(routeTo.home())
+                  } catch (err: unknown) {
+                    setLoginError(err instanceof Error ? err.message : t('auth.invalidCredentials'))
+                  } finally {
+                    setSubmitting(false)
+                  }
+                }}
+              >
+                {submitting ? t('auth.signingInPasskey') : `🔑 ${t('auth.signInWithPasskey')}`}
+              </button>
             )}
           </div>
         )}

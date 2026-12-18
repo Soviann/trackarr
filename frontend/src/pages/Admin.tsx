@@ -7,7 +7,7 @@ import { formatBytes } from '../utils'
 import { useTranslation, getLocaleTag } from '../i18n'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
 import { BottomSheet } from '../components/BottomSheet'
-import type { RefreshAllProgress, Settings, ArrActivityResponse, DiagnosticsResponse, TitleShareWithTitle } from '../types'
+import type { RefreshAllProgress, Settings, ArrActivityResponse, DiagnosticsResponse, TitleShareWithTitle, AutomatedBackupsResponse, AutomatedBackupItem } from '../types'
 import s from './Admin.module.css'
 
 interface AdminCounts {
@@ -92,6 +92,18 @@ export function Admin({ path }: { path?: string }) {
   const [importSuccessMsg, setImportSuccessMsg] = useState<string | null>(null)
   const [importErrorMsg, setImportErrorMsg] = useState<string | null>(null)
 
+  const { data: autoBackupsData, mutate: mutateAutoBackups, setData: setAutoBackupsData } = useApi<AutomatedBackupsResponse>('/admin/backups')
+  const [runningBackup, setRunningBackup] = useState(false)
+  const [restoreTargetFilename, setRestoreTargetFilename] = useState<string | null>(null)
+  const [deleteBackupTarget, setDeleteBackupTarget] = useState<AutomatedBackupItem | null>(null)
+
+  const formatError = (err: unknown) => (err instanceof Error ? err.message : String(err))
+  const postAutomatedRestore = (filename: string, dryRun: boolean) =>
+    apiFetch<BackupSummaryResult>(`/admin/backups/${encodeURIComponent(filename)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ dry_run: dryRun }),
+    })
+
   const handleStartRefresh = async (restart = false) => {
     setRefreshing(true)
     try {
@@ -117,6 +129,7 @@ export function Admin({ path }: { path?: string }) {
   }
 
   const runPreview = async (file: File) => {
+    setRestoreTargetFilename(null)
     setSelectedFile(file)
     setImporting(true)
     setImportErrorMsg(null)
@@ -131,24 +144,78 @@ export function Admin({ path }: { path?: string }) {
       setPreviewResult(res)
       setShowPreviewModal(true)
     } catch (err: unknown) {
-      setImportErrorMsg(err instanceof Error ? err.message : String(err))
+      setImportErrorMsg(formatError(err))
     } finally {
       setImporting(false)
     }
   }
 
+  const handleRunAutomatedBackup = async () => {
+    setRunningBackup(true)
+    setImportErrorMsg(null)
+    setImportSuccessMsg(null)
+    try {
+      const res = await apiFetch<AutomatedBackupsResponse>('/admin/backups/run', { method: 'POST' })
+      setAutoBackupsData({ backups: res.backups ?? [] })
+      setImportSuccessMsg(t('admin.autoBackupsRunSuccess'))
+      setTimeout(() => setImportSuccessMsg(null), 5000)
+    } catch (err: unknown) {
+      setImportErrorMsg(formatError(err))
+    } finally {
+      setRunningBackup(false)
+    }
+  }
+
+  const handlePreviewAutomatedRestore = async (filename: string) => {
+    setSelectedFile(null)
+    setRestoreTargetFilename(filename)
+    setImporting(true)
+    setImportErrorMsg(null)
+    setImportSuccessMsg(null)
+    try {
+      const res = await postAutomatedRestore(filename, true)
+      setPreviewResult(res)
+      setShowPreviewModal(true)
+    } catch (err: unknown) {
+      setImportErrorMsg(formatError(err))
+      setRestoreTargetFilename(null)
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleDeleteAutomatedBackup = async () => {
+    if (!deleteBackupTarget) return
+    try {
+      await apiFetch(`/admin/backups/${encodeURIComponent(deleteBackupTarget.filename)}`, {
+        method: 'DELETE',
+      })
+      await mutateAutoBackups()
+    } catch (err: unknown) {
+      setImportErrorMsg(formatError(err))
+    } finally {
+      setDeleteBackupTarget(null)
+    }
+  }
+
   const handleExecuteImport = async () => {
-    if (!selectedFile) return
+    if (!selectedFile && !restoreTargetFilename) return
     setImporting(true)
     try {
-      const formData = new FormData()
-      formData.append('file', selectedFile)
-      const res = await apiFetch<BackupSummaryResult>('/admin/import?dry_run=false', {
-        method: 'POST',
-        body: formData,
-      })
+      let res: BackupSummaryResult
+      if (restoreTargetFilename) {
+        res = await postAutomatedRestore(restoreTargetFilename, false)
+      } else {
+        const formData = new FormData()
+        formData.append('file', selectedFile as File)
+        res = await apiFetch<BackupSummaryResult>('/admin/import?dry_run=false', {
+          method: 'POST',
+          body: formData,
+        })
+      }
       setShowPreviewModal(false)
       setSelectedFile(null)
+      setRestoreTargetFilename(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
       setImportSuccessMsg(
         t('admin.importSuccessMsg', {
@@ -158,7 +225,7 @@ export function Admin({ path }: { path?: string }) {
       )
       setTimeout(() => setImportSuccessMsg(null), 6000)
     } catch (err: unknown) {
-      setImportErrorMsg(err instanceof Error ? err.message : String(err))
+      setImportErrorMsg(formatError(err))
     } finally {
       setImporting(false)
     }
@@ -830,6 +897,69 @@ export function Admin({ path }: { path?: string }) {
               <span className={s.dropzoneSecondary}>{t('admin.importFormats')}</span>
             </div>
           </div>
+
+          <div className={s.importDivider} />
+
+          {/* Automated Daily Backups Vault */}
+          <div className={s.autoBackupHeaderRow}>
+            <div className={s.backupHeader}>
+              <span className={s.backupSubTitle}>{t('admin.autoBackupsTitle')}</span>
+              <span className={s.backupSubDesc}>{t('admin.autoBackupsDesc')}</span>
+            </div>
+            <button
+              type="button"
+              className={s.autoBackupRunBtn}
+              onClick={handleRunAutomatedBackup}
+              disabled={runningBackup}
+            >
+              {runningBackup ? t('admin.autoBackupsRunning') : t('admin.autoBackupsRunBtn')}
+            </button>
+          </div>
+
+          {(!autoBackupsData?.backups || autoBackupsData.backups.length === 0) ? (
+            <div className={s.autoBackupInfo}>{t('admin.autoBackupsEmpty')}</div>
+          ) : (
+            <div className={s.autoBackupList}>
+              {autoBackupsData.backups.map(item => (
+                <div key={item.filename} className={s.autoBackupRow}>
+                  <div className={s.autoBackupMeta}>
+                    <span className={s.autoBackupBadge}>{item.format}</span>
+                    <span className={s.autoBackupName}>{item.filename}</span>
+                    <span className={s.autoBackupInfo}>
+                      {formatBytes(item.size_bytes, locale)} · {new Date(item.created_at).toLocaleString(getLocaleTag())}
+                      {!item.valid_header ? ` · ⚠️ ${t('admin.autoBackupsInvalidHeader')}` : ''}
+                    </span>
+                  </div>
+                  <div className={s.autoBackupActions}>
+                    <a
+                      href={`/api/admin/backups/${encodeURIComponent(item.filename)}`}
+                      download
+                      className={s.autoBackupActionBtn}
+                    >
+                      {t('admin.autoBackupsDownload')}
+                    </a>
+                    {item.format === 'json' && (
+                      <button
+                        type="button"
+                        className={s.autoBackupActionBtn}
+                        onClick={() => handlePreviewAutomatedRestore(item.filename)}
+                        disabled={importing}
+                      >
+                        {t('admin.autoBackupsRestore')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={s.autoBackupDeleteBtn}
+                      onClick={() => setDeleteBackupTarget(item)}
+                    >
+                      {t('admin.autoBackupsDelete')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -855,6 +985,17 @@ export function Admin({ path }: { path?: string }) {
         cancelText={t('common.cancel')}
       />
 
+      {/* DELETE AUTOMATED BACKUP CONFIRMATION */}
+      <ConfirmationDrawer
+        open={Boolean(deleteBackupTarget)}
+        onClose={() => setDeleteBackupTarget(null)}
+        onConfirm={handleDeleteAutomatedBackup}
+        title={t('admin.autoBackupsDeleteTitle')}
+        description={t('admin.autoBackupsDeleteDesc', { filename: deleteBackupTarget?.filename ?? '' })}
+        confirmText={t('admin.autoBackupsDelete')}
+        cancelText={t('common.cancel')}
+      />
+
       {/* DRY-RUN PREVIEW BOTTOM SHEET */}
       <BottomSheet
         open={showPreviewModal}
@@ -862,6 +1003,7 @@ export function Admin({ path }: { path?: string }) {
           if (!importing) {
             setShowPreviewModal(false)
             setSelectedFile(null)
+            setRestoreTargetFilename(null)
           }
         }}
         ariaLabel={t('admin.importPreviewTitle')}
@@ -870,9 +1012,10 @@ export function Admin({ path }: { path?: string }) {
           <div className={s.previewTitle}>{t('admin.importPreviewTitle')}</div>
           <div className={s.previewDesc}>{t('admin.importPreviewDesc')}</div>
 
-          {selectedFile && (
+          {(selectedFile || restoreTargetFilename) && (
             <div className={s.previewFileBadge}>
-              📁 <span>{selectedFile.name}</span> ({formatBytes(selectedFile.size, locale)})
+              📁 <span>{selectedFile ? selectedFile.name : restoreTargetFilename}</span>
+              {selectedFile ? ` (${formatBytes(selectedFile.size, locale)})` : ''}
             </div>
           )}
 
@@ -904,6 +1047,7 @@ export function Admin({ path }: { path?: string }) {
               onClick={() => {
                 setShowPreviewModal(false)
                 setSelectedFile(null)
+                setRestoreTargetFilename(null)
               }}
               disabled={importing}
             >

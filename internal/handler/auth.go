@@ -15,6 +15,7 @@ import (
 
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
+	mw "github.com/Soviann/trackarr/internal/middleware"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -35,6 +36,18 @@ type AuthHandler struct {
 	cookieSecure     bool
 	proxyAuthEnabled bool
 	proxyLogoutURL   string
+	tokenVersion     *mw.TokenVersionStore
+	webauthnRepo     *repository.WebAuthnRepository
+}
+
+// SetTokenVersionStore wires the atomic in-memory JWT token version cache.
+func (h *AuthHandler) SetTokenVersionStore(s *mw.TokenVersionStore) {
+	h.tokenVersion = s
+}
+
+// SetWebAuthnRepository wires the WebAuthn credential repository for PublicConfig discovery.
+func (h *AuthHandler) SetWebAuthnRepository(r *repository.WebAuthnRepository) {
+	h.webauthnRepo = r
 }
 
 func NewAuthHandler(writeDB *sql.DB, settings *repository.SettingRepository, jwtSecret, allowedEmail, clientID string, cookieSecure bool) *AuthHandler {
@@ -90,6 +103,7 @@ type PublicConfigResponse struct {
 	GoogleClientID          string `json:"google_client_id"`
 	GoogleAuthEnabled       bool   `json:"google_auth_enabled"`
 	PasswordAuthEnabled     bool   `json:"password_auth_enabled"`
+	PasskeyAuthEnabled      bool   `json:"passkey_auth_enabled"`
 	AuthMode                string `json:"auth_mode"` // "google", "password", "hybrid"
 	SetupRequired           bool   `json:"setup_required"`
 	ProxyAuthEnabled        bool   `json:"proxy_auth_enabled"`
@@ -138,10 +152,18 @@ func (h *AuthHandler) PublicConfig(w http.ResponseWriter, r *http.Request) error
 		}
 	}
 
+	hasPasskeys := false
+	if !h.proxyAuthEnabled && h.webauthnRepo != nil {
+		if ok, err := h.webauthnRepo.HasAny(r.Context()); err == nil {
+			hasPasskeys = ok
+		}
+	}
+
 	cfg := PublicConfigResponse{
 		GoogleClientID:          h.clientID,
 		GoogleAuthEnabled:       !h.proxyAuthEnabled && hasGoogle && (authMode == "google" || authMode == "hybrid"),
 		PasswordAuthEnabled:     !h.proxyAuthEnabled && hasPassword && (authMode == "password" || authMode == "hybrid"),
+		PasskeyAuthEnabled:      !h.proxyAuthEnabled && hasPasskeys,
 		AuthMode:                authMode,
 		SetupRequired:           setupRequired,
 		ProxyAuthEnabled:        h.proxyAuthEnabled,
@@ -378,23 +400,25 @@ func (h *AuthHandler) Recover(w http.ResponseWriter, r *http.Request) error {
 		return httputil.InternalError("hash new recovery key", err)
 	}
 
+	var nextVer int64
 	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
 		w := repository.NewSettingWriter(tx)
 		if err := w.Set(r.Context(), repository.SettingKeyAdminPasswordHash, string(newPassHash)); err != nil {
 			return err
 		}
-		return w.Set(r.Context(), repository.SettingKeyAdminRecoveryKeyHash, string(newRecKeyHash))
+		if err := w.Set(r.Context(), repository.SettingKeyAdminRecoveryKeyHash, string(newRecKeyHash)); err != nil {
+			return err
+		}
+		var err error
+		nextVer, err = w.BumpTokenVersion(r.Context(), h.tokenVersion.Current())
+		return err
 	}); err != nil {
 		return httputil.InternalError("save recovery settings", err)
 	}
-
-	username, err := h.settings.Get(repository.SettingKeyAdminUsername)
-	if err != nil || username == "" {
-		username = "admin"
-	}
+	h.tokenVersion.Set(nextVer)
 
 	// Issue JWT
-	if err := h.issueAuthCookie(w, username); err != nil {
+	if err := h.issueAuthCookie(w, h.settings.AdminUsername()); err != nil {
 		return err
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
@@ -444,18 +468,59 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) err
 		return httputil.InternalError("hash new recovery key", err)
 	}
 
+	var nextVer int64
 	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
 		w := repository.NewSettingWriter(tx)
 		if err := w.Set(r.Context(), repository.SettingKeyAdminPasswordHash, string(newPassHash)); err != nil {
 			return err
 		}
-		return w.Set(r.Context(), repository.SettingKeyAdminRecoveryKeyHash, string(newRecKeyHash))
+		if err := w.Set(r.Context(), repository.SettingKeyAdminRecoveryKeyHash, string(newRecKeyHash)); err != nil {
+			return err
+		}
+		var err error
+		nextVer, err = w.BumpTokenVersion(r.Context(), h.tokenVersion.Current())
+		return err
 	}); err != nil {
 		return httputil.InternalError("save password settings", err)
+	}
+	h.tokenVersion.Set(nextVer)
+
+	if err := h.issueAuthCookie(w, h.settings.AdminUsername()); err != nil {
+		return err
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
 		"new_recovery_key": newRecKeyFormatted,
+	})
+	return nil
+}
+
+// RevokeAllSessions increments auth_token_version to invalidate all existing JWT
+// session cookies across devices, then re-issues a fresh cookie for the caller.
+func (h *AuthHandler) RevokeAllSessions(w http.ResponseWriter, r *http.Request) error {
+	if err := h.rejectIfProxyAuth(); err != nil {
+		return err
+	}
+	if h.writeDB == nil {
+		return httputil.InternalError("database not configured", errors.New("nil db"))
+	}
+
+	var nextVer int64
+	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
+		var err error
+		nextVer, err = repository.NewSettingWriter(tx).BumpTokenVersion(r.Context(), h.tokenVersion.Current())
+		return err
+	}); err != nil {
+		return httputil.InternalError("revoke all sessions", err)
+	}
+	h.tokenVersion.Set(nextVer)
+
+	if err := h.issueAuthCookie(w, h.settings.AdminUsername()); err != nil {
+		return err
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":        "revoked",
+		"token_version": nextVer,
 	})
 	return nil
 }
@@ -492,14 +557,11 @@ func (h *AuthHandler) GetAuthSettings(w http.ResponseWriter, r *http.Request) er
 	hasGoogle := h.clientID != "" && h.allowedEmail != ""
 	hasPassword := false
 	authMode := "hybrid"
-	username := "admin"
+	username := h.settings.AdminUsername()
 
 	if h.settings != nil {
 		if _, err := h.settings.Get(repository.SettingKeyAdminPasswordHash); err == nil {
 			hasPassword = true
-		}
-		if u, err := h.settings.Get(repository.SettingKeyAdminUsername); err == nil && u != "" {
-			username = u
 		}
 		if mode, err := h.settings.Get(repository.SettingKeyAuthMode); err == nil && mode != "" {
 			authMode = mode
@@ -597,6 +659,7 @@ func (h *AuthHandler) issueAuthCookie(w http.ResponseWriter, sub string) error {
 	claims := jwt.MapClaims{
 		"sub":   sub,
 		"email": h.allowedEmail,
+		"ver":   h.tokenVersion.Current(),
 		"exp":   jwt.NewNumericDate(time.Now().UTC().Add(30 * 24 * time.Hour)),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

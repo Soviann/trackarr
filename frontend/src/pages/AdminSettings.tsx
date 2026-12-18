@@ -37,6 +37,11 @@ interface SystemSettings {
   tvdb_configured?: boolean
   gemini_api_keys?: string
   gemini_configured?: boolean
+  ai_provider?: string
+  ai_base_url?: string
+  ai_api_key?: string
+  ai_model?: string
+  ai_configured?: boolean
   anilist_client_id?: string
   anilist_client_secret?: string
   anilist_configured?: boolean
@@ -115,6 +120,10 @@ export function AdminSettings({ path }: { path?: string }): JSX.Element {
         tmdb_api_key: data.tmdb_api_key || '',
         tvdb_api_key: data.tvdb_api_key || '',
         gemini_api_keys: data.gemini_api_keys || '',
+        ai_provider: data.ai_provider || 'gemini',
+        ai_base_url: data.ai_base_url || '',
+        ai_api_key: data.ai_api_key || '',
+        ai_model: data.ai_model || '',
         anilist_client_id: data.anilist_client_id || '',
         anilist_client_secret: data.anilist_client_secret || '',
         metadata_language: data.metadata_language || 'fr',
@@ -700,44 +709,140 @@ export function AdminSettings({ path }: { path?: string }): JSX.Element {
             )}
           </div>
 
-          {/* Gemini */}
+          {/* AI Provider (Gemini / Ollama / OpenAI-Compatible) */}
           <div className={s.fieldGroup}>
-            <label htmlFor="gemini_api_keys" className={s.label}>
-              <span>{t('settings.geminiApiKeysLabel')}</span>
-              <span className={clsx(s.statusBadge, settings.gemini_configured ? s.statusOk : s.statusMissing)}>
-                {settings.gemini_configured ? t('settings.configured') : t('settings.optional')}
+            <label htmlFor="ai_provider" className={s.label}>
+              <span>{t('settings.aiProviderLabel')}</span>
+              <span className={clsx(s.statusBadge, (settings.ai_configured ?? settings.gemini_configured) ? s.statusOk : s.statusMissing)}>
+                {(settings.ai_configured ?? settings.gemini_configured) ? t('settings.configured') : t('settings.optional')}
               </span>
             </label>
-            <div className={s.fieldRow}>
+            <select
+              id="ai_provider"
+              name="ai_provider"
+              value={formValues.ai_provider || 'gemini'}
+              onChange={(e) => {
+                const next = (e.target as HTMLSelectElement).value
+                handleChange('ai_provider', next)
+                if (next === 'ollama' && !formValues.ai_base_url) {
+                  handleChange('ai_base_url', 'http://localhost:11434/v1')
+                }
+              }}
+              className={s.input}
+            >
+              <option value="gemini">{t('settings.aiProviderGemini')}</option>
+              <option value="ollama">{t('settings.aiProviderOllama')}</option>
+              <option value="openai_compat">{t('settings.aiProviderOpenAICompat')}</option>
+            </select>
+          </div>
+
+          {(formValues.ai_provider || 'gemini') === 'gemini' ? (
+            <div className={s.fieldGroup}>
+              <label htmlFor="gemini_api_keys" className={s.label}>
+                <span>{t('settings.geminiApiKeysLabel')}</span>
+              </label>
+              <div className={s.fieldRow}>
+                <input
+                  id="gemini_api_keys"
+                  name="gemini_api_keys"
+                  type="text"
+                  autoComplete="off"
+                  value={formValues.gemini_api_keys}
+                  onInput={(e) => handleChange('gemini_api_keys', (e.target as HTMLInputElement).value)}
+                  placeholder={t('settings.geminiPlaceholder')}
+                  className={clsx(s.input, s.inputCode)}
+                />
+                <button
+                  type="button"
+                  disabled={testResults.gemini?.loading}
+                  onClick={() => handleTest('gemini', '/admin/system-settings/test/ai', {
+                    ai_provider: 'gemini',
+                    gemini_api_keys: formValues.gemini_api_keys,
+                    ai_model: formValues.ai_model,
+                  })}
+                  className={s.testBtn}
+                >
+                  {testResults.gemini?.loading ? t('settings.testing') : t('settings.test')}
+                </button>
+              </div>
               <input
-                id="gemini_api_keys"
-                name="gemini_api_keys"
+                id="ai_model"
+                name="ai_model"
                 type="text"
                 autoComplete="off"
-                value={formValues.gemini_api_keys}
-                onInput={(e) => handleChange('gemini_api_keys', (e.target as HTMLInputElement).value)}
-                placeholder={t('settings.geminiPlaceholder')}
+                value={formValues.ai_model}
+                onInput={(e) => handleChange('ai_model', (e.target as HTMLInputElement).value)}
+                placeholder={t('settings.aiModelPlaceholderGemini')}
+                className={clsx(s.input, s.inputCode)}
+                style={{ marginTop: '6px' }}
+              />
+            </div>
+          ) : (
+            <div className={s.fieldGroup}>
+              <label htmlFor="ai_base_url" className={s.label}>
+                <span>{t('settings.aiBaseUrlLabel')}</span>
+              </label>
+              <input
+                id="ai_base_url"
+                name="ai_base_url"
+                type="text"
+                autoComplete="off"
+                value={formValues.ai_base_url}
+                onInput={(e) => handleChange('ai_base_url', (e.target as HTMLInputElement).value)}
+                placeholder="http://localhost:11434/v1"
                 className={clsx(s.input, s.inputCode)}
               />
-              <button
-                type="button"
-                disabled={testResults.gemini?.loading}
-                onClick={() => handleTest('gemini', '/admin/system-settings/test/gemini', { api_keys: formValues.gemini_api_keys })}
-                className={s.testBtn}
-              >
-                {testResults.gemini?.loading ? t('settings.testing') : t('settings.test')}
-              </button>
-            </div>
-            {testResults.gemini && (
-              <div>
-                {testResults.gemini.ok ? (
-                  <span className={s.testResultOk}>✅ {testResults.gemini.message}</span>
-                ) : (
-                  <span className={s.testResultErr}>❌ {testResults.gemini.error}</span>
-                )}
+              <label htmlFor="ai_model" className={s.label} style={{ marginTop: '8px' }}>
+                <span>{t('settings.aiModelLabel')}</span>
+              </label>
+              <div className={s.fieldRow}>
+                <input
+                  id="ai_model"
+                  name="ai_model"
+                  type="text"
+                  autoComplete="off"
+                  value={formValues.ai_model}
+                  onInput={(e) => handleChange('ai_model', (e.target as HTMLInputElement).value)}
+                  placeholder={t('settings.aiModelPlaceholderOllama')}
+                  className={clsx(s.input, s.inputCode)}
+                />
+                <button
+                  type="button"
+                  disabled={testResults.gemini?.loading}
+                  onClick={() => handleTest('gemini', '/admin/system-settings/test/ai', {
+                    ai_provider: formValues.ai_provider,
+                    ai_base_url: formValues.ai_base_url,
+                    ai_api_key: formValues.ai_api_key,
+                    ai_model: formValues.ai_model,
+                  })}
+                  className={s.testBtn}
+                >
+                  {testResults.gemini?.loading ? t('settings.testing') : t('settings.test')}
+                </button>
               </div>
-            )}
-          </div>
+              <label htmlFor="ai_api_key" className={s.label} style={{ marginTop: '8px' }}>
+                <span>{t('settings.aiApiKeyLabel')}</span>
+              </label>
+              <input
+                id="ai_api_key"
+                name="ai_api_key"
+                type="password"
+                autoComplete="off"
+                value={formValues.ai_api_key}
+                onInput={(e) => handleChange('ai_api_key', (e.target as HTMLInputElement).value)}
+                className={clsx(s.input, s.inputCode)}
+              />
+            </div>
+          )}
+          {testResults.gemini && (
+            <div>
+              {testResults.gemini.ok ? (
+                <span className={s.testResultOk}>✅ {testResults.gemini.message}</span>
+              ) : (
+                <span className={s.testResultErr}>❌ {testResults.gemini.error}</span>
+              )}
+            </div>
+          )}
 
           {/* AniList OAuth Client */}
           <div className={s.fieldGroup}>

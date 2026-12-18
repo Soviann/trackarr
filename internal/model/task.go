@@ -18,6 +18,26 @@ const (
 	TaskTypeGenerateWrapped    TaskType = "generate_wrapped"
 )
 
+// IsValidTaskType reports whether t is a recognized background task type.
+func IsValidTaskType(t TaskType) bool {
+	switch t {
+	case TaskTypeEnrichment,
+		TaskTypeRefresh,
+		TaskTypeCoverFetch,
+		TaskTypeAniListPushSeason,
+		TaskTypeAniListPushMovie,
+		TaskTypeRadarrPush,
+		TaskTypeSonarrPush,
+		TaskTypeSonarrDelete,
+		TaskTypeArrReconcile,
+		TaskTypeJellyfinRatingPush,
+		TaskTypeGenerateWrapped:
+		return true
+	default:
+		return false
+	}
+}
+
 type TaskStatus string
 
 const (

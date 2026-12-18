@@ -20,26 +20,36 @@ import (
 	"github.com/hashicorp/golang-lru/v2"
 )
 
+type ReleaseQuality struct {
+	Resolution string   `json:"resolution,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	HDR        string   `json:"hdr,omitempty"`
+	Languages  []string `json:"languages,omitempty"`
+	Codec      string   `json:"codec,omitempty"`
+	IsCAM      bool     `json:"is_cam"`
+}
+
 type ProwlarrRelease struct {
-	GUID            string    `json:"guid"`
-	Title           string    `json:"title"`
-	CleanTitle      string    `json:"clean_title"`
-	Year            int       `json:"year"`
-	Type            string    `json:"type"` // "movie" or "series"
-	Size            int64     `json:"size"`
-	PublishDate     time.Time `json:"publish_date"`
-	Seeders         int       `json:"seeders"`
-	Leechers        int       `json:"leechers"`
-	Grabs           int       `json:"grabs"`
-	Indexer         string    `json:"indexer"`
-	IndexerID       int       `json:"indexer_id"`
-	DownloadURL     string    `json:"download_url"`
-	InfoURL         string    `json:"info_url"`
-	TMDBID          int64     `json:"tmdb_id"`
-	IMDBID          string    `json:"imdb_id"`
-	PosterURL       string    `json:"poster_url"`
-	ExistingTitleID *int64    `json:"existing_title_id,omitempty"`
-	ExistingStatus  *string   `json:"existing_status,omitempty"`
+	GUID            string         `json:"guid"`
+	Title           string         `json:"title"`
+	CleanTitle      string         `json:"clean_title"`
+	Year            int            `json:"year"`
+	Type            string         `json:"type"` // "movie" or "series"
+	Size            int64          `json:"size"`
+	PublishDate     time.Time      `json:"publish_date"`
+	Seeders         int            `json:"seeders"`
+	Leechers        int            `json:"leechers"`
+	Grabs           int            `json:"grabs"`
+	Indexer         string         `json:"indexer"`
+	IndexerID       int            `json:"indexer_id"`
+	DownloadURL     string         `json:"download_url"`
+	InfoURL         string         `json:"info_url"`
+	TMDBID          int64          `json:"tmdb_id"`
+	IMDBID          string         `json:"imdb_id"`
+	PosterURL       string         `json:"poster_url"`
+	Quality         ReleaseQuality `json:"quality"`
+	ExistingTitleID *int64         `json:"existing_title_id,omitempty"`
+	ExistingStatus  *string        `json:"existing_status,omitempty"`
 }
 
 type prowlarrRawItem struct {
@@ -118,17 +128,29 @@ func (s *ProwlarrService) IsConfigured() bool {
 
 // GetReleases fetches releases from Prowlarr filtered by type ("all", "movie", "series").
 func (s *ProwlarrService) GetReleases(ctx context.Context, releaseType string, forceRefresh bool) ([]ProwlarrRelease, error) {
+	return s.SearchReleases(ctx, releaseType, "", forceRefresh)
+}
+
+// SearchReleases fetches releases from Prowlarr filtered by type and an optional search query.
+func (s *ProwlarrService) SearchReleases(ctx context.Context, releaseType, query string, forceRefresh bool) ([]ProwlarrRelease, error) {
 	releaseType = strings.ToLower(strings.TrimSpace(releaseType))
 	if releaseType == "" {
 		releaseType = "all"
+	}
+	query = strings.TrimSpace(query)
+	cacheKey := releaseType
+	ttl := s.cacheTTL
+	if query != "" {
+		cacheKey = releaseType + "|q:" + strings.ToLower(query)
+		ttl = 2 * time.Minute
 	}
 
 	// Check in-memory cache
 	if !forceRefresh {
 		s.mu.RLock()
-		cached, exists := s.cache[releaseType]
+		cached, exists := s.cache[cacheKey]
 		s.mu.RUnlock()
-		if exists && time.Since(cached.fetchedAt) < s.cacheTTL {
+		if exists && time.Since(cached.fetchedAt) < ttl {
 			// Update existing status dynamically from DB in case user added/updated items
 			return s.enrichWithLocalDB(ctx, cached.releases), nil
 		}
@@ -157,6 +179,9 @@ func (s *ProwlarrService) GetReleases(ctx context.Context, releaseType string, f
 	queryParams := url.Values{}
 	queryParams.Set("type", "search")
 	queryParams.Set("limit", "60")
+	if query != "" {
+		queryParams.Set("query", query)
+	}
 	for _, c := range cats {
 		queryParams.Add("categories", c)
 	}
@@ -203,7 +228,7 @@ func (s *ProwlarrService) GetReleases(ctx context.Context, releaseType string, f
 
 	// Save in cache
 	s.mu.Lock()
-	s.cache[releaseType] = prowlarrCacheEntry{
+	s.cache[cacheKey] = prowlarrCacheEntry{
 		releases:  releases,
 		fetchedAt: time.Now(),
 	}
@@ -275,6 +300,7 @@ func (s *ProwlarrService) convertRawItem(raw prowlarrRawItem) ProwlarrRelease {
 		InfoURL:     raw.InfoURL,
 		TMDBID:      tmdbID,
 		IMDBID:      imdbID,
+		Quality:     ParseReleaseMeta(raw.Title),
 	}
 }
 
@@ -435,4 +461,83 @@ func ParseReleaseTitle(raw string) (cleanTitle string, year int, titleType strin
 	}
 
 	return cleanTitle, year, titleType
+}
+
+var (
+	res4KRe      = regexp.MustCompile(`(?i)\b(2160p|4k|uhd)\b`)
+	res1080pRe   = regexp.MustCompile(`(?i)\b1080p\b`)
+	res720pRe    = regexp.MustCompile(`(?i)\b720p\b`)
+	srcRemuxRe   = regexp.MustCompile(`(?i)\bremux\b`)
+	srcBlurayRe  = regexp.MustCompile(`(?i)\b(bluray|blu-ray|bdrip|brrip)\b`)
+	srcWebDLRe   = regexp.MustCompile(`(?i)\b(web-dl|webdl)\b`)
+	srcWebRipRe  = regexp.MustCompile(`(?i)\bwebrip\b`)
+	srcHDTVRe    = regexp.MustCompile(`(?i)\bhdtv\b`)
+	hdrDVRe      = regexp.MustCompile(`(?i)\b(dv|dolby[\s._-]*vision|dovi)\b`)
+	hdr10PlusRe  = regexp.MustCompile(`(?i)\bhdr10\+?`)
+	hdrGenericRe = regexp.MustCompile(`(?i)\bhdr\b`)
+	codecHEVCRe  = regexp.MustCompile(`(?i)\b(hevc|x265|h\.?265)\b`)
+	codecH264Re  = regexp.MustCompile(`(?i)\b(x264|h\.?264|avc)\b`)
+	codecAV1Re   = regexp.MustCompile(`(?i)\bav1\b`)
+	camRe        = regexp.MustCompile(`(?i)\b(cam|hdcam|ts|telesync|tc|telecine|scr|screener|hdts|r5)\b`)
+	langTokenRe  = regexp.MustCompile(`(?i)\b(multi|truefrench|vff|vfq|vfi|vostfr|french|subfrench)\b`)
+)
+
+// ParseReleaseMeta deterministically extracts resolution, source, HDR, languages, codec,
+// and CAM/TS flags from a scene release title without any LLM cost.
+func ParseReleaseMeta(raw string) ReleaseQuality {
+	s := strings.ReplaceAll(raw, ".", " ")
+	s = strings.ReplaceAll(s, "_", " ")
+
+	var q ReleaseQuality
+	switch {
+	case res4KRe.MatchString(s):
+		q.Resolution = "4K"
+	case res1080pRe.MatchString(s):
+		q.Resolution = "1080p"
+	case res720pRe.MatchString(s):
+		q.Resolution = "720p"
+	}
+
+	switch {
+	case srcRemuxRe.MatchString(s):
+		q.Source = "REMUX"
+	case srcBlurayRe.MatchString(s):
+		q.Source = "BluRay"
+	case srcWebDLRe.MatchString(s):
+		q.Source = "WEB-DL"
+	case srcWebRipRe.MatchString(s):
+		q.Source = "WEBRip"
+	case srcHDTVRe.MatchString(s):
+		q.Source = "HDTV"
+	}
+
+	switch {
+	case hdrDVRe.MatchString(s):
+		q.HDR = "DV"
+	case hdr10PlusRe.MatchString(s):
+		q.HDR = "HDR10"
+	case hdrGenericRe.MatchString(s):
+		q.HDR = "HDR"
+	}
+
+	switch {
+	case codecHEVCRe.MatchString(s):
+		q.Codec = "HEVC"
+	case codecAV1Re.MatchString(s):
+		q.Codec = "AV1"
+	case codecH264Re.MatchString(s):
+		q.Codec = "H264"
+	}
+
+	q.IsCAM = camRe.MatchString(s)
+
+	seenLang := make(map[string]bool)
+	for _, m := range langTokenRe.FindAllString(s, -1) {
+		up := strings.ToUpper(m)
+		if !seenLang[up] {
+			seenLang[up] = true
+			q.Languages = append(q.Languages, up)
+		}
+	}
+	return q
 }

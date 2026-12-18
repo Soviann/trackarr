@@ -62,6 +62,7 @@ type TMDBMovieDetails struct {
 	VoteAverage         float64             `json:"vote_average"`
 	Credits             *TMDBCredits        `json:"credits"`
 	WatchProviders      *tmdbWatchProviders `json:"watch/providers"`
+	Videos              *tmdbVideosResponse `json:"videos"`
 	BelongsToCollection *TMDBCollectionInfo `json:"belongs_to_collection"`
 	ExternalIDs         *struct {
 		IMDBID string `json:"imdb_id"`
@@ -83,6 +84,7 @@ type TMDBTVDetails struct {
 	CreatedBy      []TMDBCreator       `json:"created_by"`
 	Credits        *TMDBCredits        `json:"credits"`
 	WatchProviders *tmdbWatchProviders `json:"watch/providers"`
+	Videos         *tmdbVideosResponse `json:"videos"`
 	Seasons        []struct {
 		SeasonNumber int    `json:"season_number"`
 		EpisodeCount int    `json:"episode_count"`
@@ -102,9 +104,69 @@ type TMDBTVDetails struct {
 type TMDBEpisode struct {
 	ID            int64  `json:"id"`
 	Name          string `json:"name"`
+	Overview      string `json:"overview"`
+	Runtime       *int   `json:"runtime"`
 	EpisodeNumber int    `json:"episode_number"`
 	SeasonNumber  int    `json:"season_number"`
 	AirDate       string `json:"air_date"`
+}
+
+type TMDBVideo struct {
+	Key      string `json:"key"`
+	Site     string `json:"site"`
+	Type     string `json:"type"`
+	Official bool   `json:"official"`
+	ISO639   string `json:"iso_639_1"`
+}
+
+type tmdbVideosResponse struct {
+	Results []TMDBVideo `json:"results"`
+}
+
+// SelectBestYouTubeTrailer picks the best official YouTube trailer key from TMDB videos,
+// preferring preferredLang, then "en", then any YouTube trailer, then any YouTube teaser.
+func SelectBestYouTubeTrailer(videos *tmdbVideosResponse, preferredLang string) *string {
+	if videos == nil || len(videos.Results) == 0 {
+		return nil
+	}
+	pref := strings.ToLower(strings.TrimSpace(preferredLang))
+	if idx := strings.IndexAny(pref, "-_"); idx != -1 {
+		pref = pref[:idx]
+	}
+
+	bestScore := -1
+	var bestKey string
+	for _, v := range videos.Results {
+		if !strings.EqualFold(v.Site, "YouTube") || strings.TrimSpace(v.Key) == "" {
+			continue
+		}
+		score := 0
+		switch {
+		case strings.EqualFold(v.Type, "Trailer"):
+			score += 100
+		case strings.EqualFold(v.Type, "Teaser"):
+			score += 40
+		default:
+			continue
+		}
+		if v.Official {
+			score += 20
+		}
+		lang := strings.ToLower(v.ISO639)
+		if pref != "" && lang == pref {
+			score += 10
+		} else if lang == "en" {
+			score += 5
+		}
+		if score > bestScore {
+			bestScore = score
+			bestKey = v.Key
+		}
+	}
+	if bestKey == "" {
+		return nil
+	}
+	return &bestKey
 }
 
 type tmdbSeasonResponse struct {
@@ -126,7 +188,7 @@ type tmdbTranslationsResponse struct {
 
 func (c *TMDBClient) GetMovieDetails(ctx context.Context, tmdbID int64) (*TMDBMovieDetails, error) {
 	var details TMDBMovieDetails
-	params := url.Values{"append_to_response": {"external_ids,credits,watch/providers"}}
+	params := url.Values{"append_to_response": {"external_ids,credits,watch/providers,videos"}}
 	if err := c.get(ctx, fmt.Sprintf("/movie/%d", tmdbID), params, &details); err != nil {
 		return nil, fmt.Errorf("get movie details: %w", err)
 	}
@@ -135,7 +197,7 @@ func (c *TMDBClient) GetMovieDetails(ctx context.Context, tmdbID int64) (*TMDBMo
 
 func (c *TMDBClient) GetTVDetails(ctx context.Context, tmdbID int64) (*TMDBTVDetails, error) {
 	var details TMDBTVDetails
-	params := url.Values{"append_to_response": {"external_ids,credits,watch/providers"}}
+	params := url.Values{"append_to_response": {"external_ids,credits,watch/providers,videos"}}
 	if err := c.get(ctx, fmt.Sprintf("/tv/%d", tmdbID), params, &details); err != nil {
 		return nil, fmt.Errorf("get tv details: %w", err)
 	}

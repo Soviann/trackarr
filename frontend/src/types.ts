@@ -15,12 +15,14 @@ export interface Settings {
   enabled_watch_providers?: string
   saga_chronological_next_up?: boolean
   auto_open_imdb_on_rate?: boolean
+  spoiler_shield?: boolean
 }
 
 export interface PublicConfig {
   google_client_id?: string
   google_auth_enabled: boolean
   password_auth_enabled: boolean
+  passkey_auth_enabled?: boolean
   auth_mode: string
   setup_required: boolean
   proxy_auth_enabled?: boolean
@@ -30,6 +32,7 @@ export interface PublicConfig {
   enabled_watch_providers?: string
   saga_chronological_next_up?: boolean
   auto_open_imdb_on_rate?: boolean
+  spoiler_shield?: boolean
 }
 
 export type TitleType = 'movie' | 'series'
@@ -83,6 +86,7 @@ export interface Title {
   relations?: TitleRelation[]
   next_episode?: NextEpisode
   personal_notes?: string | null
+  trailer_key?: string | null
   matched_name?: string
   matched_language?: string
 }
@@ -229,6 +233,8 @@ export interface Episode {
   season_id: number
   episode: number
   name: string | null
+  overview?: string | null
+  runtime?: number | null
   air_date: string | null
   watched: boolean
   first_watched_at: string | null
@@ -558,6 +564,15 @@ export interface JellyfinWatchedCatchupResult {
   preview_items: JellyfinCatchupPreviewItem[]
 }
 
+export interface ReleaseQuality {
+  resolution?: string
+  source?: string
+  hdr?: string
+  languages?: string[]
+  codec?: string
+  is_cam: boolean
+}
+
 export interface ProwlarrRelease {
   guid: string
   title: string
@@ -576,6 +591,7 @@ export interface ProwlarrRelease {
   tmdb_id: number
   imdb_id: string
   poster_url: string
+  quality?: ReleaseQuality
   existing_title_id?: number
   existing_status?: TitleStatus
 }
@@ -861,6 +877,18 @@ export interface PublicSharedTitle {
   imdb_id?: string
   anilist_id?: number
   credits?: string
+}
+
+export interface AutomatedBackupItem {
+  filename: string
+  format: 'sqlite' | 'json'
+  size_bytes: number
+  created_at: string
+  valid_header: boolean
+}
+
+export interface AutomatedBackupsResponse {
+  backups: AutomatedBackupItem[]
 }
 
 

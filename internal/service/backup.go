@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -154,7 +156,7 @@ func (s *BackupService) WriteAutomatedBackups(ctx context.Context, backupDir str
 					continue
 				}
 				name := entry.Name()
-				if !strings.HasPrefix(name, "trackarr-") || (!strings.HasSuffix(name, ".db.gz") && !strings.HasSuffix(name, ".json.gz")) {
+				if ValidateBackupFilename(name) != nil {
 					continue
 				}
 				info, infoErr := entry.Info()
@@ -167,20 +169,14 @@ func (s *BackupService) WriteAutomatedBackups(ctx context.Context, backupDir str
 	return nil
 }
 
-func gzipFile(srcPath, destPath string) error {
-	in, err := os.Open(srcPath)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
+func writeGzipFile(destPath string, writeFn func(*gzip.Writer) error) error {
 	tmpDest := destPath + ".tmp"
 	out, err := os.OpenFile(tmpDest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
 	gz := gzip.NewWriter(out)
-	if _, err := io.Copy(gz, in); err != nil {
+	if err := writeFn(gz); err != nil {
 		_ = gz.Close()
 		_ = out.Close()
 		_ = os.Remove(tmpDest)
@@ -198,29 +194,23 @@ func gzipFile(srcPath, destPath string) error {
 	return os.Rename(tmpDest, destPath)
 }
 
-func writeGzipBytes(destPath string, data []byte) error {
-	tmpDest := destPath + ".tmp"
-	out, err := os.OpenFile(tmpDest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+func gzipFile(srcPath, destPath string) error {
+	in, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
-	gz := gzip.NewWriter(out)
-	if _, err := gz.Write(data); err != nil {
-		_ = gz.Close()
-		_ = out.Close()
-		_ = os.Remove(tmpDest)
+	defer in.Close()
+	return writeGzipFile(destPath, func(gz *gzip.Writer) error {
+		_, err := io.Copy(gz, in)
 		return err
-	}
-	if err := gz.Close(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmpDest)
+	})
+}
+
+func writeGzipBytes(destPath string, data []byte) error {
+	return writeGzipFile(destPath, func(gz *gzip.Writer) error {
+		_, err := gz.Write(data)
 		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmpDest)
-		return err
-	}
-	return os.Rename(tmpDest, destPath)
+	})
 }
 
 // ExportCSV returns a CSV table containing library titles with summary statistics.
@@ -419,7 +409,7 @@ func (s *BackupService) Import(r io.Reader, filename string, dryRun bool) (*Back
 
 	ext := strings.ToLower(filepath.Ext(filename))
 	isZip := ext == ".zip" || (len(data) >= 4 && bytes.HasPrefix(data, []byte("PK\x03\x04")))
-	isGzip := ext == ".gz" || (len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b)
+	isGzip := ext == ".gz" || isGzipHeader(data)
 
 	if isZip {
 		extractedData, extractedName, err := extractFromZipBytes(data)
@@ -970,4 +960,145 @@ func (s *BackupService) importTrackarrV2(ctx context.Context, backup *TrackarrBa
 		Total:   total,
 		Message: fmt.Sprintf("Successfully imported %d titles (%d skipped)", created, skipped),
 	}, nil
+}
+
+// BackupArchiveInfo describes an automated backup file stored on disk.
+type BackupArchiveInfo struct {
+	Filename    string    `json:"filename"`
+	Format      string    `json:"format"`
+	SizeBytes   int64     `json:"size_bytes"`
+	CreatedAt   time.Time `json:"created_at"`
+	ValidHeader bool      `json:"valid_header"`
+}
+
+var automatedBackupFilenameRe = regexp.MustCompile(`^trackarr-\d{4}-\d{2}-\d{2}\.(db|json)\.gz$`)
+
+// ValidateBackupFilename checks that filename matches the automated backup naming
+// convention and contains no path separators or traversal segments.
+func ValidateBackupFilename(filename string) error {
+	if filename == "" || strings.ContainsAny(filename, `/\`) {
+		return fmt.Errorf("invalid backup filename")
+	}
+	if !automatedBackupFilenameRe.MatchString(filename) {
+		return fmt.Errorf("invalid backup filename format")
+	}
+	return nil
+}
+
+// ResolveAutomatedBackupPath validates filename and ensures the resolved path stays inside backupDir.
+func ResolveAutomatedBackupPath(backupDir, filename string) (string, error) {
+	if err := ValidateBackupFilename(filename); err != nil {
+		return "", err
+	}
+	absDir, err := filepath.Abs(backupDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve backup dir: %w", err)
+	}
+	absPath, err := filepath.Abs(filepath.Join(absDir, filename))
+	if err != nil {
+		return "", fmt.Errorf("resolve backup path: %w", err)
+	}
+	if !strings.HasPrefix(absPath, absDir+string(filepath.Separator)) {
+		return "", fmt.Errorf("backup path escapes directory")
+	}
+	return absPath, nil
+}
+
+// ListAutomatedBackups returns all automated backup archives in backupDir sorted newest-first.
+func (s *BackupService) ListAutomatedBackups(backupDir string) ([]BackupArchiveInfo, error) {
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []BackupArchiveInfo{}, nil
+		}
+		return nil, fmt.Errorf("read backup dir: %w", err)
+	}
+
+	items := make([]BackupArchiveInfo, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if err := ValidateBackupFilename(name); err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		format := "json"
+		if strings.HasSuffix(name, ".db.gz") {
+			format = "sqlite"
+		}
+		items = append(items, BackupArchiveInfo{
+			Filename:    name,
+			Format:      format,
+			SizeBytes:   info.Size(),
+			CreatedAt:   info.ModTime().UTC(),
+			ValidHeader: hasGzipMagic(filepath.Join(backupDir, name)),
+		})
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].CreatedAt.After(items[j].CreatedAt)
+		}
+		return items[i].Filename > items[j].Filename
+	})
+	return items, nil
+}
+
+func isGzipHeader(b []byte) bool {
+	return len(b) >= 2 && b[0] == 0x1f && b[1] == 0x8b
+}
+
+func hasGzipMagic(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var buf [2]byte
+	n, err := io.ReadFull(f, buf[:])
+	return err == nil && isGzipHeader(buf[:n])
+}
+
+// DeleteAutomatedBackup removes a validated automated backup archive from backupDir.
+func (s *BackupService) DeleteAutomatedBackup(backupDir, filename string) error {
+	path, err := ResolveAutomatedBackupPath(backupDir, filename)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return os.ErrNotExist
+		}
+		return fmt.Errorf("delete backup: %w", err)
+	}
+	return nil
+}
+
+// RestoreAutomatedJSONBackup decompresses a .json.gz automated backup and imports it (supporting dry-run).
+func (s *BackupService) RestoreAutomatedJSONBackup(backupDir, filename string, dryRun bool) (*BackupSummaryResult, error) {
+	if !strings.HasSuffix(filename, ".json.gz") {
+		return nil, fmt.Errorf("only .json.gz archives can be restored from the UI")
+	}
+	path, err := ResolveAutomatedBackupPath(backupDir, filename)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("open gzip backup: %w", err)
+	}
+	defer gz.Close()
+
+	return s.Import(gz, strings.TrimSuffix(filename, ".gz"), dryRun)
 }

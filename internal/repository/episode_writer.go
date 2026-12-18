@@ -276,15 +276,17 @@ func (w *EpisodeWriter) UpsertBatch(ctx context.Context, seasonID int64, entries
 		return nil
 	}
 	placeholders := make([]string, len(entries))
-	args := make([]any, 0, len(entries)*4)
+	args := make([]any, 0, len(entries)*6)
 	for i, e := range entries {
-		placeholders[i] = "(?, ?, ?, ?)"
-		args = append(args, seasonID, e.EpisodeNumber, e.Name, e.AirDate)
+		placeholders[i] = "(?, ?, ?, ?, ?, ?)"
+		args = append(args, seasonID, e.EpisodeNumber, e.Name, e.Overview, e.Runtime, e.AirDate)
 	}
 	query := fmt.Sprintf(
-		`INSERT INTO episodes (season_id, episode, name, air_date) VALUES %s
+		`INSERT INTO episodes (season_id, episode, name, overview, runtime, air_date) VALUES %s
 		 ON CONFLICT(season_id, episode) DO UPDATE SET
-		   name    = CASE WHEN excluded.name    != '' THEN excluded.name    ELSE name    END,
+		   name     = CASE WHEN excluded.name     != '' THEN excluded.name     ELSE name     END,
+		   overview = CASE WHEN excluded.overview != '' THEN excluded.overview ELSE overview END,
+		   runtime  = COALESCE(excluded.runtime, runtime),
 		   air_date = CASE WHEN excluded.air_date != '' THEN excluded.air_date ELSE air_date END`,
 		strings.Join(placeholders, ", "),
 	)

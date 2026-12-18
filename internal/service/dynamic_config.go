@@ -142,19 +142,24 @@ func (d *DynamicConfigReloader) Reload(ctx context.Context) error {
 		}
 	}
 
-	// 3. Gemini Client
-	var geminiClient *matching.GeminiClient
-	if geminiKeysRaw != "" {
-		keys := strings.Split(geminiKeysRaw, ",")
-		var cleanKeys []string
-		for _, k := range keys {
-			k = strings.TrimSpace(k)
-			if k != "" {
-				cleanKeys = append(cleanKeys, k)
-			}
+	// 3. AI Provider (Gemini by default, or Ollama / OpenAI-compatible)
+	aiProviderName := strings.TrimSpace(d.Get(repository.SettingKeyAIProvider))
+	aiBaseURL := strings.TrimSpace(d.Get(repository.SettingKeyAIBaseURL))
+	aiAPIKey := strings.TrimSpace(d.Get(repository.SettingKeyAIAPIKey))
+	aiModel := strings.TrimSpace(d.Get(repository.SettingKeyAIModel))
+
+	var aiClient matching.AIProvider
+	switch aiProviderName {
+	case "ollama", "openai_compat":
+		if aiProviderName == "ollama" && aiBaseURL == "" {
+			aiBaseURL = matching.DefaultOllamaBaseURL
 		}
-		if len(cleanKeys) > 0 {
-			geminiClient = matching.NewGeminiClient(cleanKeys)
+		if aiModel != "" {
+			aiClient = matching.NewOpenAICompatClient(aiBaseURL, aiAPIKey, aiModel)
+		}
+	default:
+		if cleanKeys := matching.ParseAPIKeys(geminiKeysRaw); len(cleanKeys) > 0 {
+			aiClient = matching.NewGeminiClientWithModel(cleanKeys, aiModel)
 		}
 	}
 
@@ -165,7 +170,7 @@ func (d *DynamicConfigReloader) Reload(ctx context.Context) error {
 	if d.pipeline != nil {
 		d.pipeline.SetTMDB(tmdbClient)
 		d.pipeline.SetTVDB(tvdbClient)
-		d.pipeline.SetGemini(geminiClient)
+		d.pipeline.SetGemini(aiClient)
 	}
 
 	// 5. Update BackgroundService

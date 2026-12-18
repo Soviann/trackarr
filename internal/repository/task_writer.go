@@ -26,6 +26,9 @@ func NewTaskWriter(tx *sql.Tx) *TaskWriter {
 // task with the same key already exists, any sleeping task is reset to pending
 // so it runs immediately.
 func (w *TaskWriter) Enqueue(ctx context.Context, taskType model.TaskType, payload string, dedupKey *string) (int64, error) {
+	if !model.IsValidTaskType(taskType) {
+		return 0, fmt.Errorf("invalid task type %q", taskType)
+	}
 	if dedupKey != nil {
 		if _, err := w.tx.ExecContext(ctx,
 			`UPDATE task_queue SET status = 'pending', payload = ?, attempts = 0, last_error = NULL, run_at = CURRENT_TIMESTAMP WHERE dedup_key = ? AND status = 'sleeping'`,
@@ -47,6 +50,9 @@ func (w *TaskWriter) Enqueue(ctx context.Context, taskType model.TaskType, paylo
 
 // EnqueueWithDelay adds a task scheduled for a future time.
 func (w *TaskWriter) EnqueueWithDelay(ctx context.Context, taskType model.TaskType, payload string, dedupKey *string, runAt time.Time) (int64, error) {
+	if !model.IsValidTaskType(taskType) {
+		return 0, fmt.Errorf("invalid task type %q", taskType)
+	}
 	res, err := w.tx.ExecContext(ctx,
 		`INSERT OR IGNORE INTO task_queue (task_type, payload, dedup_key, run_at) VALUES (?, ?, ?, ?)`,
 		taskType, payload, dedupKey, runAt,

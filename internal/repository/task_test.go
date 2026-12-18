@@ -246,3 +246,39 @@ func TestTaskWriter_PurgeCompletedTasks(t *testing.T) {
 		assert.Error(t, err, "canceled context must return error")
 	})
 }
+
+func TestTaskWriter_TaskTypeValidation(t *testing.T) {
+	db, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+
+	t.Run("nominal_valid_type", func(t *testing.T) {
+		assert.True(t, model.IsValidTaskType(model.TaskTypeEnrichment))
+		var id int64
+		err := database.WithTx(db, func(tx *sql.Tx) error {
+			var txErr error
+			id, txErr = repository.NewTaskWriter(tx).Enqueue(context.Background(), model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+			return txErr
+		})
+		require.NoError(t, err)
+		assert.Greater(t, id, int64(0))
+	})
+
+	t.Run("boundary_empty_type", func(t *testing.T) {
+		assert.False(t, model.IsValidTaskType(model.TaskType("")))
+		err := database.WithTx(db, func(tx *sql.Tx) error {
+			_, txErr := repository.NewTaskWriter(tx).Enqueue(context.Background(), model.TaskType(""), `{}`, nil)
+			return txErr
+		})
+		assert.Error(t, err)
+	})
+
+	t.Run("error_unknown_type", func(t *testing.T) {
+		assert.False(t, model.IsValidTaskType(model.TaskType("bogus_task")))
+		err := database.WithTx(db, func(tx *sql.Tx) error {
+			_, txErr := repository.NewTaskWriter(tx).EnqueueWithDelay(context.Background(), model.TaskType("bogus_task"), `{}`, nil, time.Now().Add(time.Minute))
+			return txErr
+		})
+		assert.Error(t, err)
+	})
+}

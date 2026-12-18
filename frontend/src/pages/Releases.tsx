@@ -35,6 +35,13 @@ function formatRelativeTime(dateStr: string, t: (k: any, p?: any) => string, loc
 export function Releases(_props: { path?: string }) {
   const { t, locale } = useTranslation()
   const [filterType, setFilterType] = useState<'all' | 'movie' | 'series'>('all')
+  const [searchQuery, setSearchQuery] = useState<string>(() => {
+    if (typeof window === 'undefined') return ''
+    return new URLSearchParams(window.location.search).get('q') ?? ''
+  })
+  const [only4K, setOnly4K] = useState(false)
+  const [onlyMulti, setOnlyMulti] = useState(false)
+  const [hideCam, setHideCam] = useState(true)
   const [yearFilter, setYearFilter] = useState<string>('all')
   const [indexerFilter, setIndexerFilter] = useState<string>('all')
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'not_in_library' | 'plan_to_watch'>('all')
@@ -49,7 +56,14 @@ export function Releases(_props: { path?: string }) {
 
   const invalidateLibrary = useTitleStore(st => st.invalidate)
 
-  const fetchReleases = useCallback(async (forceRefresh = false) => {
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(searchQuery), 250)
+    return () => window.clearTimeout(timer)
+  }, [searchQuery])
+
+  const fetchReleases = useCallback(async (forceRefresh = false, signal?: AbortSignal) => {
     if (forceRefresh || releases.length > 0) {
       setRefreshing(true)
     } else {
@@ -58,20 +72,29 @@ export function Releases(_props: { path?: string }) {
     setError(null)
 
     try {
-      const url = `/releases?type=${filterType}${forceRefresh ? '&refresh=true' : ''}`
-      const data = await apiFetch<ProwlarrRelease[]>(url)
-      setReleases(data ?? [])
+      const q = (forceRefresh ? searchQuery : debouncedQuery).trim()
+      const qParam = q ? `&q=${encodeURIComponent(q)}` : ''
+      const url = `/releases?type=${filterType}${qParam}${forceRefresh ? '&refresh=true' : ''}`
+      const data = await apiFetch<ProwlarrRelease[]>(url, { signal })
+      if (!signal?.aborted) {
+        setReleases(data ?? [])
+      }
     } catch (err) {
+      if (signal?.aborted) return
       setError(err instanceof Error ? err.message : t('releases.errorFetch'))
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (!signal?.aborted) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
-  }, [filterType, releases.length, t])
+  }, [filterType, debouncedQuery, searchQuery, releases.length, t])
 
   useEffect(() => {
-    fetchReleases(false)
-  }, [filterType])
+    const controller = new AbortController()
+    fetchReleases(false, controller.signal)
+    return () => controller.abort()
+  }, [filterType, debouncedQuery])
 
   const availableIndexers = useMemo(() => {
     const names = new Set<string>()
@@ -106,6 +129,15 @@ export function Releases(_props: { path?: string }) {
       if (indexerFilter !== 'all' && rel.indexer !== indexerFilter && String(rel.indexer_id) !== indexerFilter) {
         return false
       }
+      if (hideCam && rel.quality?.is_cam) {
+        return false
+      }
+      if (only4K && rel.quality?.resolution !== '4K') {
+        return false
+      }
+      if (onlyMulti && !(rel.quality?.languages ?? []).some((l) => l === 'MULTI' || l === 'VFF' || l === 'TRUEFRENCH' || l === 'FRENCH')) {
+        return false
+      }
       if (yearFilter === 'all') return true
       if (yearFilter.startsWith('gte_')) {
         const minYear = parseInt(yearFilter.replace('gte_', ''), 10)
@@ -118,7 +150,7 @@ export function Releases(_props: { path?: string }) {
       const targetYear = parseInt(yearFilter, 10)
       return rel.year === targetYear
     })
-  }, [releases, yearFilter, indexerFilter, libraryFilter, addedMap])
+  }, [releases, yearFilter, indexerFilter, libraryFilter, hideCam, only4K, onlyMulti, addedMap])
 
   const addReleaseToLibrary = async (rel: ProwlarrRelease): Promise<Title | null> => {
     if (addingGuid) return null
@@ -228,6 +260,41 @@ export function Releases(_props: { path?: string }) {
           </div>
 
           <div className={s.filterControls}>
+            <div className={s.selectWrap}>
+              <input
+                type="search"
+                value={searchQuery}
+                onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
+                placeholder={t('releases.searchPlaceholder')}
+                className={s.filterSelect}
+                style={{ minWidth: '180px' }}
+              />
+            </div>
+
+            <button
+              type="button"
+              className={clsx(s.filterSelect, only4K && s.filterSelectActive)}
+              onClick={() => setOnly4K((v) => !v)}
+            >
+              {t('releases.filter4K')}
+            </button>
+
+            <button
+              type="button"
+              className={clsx(s.filterSelect, onlyMulti && s.filterSelectActive)}
+              onClick={() => setOnlyMulti((v) => !v)}
+            >
+              {t('releases.filterMulti')}
+            </button>
+
+            <button
+              type="button"
+              className={clsx(s.filterSelect, hideCam && s.filterSelectActive)}
+              onClick={() => setHideCam((v) => !v)}
+            >
+              {t('releases.filterHideCam')}
+            </button>
+
             <div className={s.selectWrap}>
               <select
                 className={clsx(s.filterSelect, libraryFilter !== 'all' && s.filterSelectActive)}
@@ -362,6 +429,18 @@ export function Releases(_props: { path?: string }) {
                     <div className={s.rawRelease} title={rel.title}>
                       {rel.title}
                     </div>
+
+                    {rel.quality && (rel.quality.resolution || rel.quality.source || rel.quality.hdr || rel.quality.is_cam || (rel.quality.languages && rel.quality.languages.length > 0)) && (
+                      <div className={s.metaRow} style={{ gap: '4px', flexWrap: 'wrap' }}>
+                        {rel.quality.is_cam && <span className={s.indexerBadge} style={{ color: '#e5534b' }}>{t('releases.badgeCam')}</span>}
+                        {rel.quality.resolution && <span className={s.indexerBadge}>{rel.quality.resolution}</span>}
+                        {rel.quality.hdr && <span className={s.indexerBadge}>{rel.quality.hdr}</span>}
+                        {rel.quality.source && <span className={s.indexerBadge}>{rel.quality.source}</span>}
+                        {rel.quality.languages?.map((lang) => (
+                          <span key={lang} className={s.indexerBadge}>{lang}</span>
+                        ))}
+                      </div>
+                    )}
 
                     <div className={s.metaRow}>
                       {rel.indexer && <span className={s.indexerBadge}>{rel.indexer}</span>}

@@ -97,7 +97,11 @@ func ResetPassword(args []string) error {
 		if err := w.Set(context.Background(), "admin_password_hash", string(passHash)); err != nil {
 			return err
 		}
-		return w.Set(context.Background(), "admin_recovery_key_hash", string(recKeyHash))
+		if err := w.Set(context.Background(), "admin_recovery_key_hash", string(recKeyHash)); err != nil {
+			return err
+		}
+		_, err := w.BumpTokenVersion(context.Background(), 0)
+		return err
 	}); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}

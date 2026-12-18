@@ -22,6 +22,8 @@ func NewEpisodeRepository(db database.DBTX) *EpisodeRepository {
 type EpisodeUpsert struct {
 	EpisodeNumber int
 	Name          string
+	Overview      string
+	Runtime       *int
 	AirDate       string
 }
 

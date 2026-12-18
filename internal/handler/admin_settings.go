@@ -48,6 +48,11 @@ type SystemSettingsResponse struct {
 	TVDBConfigured          bool   `json:"tvdb_configured"`
 	GeminiAPIKeys           string `json:"gemini_api_keys"`
 	GeminiConfigured        bool   `json:"gemini_configured"`
+	AIProvider              string `json:"ai_provider"`
+	AIBaseURL               string `json:"ai_base_url"`
+	AIAPIKey                string `json:"ai_api_key"`
+	AIModel                 string `json:"ai_model"`
+	AIConfigured            bool   `json:"ai_configured"`
 	AniListClientID         string `json:"anilist_client_id"`
 	AniListClientSecret     string `json:"anilist_client_secret"`
 	AniListConfigured       bool   `json:"anilist_configured"`
@@ -167,6 +172,15 @@ func (h *AdminSettingsHandler) GetSystemSettings(w http.ResponseWriter, r *http.
 		enabledWP = "netflix,prime,disney,apple,max,canal,crunchyroll,paramount,adn"
 	}
 
+	aiProvider := get("ai_provider")
+	if aiProvider == "" {
+		aiProvider = "gemini"
+	}
+	aiConfigured := get("gemini_api_keys") != ""
+	if aiProvider == "ollama" || aiProvider == "openai_compat" {
+		aiConfigured = get("ai_model") != ""
+	}
+
 	resp := SystemSettingsResponse{
 		AppVersion:              version.Version,
 		TMDBAPIKey:              maskSecret(get("tmdb_api_key")),
@@ -175,6 +189,11 @@ func (h *AdminSettingsHandler) GetSystemSettings(w http.ResponseWriter, r *http.
 		TVDBConfigured:          get("tvdb_api_key") != "",
 		GeminiAPIKeys:           maskSecret(get("gemini_api_keys")),
 		GeminiConfigured:        get("gemini_api_keys") != "",
+		AIProvider:              aiProvider,
+		AIBaseURL:               get("ai_base_url"),
+		AIAPIKey:                maskSecret(get("ai_api_key")),
+		AIModel:                 get("ai_model"),
+		AIConfigured:            aiConfigured,
 		AniListClientID:         get("anilist_client_id"),
 		AniListClientSecret:     maskSecret(get("anilist_client_secret")),
 		AniListConfigured:       get("anilist_client_id") != "",
@@ -249,6 +268,10 @@ func (h *AdminSettingsHandler) UpdateSystemSettings(w http.ResponseWriter, r *ht
 		"tmdb_api_key":                              true,
 		"tvdb_api_key":                              true,
 		"gemini_api_keys":                           true,
+		"ai_provider":                               true,
+		"ai_base_url":                               true,
+		"ai_api_key":                                true,
+		"ai_model":                                  true,
 		"anilist_client_id":                         true,
 		"anilist_client_secret":                     true,
 		"jellyfin_webhook_secret":                   true,
@@ -273,6 +296,7 @@ func (h *AdminSettingsHandler) UpdateSystemSettings(w http.ResponseWriter, r *ht
 		"enabled_watch_providers":                   true,
 		"saga_chronological_next_up":                true,
 		"auto_open_imdb_on_rate":                    true,
+		"spoiler_shield":                            true,
 		repository.SettingKeyICalGroupSameDay:       true,
 		repository.SettingKeyNotifPublicURL:         true,
 		repository.SettingKeyNotifNtfyEnabled:       true,
@@ -418,42 +442,60 @@ func (h *AdminSettingsHandler) TestTVDB(w http.ResponseWriter, r *http.Request) 
 }
 
 // TestGemini validates the Gemini API key(s).
+func (h *AdminSettingsHandler) resolveMaskedSetting(raw, key string) string {
+	val := strings.TrimSpace(raw)
+	if (val == "" || strings.HasPrefix(val, "••••")) && h.reloader != nil {
+		return h.reloader.Get(key)
+	}
+	return val
+}
+
+func (h *AdminSettingsHandler) resolveSetting(raw, key string) string {
+	val := strings.TrimSpace(raw)
+	if val == "" && h.reloader != nil {
+		return h.reloader.Get(key)
+	}
+	return val
+}
+
+func (h *AdminSettingsHandler) testGemini(ctx context.Context, rawKeys, modelName string) (int, error, int) {
+	resolved := h.resolveMaskedSetting(rawKeys, "gemini_api_keys")
+	if resolved == "" {
+		return 0, fmt.Errorf("missing"), http.StatusBadRequest
+	}
+	var cleanKeys []string
+	for _, k := range matching.ParseAPIKeys(resolved) {
+		if !strings.HasPrefix(k, "••••") {
+			cleanKeys = append(cleanKeys, k)
+		}
+	}
+	if len(cleanKeys) == 0 {
+		return 0, fmt.Errorf("none_valid"), http.StatusBadRequest
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	_, err := matching.NewGeminiClientWithModel(cleanKeys, modelName).VerifyMatch(probeCtx,
+		matching.PlexInfo{Title: "Inception", Year: 2010, Type: "movie"},
+		matching.MatchCandidate{Title: "Inception", Year: 2010, TMDBID: 27205, IMDBID: "tt1375666"},
+	)
+	return len(cleanKeys), err, http.StatusOK
+}
+
 func (h *AdminSettingsHandler) TestGemini(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
 		APIKeys string `json:"api_keys"`
 	}
 	_ = httputil.ReadJSON(r, &body, 4096)
 
-	raw := strings.TrimSpace(body.APIKeys)
-	if raw == "" || strings.HasPrefix(raw, "••••") {
-		if h.reloader != nil {
-			raw = h.reloader.Get("gemini_api_keys")
+	count, err, status := h.testGemini(r.Context(), body.APIKeys, "")
+	if status == http.StatusBadRequest {
+		if err.Error() == "missing" {
+			return httputil.BadRequest("Clé d'API Gemini manquante")
 		}
-	}
-	if raw == "" {
-		return httputil.BadRequest("Clé d'API Gemini manquante")
-	}
-
-	keys := strings.Split(raw, ",")
-	var cleanKeys []string
-	for _, k := range keys {
-		if t := strings.TrimSpace(k); t != "" && !strings.HasPrefix(t, "••••") {
-			cleanKeys = append(cleanKeys, t)
-		}
-	}
-	if len(cleanKeys) == 0 {
 		return httputil.BadRequest("Aucune clé valide fournie")
 	}
-
-	client := matching.NewGeminiClient(cleanKeys)
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-
-	// Lightweight verification test
-	_, err := client.VerifyMatch(ctx,
-		matching.PlexInfo{Title: "Inception", Year: 2010, Type: "movie"},
-		matching.MatchCandidate{Title: "Inception", Year: 2010, TMDBID: 27205, IMDBID: "tt1375666"},
-	)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":    false,
@@ -464,8 +506,57 @@ func (h *AdminSettingsHandler) TestGemini(w http.ResponseWriter, r *http.Request
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"message": fmt.Sprintf("Clé(s) Gemini validée(s) (%d clé(s) active(s))", len(cleanKeys)),
+		"message": fmt.Sprintf("Clé(s) Gemini validée(s) (%d clé(s) active(s))", count),
 	})
+	return nil
+}
+
+// TestAI validates the configured AI provider (Gemini, Ollama, or OpenAI-compatible).
+func (h *AdminSettingsHandler) TestAI(w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		Provider string `json:"ai_provider"`
+		BaseURL  string `json:"ai_base_url"`
+		APIKey   string `json:"ai_api_key"`
+		Model    string `json:"ai_model"`
+		APIKeys  string `json:"gemini_api_keys"`
+	}
+	_ = httputil.ReadJSON(r, &body, 8192)
+
+	provider := h.resolveSetting(body.Provider, "ai_provider")
+	modelName := h.resolveSetting(body.Model, "ai_model")
+
+	if provider == "" || provider == "gemini" {
+		_, err, status := h.testGemini(r.Context(), body.APIKeys, modelName)
+		if status == http.StatusBadRequest {
+			if err.Error() == "missing" {
+				return httputil.BadRequest("Missing Gemini API key")
+			}
+			return httputil.BadRequest("No valid Gemini API key provided")
+		}
+		if err != nil {
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return nil
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Gemini OK"})
+		return nil
+	}
+
+	baseURL := h.resolveSetting(body.BaseURL, "ai_base_url")
+	if provider == "ollama" && baseURL == "" {
+		baseURL = matching.DefaultOllamaBaseURL
+	}
+	apiKey := h.resolveMaskedSetting(body.APIKey, "ai_api_key")
+	if modelName == "" {
+		return httputil.BadRequest("AI model name is required")
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := matching.NewOpenAICompatClient(baseURL, apiKey, modelName).Ping(ctx); err != nil {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return nil
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "AI connection OK"})
 	return nil
 }
 

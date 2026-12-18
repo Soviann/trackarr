@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"os"
 	"sync"
 	"time"
 
@@ -88,8 +89,11 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	titleSvc := service.NewTitleService(writeDB, titleRepo, taskRepo, pipeline)
 	libSvc := service.NewLibraryService(writeDB, titleRepo, seasonRepo, episodeRepo, eventRepo, settingRepo, pushSvc, backfillSvc, pipeline)
 
+	eventBroker := service.NewEventBroker()
 	playbackHub := service.NewPlaybackHubService()
+	playbackHub.SetEventBroker(eventBroker)
 	playbackHandler := handler.NewPlaybackHandler(playbackHub)
+	eventStreamHandler := handler.NewEventStreamHandler(ctx, eventBroker)
 
 	jellyfinSvc := service.NewJellyfinService(writeDB, pipeline, titleSvc, libSvc, playbackHub)
 	plexSvc := service.NewPlexService(writeDB, pipeline, titleSvc, libSvc, playbackHub)
@@ -190,13 +194,21 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 
 		// Auth (unauthenticated, rate-limited)
 		authRateLimit := mw.RateLimit(ctx, 10, time.Minute)
+		initialTokenVer, _ := settingReadRepo.Get(repository.SettingKeyAuthTokenVersion)
+		tokenVerStore := mw.NewTokenVersionStore(initialTokenVer)
+		webauthnReadRepo := repository.NewWebAuthnRepository(readDB)
+
 		proxyCfg := mw.TrustedProxyConfig{
 			Header:        cfg.TrustedProxyHeader,
 			CIDRs:         cfg.TrustedProxyCIDRs,
 			AllowedEmails: cfg.TrustedProxyAllowedEmails,
+			TokenVersion:  tokenVerStore,
 		}
 		auth := handler.NewAuthHandler(writeDB, settingRepo, cfg.JWTSecret, cfg.GoogleAllowedEmail, cfg.GoogleClientID, cfg.CookieSecure).
 			WithTrustedProxy(cfg.TrustedProxyHeader != "", cfg.TrustedProxyLogoutURL)
+		auth.SetTokenVersionStore(tokenVerStore)
+		auth.SetWebAuthnRepository(webauthnReadRepo)
+		passkeys := handler.NewPasskeyHandler(auth, writeDB, webauthnReadRepo, settingReadRepo, os.Getenv("PUBLIC_URL"))
 		jwtSecret := auth.JWTSecret()
 
 		r.Get("/config", httputil.WrapHandler(auth.PublicConfig))
@@ -204,6 +216,8 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 		r.With(authRateLimit).Post("/auth/login", httputil.WrapHandler(auth.Login))
 		r.With(authRateLimit).Post("/auth/google", httputil.WrapHandler(auth.GoogleCallback))
 		r.With(authRateLimit).Post("/auth/recover", httputil.WrapHandler(auth.Recover))
+		r.With(authRateLimit).Post("/auth/passkey/login/begin", httputil.WrapHandler(passkeys.LoginBegin))
+		r.With(authRateLimit).Post("/auth/passkey/login/finish", httputil.WrapHandler(passkeys.LoginFinish))
 		r.Post("/auth/logout", httputil.WrapHandler(auth.Logout))
 
 		// Media server webhooks (secured by secret token in URL, rate-limited)
@@ -227,11 +241,18 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 		r.Group(func(r chi.Router) {
 			r.Use(mw.JWTAuth(jwtSecret, proxyCfg))
 
+			r.Get("/events", eventStreamHandler.ServeSSE)
+
 			r.Get("/calendar/token", httputil.WrapHandler(calendarHandler.GetToken))
 			r.Post("/calendar/token/regenerate", httputil.WrapHandler(calendarHandler.RegenerateToken))
 
 			r.Post("/auth/change-password", httputil.WrapHandler(auth.ChangePassword))
 			r.Post("/auth/recovery-key/regenerate", httputil.WrapHandler(auth.RegenerateRecoveryKey))
+			r.Post("/auth/sessions/revoke-all", httputil.WrapHandler(auth.RevokeAllSessions))
+			r.Get("/auth/passkeys", httputil.WrapHandler(passkeys.List))
+			r.Post("/auth/passkey/register/begin", httputil.WrapHandler(passkeys.RegisterBegin))
+			r.Post("/auth/passkey/register/finish", httputil.WrapHandler(passkeys.RegisterFinish))
+			r.Delete("/auth/passkeys/{id}", httputil.WrapHandler(passkeys.Delete))
 			r.Get("/admin/auth-settings", httputil.WrapHandler(auth.GetAuthSettings))
 			r.Put("/admin/auth-settings", httputil.WrapHandler(auth.UpdateAuthSettings))
 
@@ -264,6 +285,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Post("/admin/system-settings/test/tmdb", httputil.WrapHandler(adminSettings.TestTMDB))
 			r.Post("/admin/system-settings/test/tvdb", httputil.WrapHandler(adminSettings.TestTVDB))
 			r.Post("/admin/system-settings/test/gemini", httputil.WrapHandler(adminSettings.TestGemini))
+			r.Post("/admin/system-settings/test/ai", httputil.WrapHandler(adminSettings.TestAI))
 			r.Post("/admin/system-settings/test/jellyfin", httputil.WrapHandler(adminSettings.TestJellyfin))
 			r.Post("/admin/system-settings/test/{app}", httputil.WrapHandler(adminSettings.TestArr))
 			r.Post("/admin/jellyfin/sync-ratings", httputil.WrapHandler(adminSettings.SyncJellyfinRatings))
@@ -281,6 +303,11 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Get("/admin/export/csv", httputil.WrapHandler(admin.ExportCSV))
 			r.Get("/admin/export/trakt", httputil.WrapHandler(admin.ExportTrakt))
 			r.Post("/admin/import", httputil.WrapHandler(admin.ImportBackup))
+			r.Get("/admin/backups", httputil.WrapHandler(admin.ListAutomatedBackups))
+			r.Post("/admin/backups/run", httputil.WrapHandler(admin.RunAutomatedBackup))
+			r.Get("/admin/backups/{filename}", httputil.WrapHandler(admin.DownloadAutomatedBackup))
+			r.Delete("/admin/backups/{filename}", httputil.WrapHandler(admin.DeleteAutomatedBackup))
+			r.Post("/admin/backups/{filename}/restore", httputil.WrapHandler(admin.RestoreAutomatedBackup))
 			r.Get("/admin/season-audit", httputil.WrapHandler(seasonAudit.List))
 			r.Post("/admin/season-audit/accept", httputil.WrapHandler(seasonAudit.Accept))
 			r.Post("/admin/season-audit/dismiss", httputil.WrapHandler(seasonAudit.Dismiss))

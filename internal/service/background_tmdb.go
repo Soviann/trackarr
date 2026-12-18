@@ -59,6 +59,9 @@ func (s *BackgroundService) refreshMovieFromTMDB(ctx context.Context, title *rep
 	if oc := matching.ExtractOriginCountry(details.OriginCountry); oc != nil {
 		metaUpdate.OriginCountry = oc
 	}
+	if tk := matching.SelectBestYouTubeTrailer(details.Videos, s.metadataLang()); tk != nil {
+		metaUpdate.TrailerKey = tk
+	}
 	logTitleUpdate(title.ID, "movie metadata", s.updateTitle(ctx, title.ID, metaUpdate))
 
 	var tmdbNames map[string]string
@@ -143,6 +146,9 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 	}
 	watchProviders := matching.ExtractFlatrateProvidersFR(details.WatchProviders)
 	metaUpdate.WatchProviders = &watchProviders
+	if tk := matching.SelectBestYouTubeTrailer(details.Videos, s.metadataLang()); tk != nil {
+		metaUpdate.TrailerKey = tk
+	}
 	if runtime != nil {
 		metaUpdate.Runtime = runtime
 	}
@@ -281,6 +287,8 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 							entries[i] = repository.EpisodeUpsert{
 								EpisodeNumber: i + 1,
 								Name:          ep.Name,
+								Overview:      ep.Overview,
+								Runtime:       ep.Runtime,
 								AirDate:       ep.AirDate,
 							}
 						}
@@ -314,6 +322,8 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 				entries[i] = repository.EpisodeUpsert{
 					EpisodeNumber: ep.EpisodeNumber,
 					Name:          ep.Name,
+					Overview:      ep.Overview,
+					Runtime:       ep.Runtime,
 					AirDate:       ep.AirDate,
 				}
 			}

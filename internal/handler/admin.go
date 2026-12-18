@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/notifications"
+	"github.com/go-chi/chi/v5"
 )
 
 const deleteTasksBatchMaxIDs = 1000
@@ -34,6 +36,7 @@ type AdminHandler struct {
 	notifDispatcher *notifications.Dispatcher
 	shutdownWG      *sync.WaitGroup // optional — joined on shutdown so RefreshAll goroutine can finish
 	dataDir         string
+	backupRunMu     sync.Mutex
 	readCache       *cache.Cache
 	scheduler       *service.Scheduler
 	clientErrors    *ClientErrorHandler
@@ -456,6 +459,139 @@ func (h *AdminHandler) ImportBackup(w http.ResponseWriter, r *http.Request) erro
 		return httputil.BadRequest("Import failed: " + err.Error())
 	}
 
+	httputil.WriteJSON(w, http.StatusOK, res)
+	return nil
+}
+
+func (h *AdminHandler) automatedBackupDir() (string, error) {
+	if h.dataDir == "" {
+		return "", fmt.Errorf("data directory not configured")
+	}
+	return filepath.Join(h.dataDir, "backups"), nil
+}
+
+func (h *AdminHandler) requireAutomatedBackupDir(op string) (string, error) {
+	if h.backupSvc == nil {
+		return "", httputil.InternalError(op, fmt.Errorf("backup service not configured"))
+	}
+	dir, err := h.automatedBackupDir()
+	if err != nil {
+		return "", httputil.InternalError(op, err)
+	}
+	return dir, nil
+}
+
+// ListAutomatedBackups returns the automated backup archives stored on disk.
+func (h *AdminHandler) ListAutomatedBackups(w http.ResponseWriter, r *http.Request) error {
+	dir, err := h.requireAutomatedBackupDir("list automated backups")
+	if err != nil {
+		return err
+	}
+	items, err := h.backupSvc.ListAutomatedBackups(dir)
+	if err != nil {
+		return httputil.InternalError("list automated backups", err)
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"backups": items,
+	})
+	return nil
+}
+
+// RunAutomatedBackup triggers an immediate automated backup snapshot (.db.gz + .json.gz).
+func (h *AdminHandler) RunAutomatedBackup(w http.ResponseWriter, r *http.Request) error {
+	dir, err := h.requireAutomatedBackupDir("run automated backup")
+	if err != nil {
+		return err
+	}
+	if !h.backupRunMu.TryLock() {
+		return httputil.NewAPIError(http.StatusConflict, "A backup is already running")
+	}
+	defer h.backupRunMu.Unlock()
+
+	if err := h.backupSvc.WriteAutomatedBackups(r.Context(), dir, 7); err != nil {
+		return httputil.InternalError("run automated backup", err)
+	}
+	items, err := h.backupSvc.ListAutomatedBackups(dir)
+	if err != nil {
+		return httputil.InternalError("list automated backups after run", err)
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"backups": items,
+	})
+	return nil
+}
+
+// DownloadAutomatedBackup streams a validated automated backup archive to the client.
+func (h *AdminHandler) DownloadAutomatedBackup(w http.ResponseWriter, r *http.Request) error {
+	dir, err := h.automatedBackupDir()
+	if err != nil {
+		return httputil.InternalError("download automated backup", err)
+	}
+	filename := chi.URLParam(r, "filename")
+	path, err := service.ResolveAutomatedBackupPath(dir, filename)
+	if err != nil {
+		return httputil.BadRequest(err.Error())
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return httputil.NotFound("Backup archive not found")
+		}
+		return httputil.InternalError("open automated backup", err)
+	}
+	defer f.Close()
+
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+	return nil
+}
+
+// DeleteAutomatedBackup deletes a validated automated backup archive from disk.
+func (h *AdminHandler) DeleteAutomatedBackup(w http.ResponseWriter, r *http.Request) error {
+	dir, err := h.requireAutomatedBackupDir("delete automated backup")
+	if err != nil {
+		return err
+	}
+	filename := chi.URLParam(r, "filename")
+	if err := h.backupSvc.DeleteAutomatedBackup(dir, filename); err != nil {
+		if os.IsNotExist(err) {
+			return httputil.NotFound("Backup archive not found")
+		}
+		return httputil.BadRequest(err.Error())
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	return nil
+}
+
+// RestoreAutomatedBackup previews (dry_run) or restores an automated .json.gz backup archive.
+func (h *AdminHandler) RestoreAutomatedBackup(w http.ResponseWriter, r *http.Request) error {
+	dir, err := h.requireAutomatedBackupDir("restore automated backup")
+	if err != nil {
+		return err
+	}
+	filename := chi.URLParam(r, "filename")
+
+	var body struct {
+		DryRun *bool `json:"dry_run"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	dryRun := true
+	if body.DryRun != nil {
+		dryRun = *body.DryRun
+	}
+
+	res, err := h.backupSvc.RestoreAutomatedJSONBackup(dir, filename, dryRun)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return httputil.NotFound("Backup archive not found")
+		}
+		return httputil.BadRequest("Restore failed: " + err.Error())
+	}
 	httputil.WriteJSON(w, http.StatusOK, res)
 	return nil
 }

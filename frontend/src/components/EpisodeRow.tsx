@@ -8,13 +8,16 @@ import s from './EpisodeRow.module.css'
 interface EpisodeRowProps {
   episode: Episode
   onToggle: (episodeId: number) => void | Promise<void>
+  spoilerShield?: boolean
 }
 
 const SWIPE_THRESHOLD = 64
 
-export function EpisodeRow({ episode, onToggle }: EpisodeRowProps) {
+export function EpisodeRow({ episode, onToggle, spoilerShield = false }: EpisodeRowProps) {
   const { t } = useTranslation()
   const [toggling, setToggling] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [revealed, setRevealed] = useState(false)
   const [offset, setOffset] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
   const [thresholdPassed, setThresholdPassed] = useState(false)
@@ -24,6 +27,7 @@ export function EpisodeRow({ episode, onToggle }: EpisodeRowProps) {
   const startYRef = useRef(0)
   const directionLockedRef = useRef<'horizontal' | 'vertical' | null>(null)
   const hapticFiredRef = useRef(false)
+  const isSpoilerHidden = Boolean(spoilerShield && !episode.watched && !revealed)
 
   const handleToggle = async (e?: Event) => {
     e?.stopPropagation()
@@ -157,10 +161,33 @@ export function EpisodeRow({ episode, onToggle }: EpisodeRowProps) {
         )}
         style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
       >
-        <div className={s.info}>
+        <div
+          className={s.info}
+          onClick={() => {
+            if (isSpoilerHidden) {
+              setRevealed(true)
+              return
+            }
+            if (episode.overview || episode.runtime) {
+              setExpanded(v => !v)
+            }
+          }}
+          style={{ cursor: (episode.overview || episode.runtime || isSpoilerHidden) ? 'pointer' : undefined }}
+        >
           <span className={s.episodeNumber}>E{episode.episode}</span>
           {episode.name && (
-            <span className={s.episodeName}>— {episode.name}</span>
+            <span
+              className={clsx(
+                s.episodeName,
+                isSpoilerHidden && s.spoilerBlur
+              )}
+              title={isSpoilerHidden ? t('details.spoilerHiddenTitle') : undefined}
+            >
+              — {episode.name}
+            </span>
+          )}
+          {episode.runtime != null && episode.runtime > 0 && (
+            <span className={s.runtimePill}>{t('details.episodeDurationMin', { min: episode.runtime })}</span>
           )}
           {episode.air_date && (
             <span className={s.airDate}>{episode.air_date}</span>
@@ -193,6 +220,9 @@ export function EpisodeRow({ episode, onToggle }: EpisodeRowProps) {
           )}
         </button>
       </div>
+      {expanded && episode.overview && !isSpoilerHidden && (
+        <div className={s.overviewPanel}>{episode.overview}</div>
+      )}
     </div>
   )
 }

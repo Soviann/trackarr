@@ -143,6 +143,7 @@ type TitleUpdate struct {
 	ClearDownloadedAt       bool
 	SetDownloadedAt         bool
 	WatchProviders          *string // JSON array of model.WatchProvider; "[]" clears
+	TrailerKey              *string
 	OriginCountry           *string // ISO-3166-1 alpha-2; sets titles.origin_country
 	PersonalNotes           *string
 	ClearPersonalNotes      bool
@@ -164,7 +165,7 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 		       t.my_rating, t.status, t.series_status, t.match_status, t.original_title, t.match_source, t.overview, t.runtime,
 		       t.total_watch_minutes, t.tmdb_rating, t.credits, t.watch_providers, t.anilist_rating, t.release_date, t.next_air_date,
 		       t.next_air_episode, t.first_watched_at, t.last_watched_at, t.last_refreshed_at, t.credits_refreshed_at, t.accent_hex, t.simkl_id, t.simkl_slug,
-		       t.radarr_id, t.sonarr_id, t.arr_ignored, t.sonarr_deleted_at, t.downloaded_at, t.personal_notes, t.created_at, t.updated_at,
+		       t.radarr_id, t.sonarr_id, t.arr_ignored, t.sonarr_deleted_at, t.downloaded_at, t.personal_notes, t.trailer_key, t.created_at, t.updated_at,
 		       (CASE WHEN ` + caughtUpCond + ` THEN 1 ELSE 0 END) AS caught_up
 		FROM titles t
 		WHERE t.id = ?`
@@ -172,7 +173,7 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 		Scan(&title.ID, &title.Type, &title.IsAnime, &title.Year, &title.CoverURL, &title.IMDBID, &title.AniListID, &title.TMDBID, &title.TVDBID,
 			&title.ExternalSourceID, &title.MyRating, &title.Status, &title.SeriesStatus, &title.MatchStatus, &title.OriginalTitle, &title.MatchSource,
 			&title.Overview, &title.Runtime, &title.TotalWatchMinutes, &title.TMDBRating, &title.Credits, &watchProvidersRaw, &title.AniListRating,
-			&title.ReleaseDate, &title.NextAirDate, &title.NextAirEpisode, &firstWatchedAtStr, &lastWatchedAtStr, &lastRefreshedAtStr, &creditsRefreshedAtStr, &title.AccentHex, &title.SimklID, &title.SimklSlug, &title.RadarrID, &title.SonarrID, &title.ArrIgnored, &sonarrDeletedAtStr, &downloadedAtStr, &title.PersonalNotes, &createdAtStr, &updatedAtStr, &title.CaughtUp)
+			&title.ReleaseDate, &title.NextAirDate, &title.NextAirEpisode, &firstWatchedAtStr, &lastWatchedAtStr, &lastRefreshedAtStr, &creditsRefreshedAtStr, &title.AccentHex, &title.SimklID, &title.SimklSlug, &title.RadarrID, &title.SonarrID, &title.ArrIgnored, &sonarrDeletedAtStr, &downloadedAtStr, &title.PersonalNotes, &title.TrailerKey, &createdAtStr, &updatedAtStr, &title.CaughtUp)
 	if err != nil {
 		return nil, fmt.Errorf("get title: %w", err)
 	}
@@ -307,7 +308,7 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 
 	// Load all episodes in one query (seasons cursor is closed above; safe with MaxOpenConns=1)
 	epRows, err := r.db.Query(`
-		SELECT e.id, e.season_id, e.episode, e.name, e.air_date, e.watched, e.first_watched_at, e.last_watched_at, CAST(e.downloaded_at AS TEXT), e.external_source_id
+		SELECT e.id, e.season_id, e.episode, e.name, e.overview, e.runtime, e.air_date, e.watched, e.first_watched_at, e.last_watched_at, CAST(e.downloaded_at AS TEXT), e.external_source_id
 		FROM episodes e
 		JOIN seasons s ON e.season_id = s.id
 		WHERE s.title_id = ?
@@ -319,7 +320,7 @@ func (r *TitleRepository) GetByID(id int64) (*model.Title, error) {
 	for epRows.Next() {
 		var e model.Episode
 		var downloadedAtStr *string
-		if err := epRows.Scan(&e.ID, &e.SeasonID, &e.Episode, &e.Name, &e.AirDate, &e.Watched, &e.FirstWatchedAt, &e.LastWatchedAt, &downloadedAtStr, &e.ExternalSourceID); err != nil {
+		if err := epRows.Scan(&e.ID, &e.SeasonID, &e.Episode, &e.Name, &e.Overview, &e.Runtime, &e.AirDate, &e.Watched, &e.FirstWatchedAt, &e.LastWatchedAt, &downloadedAtStr, &e.ExternalSourceID); err != nil {
 			epRows.Close()
 			return nil, fmt.Errorf("scan episode: %w", err)
 		}

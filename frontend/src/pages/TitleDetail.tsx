@@ -103,7 +103,7 @@ function getCrewRoleMeta(role: string): { filter: PersonRole; labelKey: Translat
 
 export function TitleDetail({ id }: { id?: string; path?: string }) {
   const { data: title, loading, error, mutate, setData } = useApi<Title>(id ? `/titles/${id}` : null)
-  const { data: settings } = useApi<Settings>('/settings')
+  const { data: settings, setData: setSettings } = useApi<Settings>('/settings')
   const autoOpenImdb = settings?.auto_open_imdb_on_rate === true
   useScrollRestoration(`title-${id ?? ''}`, !loading && title !== null)
   const [activeSeason, setActiveSeason] = useState<number | null>(null)
@@ -128,6 +128,9 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const [shareCopied, setShareCopied] = useState(false)
   const [shareLoading, setShareLoading] = useState(false)
   const [showShareSheet, setShowShareSheet] = useState(false)
+  const [showTrailer, setShowTrailer] = useState(false)
+  const [trailerIframeLoaded, setTrailerIframeLoaded] = useState(false)
+  const spoilerShield = settings?.spoiler_shield === true
   const { showUndo } = useUndo()
   const invalidate = useTitleStore((st) => st.invalidate)
 
@@ -920,6 +923,27 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                     {t('details.rewatchAction')}
                   </button>
                 )}
+                {title.trailer_key && (
+                  <button
+                    type="button"
+                    className={s.rewatchBtn}
+                    onClick={() => {
+                      setTrailerIframeLoaded(false)
+                      setShowTrailer(true)
+                    }}
+                  >
+                    ▶ {t('details.trailerBtn')}
+                  </button>
+                )}
+                {title.status === 'plan_to_watch' && !title.downloaded_at && settings?.prowlarr_configured && (
+                  <button
+                    type="button"
+                    className={s.rewatchBtn}
+                    onClick={() => route(`${routeTo.releases()}?q=${encodeURIComponent(name)}`)}
+                  >
+                    🔍 {t('details.checkProwlarrBtn')}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1112,6 +1136,22 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                     {t('details.bentoEpisodesHeader')} {current ? `— S${current.season_number}` : ''}
                   </span>
                   <div className={s.bentoEpisodesHeaderRight}>
+                    <button
+                      type="button"
+                      className={s.rewatchBtn}
+                      title={spoilerShield ? t('details.spoilerShieldOn') : t('details.spoilerShieldOff')}
+                      aria-pressed={spoilerShield}
+                      onClick={() => {
+                        const next = !spoilerShield
+                        setSettings((prev) => (prev ? { ...prev, spoiler_shield: next } : prev))
+                        void apiFetch('/admin/system-settings', {
+                          method: 'PUT',
+                          body: JSON.stringify({ spoiler_shield: next ? 'true' : 'false' }),
+                        }).catch(() => { /* best effort */ })
+                      }}
+                    >
+                      {spoilerShield ? '🙈' : '👁️'}
+                    </button>
                     <span className={s.bentoShortcutsBadge} title={t('details.bentoShortcutsHint')}>
                       {t('details.bentoShortcutsHint')}
                     </span>
@@ -1145,7 +1185,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
                     {[...(current.episodes ?? [])]
                       .sort((a, b) => a.episode - b.episode)
                       .map((ep) => (
-                        <EpisodeRow key={ep.id} episode={ep} onToggle={handleEpisodeToggle} />
+                        <EpisodeRow key={ep.id} episode={ep} onToggle={handleEpisodeToggle} spoilerShield={spoilerShield} />
                       ))}
 
                     {/* Side stories for the active season */}
@@ -1431,6 +1471,49 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         seasonID={rematchSeasonID ?? undefined}
         onDone={() => { setRematchSeasonID(null); mutate() }}
       />
+
+      {title.trailer_key && (
+        <BottomSheet
+          open={showTrailer}
+          onClose={() => {
+            setShowTrailer(false)
+            setTrailerIframeLoaded(false)
+          }}
+          ariaLabel={t('details.trailerModalTitle')}
+        >
+          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ fontWeight: 700, fontSize: '16px' }}>{t('details.trailerModalTitle')} — {name}</div>
+            {trailerIframeLoaded ? (
+              <div style={{ position: 'relative', paddingBottom: '56.25%', height: 0, overflow: 'hidden', borderRadius: '10px', background: '#000' }}>
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(title.trailer_key)}?autoplay=1`}
+                  title={t('details.trailerModalTitle')}
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                  style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 0 }}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={s.rewatchBtn}
+                style={{ padding: '32px 16px', width: '100%', justifyContent: 'center', fontSize: '14px' }}
+                onClick={() => setTrailerIframeLoaded(true)}
+              >
+                ▶ {t('details.trailerLoadBtn')}
+              </button>
+            )}
+            <a
+              href={`https://www.youtube.com/watch?v=${encodeURIComponent(title.trailer_key)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ fontSize: '12px', color: 'var(--accent)', textAlign: 'center', textDecoration: 'none' }}
+            >
+              {t('details.trailerOpenYouTube')} ↗
+            </a>
+          </div>
+        </BottomSheet>
+      )}
     </div>
     </PullToRefresh>
   )

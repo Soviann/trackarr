@@ -7,6 +7,8 @@ type Episode struct {
 	SeasonID         int64      `json:"season_id"`
 	Episode          int        `json:"episode"`
 	Name             *string    `json:"name"`
+	Overview         *string    `json:"overview,omitempty"`
+	Runtime          *int       `json:"runtime,omitempty"`
 	AirDate          *string    `json:"air_date"`
 	Watched          bool       `json:"watched"`
 	FirstWatchedAt   *time.Time `json:"first_watched_at"`

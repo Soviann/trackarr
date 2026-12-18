@@ -14,7 +14,21 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 )
 
-const geminiAPIURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent"
+const (
+	defaultGeminiModel = "gemini-3.6-flash"
+	geminiAPIURLFmt    = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+)
+
+// ParseAPIKeys splits a comma-separated key list, trimming whitespace and dropping empty entries.
+func ParseAPIKeys(raw string) []string {
+	var keys []string
+	for _, k := range strings.Split(raw, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
 
 type GeminiClient struct {
 	apiKeys    []string
@@ -24,12 +38,20 @@ type GeminiClient struct {
 }
 
 func NewGeminiClient(apiKeys []string) *GeminiClient {
+	return NewGeminiClientWithModel(apiKeys, "")
+}
+
+func NewGeminiClientWithModel(apiKeys []string, modelName string) *GeminiClient {
+	m := strings.TrimSpace(modelName)
+	if m == "" {
+		m = defaultGeminiModel
+	}
 	c := &GeminiClient{
 		apiKeys: apiKeys,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
-		apiURL: geminiAPIURL,
+		apiURL: fmt.Sprintf(geminiAPIURLFmt, m),
 	}
 	// Start at len-1 so the first Add(1) in generate() yields index 0.
 	if len(apiKeys) > 0 {
@@ -92,56 +114,7 @@ func (c *GeminiClient) VerifyMatch(ctx context.Context, source PlexInfo, candida
 	if c == nil {
 		return nil, nil
 	}
-
-	var episodeSection string
-	if len(hints) > 0 {
-		h := hints[0]
-		if h.EpisodeName != "" || h.SeasonNumber > 0 || h.EpisodeNumber > 0 || h.EpisodeIMDBID != "" {
-			var sb strings.Builder
-			sb.WriteString("\nEpisode clues (from scrobble):\n")
-			if h.EpisodeName != "" {
-				fmt.Fprintf(&sb, "- Episode Name: %q\n", h.EpisodeName)
-			}
-			if h.SeasonNumber > 0 || h.EpisodeNumber > 0 {
-				fmt.Fprintf(&sb, "- Season: %d, Episode: %d\n", h.SeasonNumber, h.EpisodeNumber)
-			}
-			if h.EpisodeIMDBID != "" {
-				fmt.Fprintf(&sb, "- Episode IMDb ID: %s\n", h.EpisodeIMDBID)
-			}
-			sb.WriteString("Use these episode clues to confirm if this specific episode belongs to the candidate's catalog.\n")
-			episodeSection = sb.String()
-		}
-	}
-
-	prompt := fmt.Sprintf(`You are a media matching verification system. Determine if the candidate match is correct for the source title.
-
-Source (from Plex):
-- Title: %q
-- Year: %d
-- Type: %s
-%s
-Candidate match:
-- Title: %q
-- Year: %d
-- TMDB ID: %d
-- IMDB ID: %s
-
-Respond with ONLY a JSON object (no markdown, no explanation outside JSON):
-{"confirmed": true/false, "confidence": "high"/"medium"/"low", "reason": "brief explanation"}`,
-		source.Title, source.Year, source.Type,
-		episodeSection,
-		candidate.Title, candidate.Year, candidate.TMDBID, candidate.IMDBID)
-
-	body, err := c.generate(ctx, prompt)
-	if err != nil {
-		return nil, fmt.Errorf("verify match: %w", err)
-	}
-
-	var result MatchVerification
-	if err := parseJSONFromResponse(body, &result); err != nil {
-		return nil, fmt.Errorf("parse verify response: %w", err)
-	}
-	return &result, nil
+	return aiVerifyMatch(ctx, c.generate, source, candidate, hints...)
 }
 
 // DisambiguateCandidates asks Gemini to select the best match among multiple candidate search results.
@@ -149,61 +122,7 @@ func (c *GeminiClient) DisambiguateCandidates(ctx context.Context, source PlexIn
 	if c == nil || len(candidates) == 0 {
 		return nil, nil
 	}
-
-	var sb strings.Builder
-	sb.WriteString("You are a media matching disambiguation system. Determine which candidate from TMDB is the exact correct match for the source title.\n\n")
-	sb.WriteString("Source title:\n")
-	fmt.Fprintf(&sb, "- Title: %q\n", source.Title)
-	if source.Year > 0 {
-		fmt.Fprintf(&sb, "- Year: %d\n", source.Year)
-	}
-	if source.Type != "" {
-		fmt.Fprintf(&sb, "- Type: %s\n", source.Type)
-	}
-
-	if hints.EpisodeName != "" || hints.SeasonNumber > 0 || hints.EpisodeNumber > 0 || hints.EpisodeIMDBID != "" {
-		sb.WriteString("\nEpisode clues (from scrobble):\n")
-		if hints.EpisodeName != "" {
-			fmt.Fprintf(&sb, "- Episode Title: %q\n", hints.EpisodeName)
-		}
-		if hints.SeasonNumber > 0 || hints.EpisodeNumber > 0 {
-			fmt.Fprintf(&sb, "- Season: %d, Episode: %d\n", hints.SeasonNumber, hints.EpisodeNumber)
-		}
-		if hints.EpisodeIMDBID != "" {
-			fmt.Fprintf(&sb, "- Episode IMDb ID: %s\n", hints.EpisodeIMDBID)
-		}
-		sb.WriteString("Use these episode clues to determine which candidate series this specific episode belongs to (e.g. check which candidate series has this episode name, episode number, or episode IMDb ID in its catalog).\n")
-	}
-
-	sb.WriteString("\nCandidate matches:\n")
-	for i, cand := range candidates {
-		fmt.Fprintf(&sb, "Candidate %d:\n", i+1)
-		fmt.Fprintf(&sb, "- TMDB ID: %d\n", cand.TMDBID)
-		fmt.Fprintf(&sb, "- Title: %q\n", cand.Title)
-		fmt.Fprintf(&sb, "- Year: %d\n", cand.Year)
-		if cand.Overview != "" {
-			fmt.Fprintf(&sb, "- Overview: %s\n", cand.Overview)
-		}
-	}
-
-	sb.WriteString(`
-Respond with ONLY a JSON object (no markdown, no explanation outside JSON):
-{
-  "matched_tmdb_id": <tmdb_id integer of best candidate, or 0 if none match>,
-  "confidence": "high"/"medium"/"low"/"none",
-  "reason": "brief explanation"
-}`)
-
-	body, err := c.generate(ctx, sb.String())
-	if err != nil {
-		return nil, fmt.Errorf("disambiguate candidates: %w", err)
-	}
-
-	var result DisambiguationResult
-	if err := parseJSONFromResponse(body, &result); err != nil {
-		return nil, fmt.Errorf("parse disambiguation response: %w", err)
-	}
-	return &result, nil
+	return aiDisambiguateCandidates(ctx, c.generate, source, candidates, hints)
 }
 
 // FuzzyResolve asks Gemini to identify a title from partial/ambiguous info.
@@ -211,27 +130,7 @@ func (c *GeminiClient) FuzzyResolve(ctx context.Context, source PlexInfo) (*Fuzz
 	if c == nil {
 		return nil, nil
 	}
-	prompt := fmt.Sprintf(`You are a media identification system. Given the following partial information, identify the most likely title.
-
-Source (from Plex):
-- Title: %q
-- Year: %d
-- Type: %s
-
-Respond with ONLY a JSON object (no markdown, no explanation outside JSON):
-{"candidate_title": "official title", "candidate_year": year, "confidence": "high"/"medium"/"low", "reason": "brief explanation"}`,
-		source.Title, source.Year, source.Type)
-
-	body, err := c.generate(ctx, prompt)
-	if err != nil {
-		return nil, fmt.Errorf("fuzzy resolve: %w", err)
-	}
-
-	var result FuzzyResolution
-	if err := parseJSONFromResponse(body, &result); err != nil {
-		return nil, fmt.Errorf("parse fuzzy response: %w", err)
-	}
-	return &result, nil
+	return aiFuzzyResolve(ctx, c.generate, source)
 }
 
 type geminiRequest struct {
@@ -339,49 +238,7 @@ func (c *GeminiClient) IdentifyAnimeSeason(ctx context.Context, title string, ye
 	if c == nil {
 		return nil, nil
 	}
-	prompt := fmt.Sprintf(`You are an anime metadata expert. Identify if the following title is a specific season of a parent series.
-Many anime sequels have distinct names instead of "Season 2".
-
-Input:
-- Title: %q
-- Year: %d
-
-Respond with ONLY a JSON object:
-{
-  "is_season": true/false,
-  "parent_series_name": "The main series name (e.g. 'Solo Leveling')",
-  "season_number": 1, 2, 3, etc,
-  "confidence": "high"/"medium"/"low",
-  "reason": "brief explanation"
-}`, title, year)
-
-	body, err := c.generate(ctx, prompt)
-	if err != nil {
-		return nil, fmt.Errorf("identify anime season: %w", err)
-	}
-
-	var result AnimeSeasonIdentification
-	if err := parseJSONFromResponse(body, &result); err != nil {
-		return nil, fmt.Errorf("parse identification response: %w", err)
-	}
-	return &result, nil
-}
-
-// parseJSONFromResponse extracts JSON from a Gemini response that may contain markdown fences.
-func parseJSONFromResponse(text string, dest any) error {
-	// Strip markdown code fences if present
-	cleaned := text
-	if idx := strings.Index(cleaned, "```json"); idx != -1 {
-		cleaned = cleaned[idx+7:]
-	} else if idx := strings.Index(cleaned, "```"); idx != -1 {
-		cleaned = cleaned[idx+3:]
-	}
-	if idx := strings.LastIndex(cleaned, "```"); idx != -1 {
-		cleaned = cleaned[:idx]
-	}
-	cleaned = strings.TrimSpace(cleaned)
-
-	return json.Unmarshal([]byte(cleaned), dest)
+	return aiIdentifyAnimeSeason(ctx, c.generate, title, year)
 }
 
 // GenerateWrappedStory generates an AI-powered personality, annual summary, witty quote, and tailored fun facts.
@@ -389,51 +246,7 @@ func (c *GeminiClient) GenerateWrappedStory(ctx context.Context, stats *model.Wr
 	if c == nil || len(c.apiKeys) == 0 || stats == nil {
 		return FallbackWrappedPersona(stats), nil
 	}
-
-	statsJSON, err := json.Marshal(stats)
-	if err != nil {
-		return FallbackWrappedPersona(stats), nil
-	}
-
-	prompt := fmt.Sprintf(`You are Trackarr Wrapped's creative narrator and pop-culture commentator.
-Given the following raw annual viewing statistics for the user in year %d:
-%s
-
-Generate an engaging, witty, perceptive, and concise annual retrospective in JSON format.
-CRITICAL CONSTRAINT: Keep all texts short and punchy so that the entire persona fits cleanly on a single mobile screen without scrolling.
-
-Requirements:
-1. "title": A catchy, evocative viewing archetype title (max 4-5 words, e.g. "The Nocturnal Crime Sleuth", "The Weekend Marathoner").
-2. "badges": An array of exactly 2-3 short badge labels (1-2 words each, e.g. ["Night Owl", "Binge Legend"]).
-3. "quote": Exactly 1 short, witty, memorable one-liner quote (max 15 words).
-4. "summary": Exactly 1 concise sentence celebrating their year in media (max 25 words).
-5. "fun_facts": An array of exactly 2 short, crisp bullet points highlighting surprising numbers from their raw stats (each max 12-15 words).
-
-Respond with ONLY a valid JSON object:
-{
-  "title": "string",
-  "badges": ["badge 1", "badge 2"],
-  "quote": "string",
-  "summary": "string",
-  "fun_facts": ["fact 1", "fact 2"]
-}`, stats.Year, string(statsJSON))
-
-	body, err := c.generate(ctx, prompt)
-	if err != nil {
-		return FallbackWrappedPersona(stats), nil
-	}
-
-	var result model.WrappedAIPersona
-	if err := parseJSONFromResponse(body, &result); err != nil || result.Title == "" {
-		return FallbackWrappedPersona(stats), nil
-	}
-
-	if len(result.FunFacts) == 0 {
-		fallback := FallbackWrappedPersona(stats)
-		result.FunFacts = fallback.FunFacts
-	}
-
-	return &result, nil
+	return aiGenerateWrappedStory(ctx, c.generate, stats)
 }
 
 // FallbackWrappedPersona generates deterministic personas and insights when AI is unavailable.

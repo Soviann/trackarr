@@ -148,6 +148,11 @@
 | GET | `/covers/{filename}` | `covers.Serve` | Legacy top-level cover route without `/api` prefix |
 | GET | `/api/titles` | `titles.List` | Paginated library list with filters (including `person` and `role`) and search |
 | GET | `/api/playback/active` | `playbackHandler.GetActivePlayback` | Active playback session (204 No Content if idle, 200 OK with session payload) |
+| GET | `/api/events` | `eventStreamHandler.ServeSSE` | Real-time Server-Sent Events stream (`playback.changed`, `title.mutated`, `refresh.progress`, `counts.changed`) |
+| POST | `/api/auth/sessions/revoke-all` | `auth.RevokeAllSessions` | Increment `token_version` to revoke all active JWT cookies (blocked if proxy auth active) |
+| GET/POST/DELETE | `/api/auth/passkeys*` | `passkeys.*` | WebAuthn Passkey registration, login, listing & removal (blocked if proxy auth active) |
+| GET/POST/DELETE | `/api/admin/backups*` | `admin.*AutomatedBackup*` | List, run, download, delete & dry-run restore automated daily backups |
+| POST | `/api/admin/system-settings/test/ai` | `adminSettings.TestAI` | Test configured AI provider (Gemini, Ollama local, OpenAI-compatible) |
 | POST | `/api/titles` | `titles.Create` | Manually create a new title (supports optional `resolve_external_ids` for synchronous TMDB TV `tvdb_id`/`imdb_id` resolution and dedup backfill) |
 | POST | `/api/titles/batch` | `titles.BatchCreate` | Bulk ingest titles (up to 100) with local regex URL parsing, deduplication, and task prioritization |
 | GET | `/api/titles/review-count` | `titles.ReviewCount` | Badge count for review/unconfirmed titles |

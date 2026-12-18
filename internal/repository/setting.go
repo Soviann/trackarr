@@ -15,6 +15,7 @@ const (
 	SettingKeyAdminPasswordHash       = "admin_password_hash"
 	SettingKeyAdminRecoveryKeyHash    = "admin_recovery_key_hash"
 	SettingKeyAuthMode                = "auth_mode"
+	SettingKeyAuthTokenVersion        = "auth_token_version"
 	SettingKeyJWTSecret               = "jwt_secret"
 	SettingKeyVAPIDPublicKey          = "vapid_public_key"
 	SettingKeyVAPIDPrivateKey         = "vapid_private_key"
@@ -22,6 +23,10 @@ const (
 	SettingKeyTMDBAPIKey              = "tmdb_api_key"
 	SettingKeyTVDBAPIKey              = "tvdb_api_key"
 	SettingKeyGeminiAPIKeys           = "gemini_api_keys"
+	SettingKeyAIProvider              = "ai_provider"
+	SettingKeyAIBaseURL               = "ai_base_url"
+	SettingKeyAIAPIKey                = "ai_api_key"
+	SettingKeyAIModel                 = "ai_model"
 	SettingKeyAniListClientID         = "anilist_client_id"
 	SettingKeyAniListClientSecret     = "anilist_client_secret"
 	SettingKeyJellyfinWebhookSecret   = "jellyfin_webhook_secret"
@@ -47,6 +52,7 @@ const (
 	SettingKeySagaChronologicalNextUp = "saga_chronological_next_up"
 	SettingKeyAutoOpenIMDbOnRate      = "auto_open_imdb_on_rate"
 	SettingKeyICalGroupSameDay        = "ical_group_same_day"
+	SettingKeySpoilerShield           = "spoiler_shield"
 
 	// Multi-channel notification router settings
 	SettingKeyNotifPublicURL         = "notif_public_url"
@@ -84,4 +90,14 @@ func (r *SettingRepository) Get(key string) (string, error) {
 		return "", fmt.Errorf("get setting %s: %w", key, err)
 	}
 	return value, nil
+}
+
+// AdminUsername returns the configured admin username or "admin" if unset.
+func (r *SettingRepository) AdminUsername() string {
+	if r != nil {
+		if u, err := r.Get(SettingKeyAdminUsername); err == nil && u != "" {
+			return u
+		}
+	}
+	return "admin"
 }

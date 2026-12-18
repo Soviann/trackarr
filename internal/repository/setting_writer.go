@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 
 	"github.com/Soviann/trackarr/internal/database"
 )
@@ -38,4 +39,19 @@ func (w *SettingWriter) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("delete setting %s: %w", key, err)
 	}
 	return nil
+}
+
+// BumpTokenVersion atomically increments auth_token_version inside the writer's transaction.
+func (w *SettingWriter) BumpTokenVersion(ctx context.Context, fallbackCurrent int64) (int64, error) {
+	current := fallbackCurrent
+	if raw, err := NewSettingRepository(w.tx).Get(SettingKeyAuthTokenVersion); err == nil && raw != "" {
+		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && parsed > current {
+			current = parsed
+		}
+	}
+	next := current + 1
+	if err := w.Set(ctx, SettingKeyAuthTokenVersion, strconv.FormatInt(next, 10)); err != nil {
+		return 0, err
+	}
+	return next, nil
 }

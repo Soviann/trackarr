@@ -13,7 +13,6 @@ import (
 
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/service"
-	"github.com/golang-jwt/jwt/v5"
 	lru "github.com/hashicorp/golang-lru/v2"
 )
 
@@ -132,25 +131,11 @@ func UnifiedAuth(jwtSecret string, apiKeySvc *service.APIKeyService, proxy ...Tr
 			// 4. Fallback to interactive cookie session
 			cookie, err := r.Cookie("token")
 			if err == nil && cookie.Value != "" {
-				token, err := jwt.Parse(cookie.Value, func(t *jwt.Token) (any, error) {
-					return []byte(jwtSecret), nil
-				}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithLeeway(30*time.Second))
-
-				if err == nil && token.Valid {
-					if claims, ok := token.Claims.(jwt.MapClaims); ok {
-						email, _ := claims["email"].(string)
-						sub, _ := claims["sub"].(string)
-						userIdentifier := email
-						if userIdentifier == "" {
-							userIdentifier = sub
-						}
-						if userIdentifier != "" {
-							ctx := context.WithValue(r.Context(), EmailKey, userIdentifier)
-							ctx = context.WithValue(ctx, AuthTypeContextKey, "session")
-							next.ServeHTTP(w, r.WithContext(ctx))
-							return
-						}
-					}
+				if userIdentifier, ok := validateSessionCookie(cookie.Value, jwtSecret, proxyCfg.TokenVersion); ok {
+					ctx := context.WithValue(r.Context(), EmailKey, userIdentifier)
+					ctx = context.WithValue(ctx, AuthTypeContextKey, "session")
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
 				}
 			}
 

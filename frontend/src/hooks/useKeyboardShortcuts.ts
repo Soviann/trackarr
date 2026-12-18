@@ -2,12 +2,14 @@ import { useEffect } from 'preact/hooks'
 
 export interface KeyboardShortcutsOptions {
   onSearch: () => void
+  onCommandPalette?: () => void
   onEscape?: () => void
   enabled?: boolean
 }
 
 export function useKeyboardShortcuts({
   onSearch,
+  onCommandPalette,
   onEscape,
   enabled = true,
 }: KeyboardShortcutsOptions) {
@@ -15,10 +17,14 @@ export function useKeyboardShortcuts({
     if (!enabled) return
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // 1. Universal Search: Cmd+K (Mac) or Ctrl+K (Windows/Linux)
+      // 1. Universal Command Palette (or Search fallback): Cmd+K (Mac) or Ctrl+K (Windows/Linux)
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        onSearch()
+        if (onCommandPalette) {
+          onCommandPalette()
+        } else {
+          onSearch()
+        }
         return
       }
 
@@ -47,5 +53,5 @@ export function useKeyboardShortcuts({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onSearch, onEscape, enabled])
+  }, [onSearch, onCommandPalette, onEscape, enabled])
 }

@@ -22,6 +22,11 @@ import { AnilistCallback } from './pages/AnilistCallback'
 import { PersonTitles } from './pages/PersonTitles'
 import { usePush } from './hooks/usePush'
 import { useActivePlayback } from './hooks/useActivePlayback'
+import { useEventStream } from './hooks/useEventStream'
+
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+)
 import { LivePlaybackIndicator } from './components/LivePlaybackIndicator'
 import { LivePlaybackDrawer } from './components/LivePlaybackDrawer'
 
@@ -260,6 +265,8 @@ export function App() {
     })
   }, [])
 
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
   useKeyboardShortcuts({
     onSearch: useCallback(() => {
       if (currentPath !== ROUTE_PATHS.search) {
@@ -270,11 +277,16 @@ export function App() {
         searchInput?.select()
       }
     }, [currentPath, navigate]),
+    onCommandPalette: useCallback(() => {
+      setPaletteOpen((v) => !v)
+    }, []),
     onEscape: useCallback(() => {
-      if (filterDrawerOpen) {
+      if (paletteOpen) {
+        setPaletteOpen(false)
+      } else if (filterDrawerOpen) {
         setFilterDrawerOpen(false)
       }
-    }, [filterDrawerOpen]),
+    }, [paletteOpen, filterDrawerOpen]),
     enabled: isAuthed,
   })
 
@@ -358,7 +370,8 @@ export function App() {
   ) : null
 
   const isDesktop = useIsDesktop()
-  const playback = useActivePlayback(isAuthed)
+  const sse = useEventStream(isAuthed)
+  const playback = useActivePlayback(isAuthed, sse.connected)
   const [playbackDrawerOpen, setPlaybackDrawerOpen] = useState(false)
 
   const handleToggleFilterDrawer = useCallback(() => {
@@ -494,6 +507,11 @@ export function App() {
               onNavigate={navigate}
               above={above}
             />
+          )}
+          {paletteOpen && (
+            <Suspense fallback={null}>
+              <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+            </Suspense>
           )}
         </div>
       </UndoProvider>

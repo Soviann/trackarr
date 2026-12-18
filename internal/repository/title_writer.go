@@ -246,6 +246,10 @@ func (w *TitleWriter) Update(ctx context.Context, id int64, update TitleUpdate) 
 		sets = append(sets, `personal_notes = ?`)
 		args = append(args, *update.PersonalNotes)
 	}
+	if update.TrailerKey != nil {
+		sets = append(sets, `trailer_key = ?`)
+		args = append(args, *update.TrailerKey)
+	}
 	if update.ClearCreditsRefreshedAt {
 		sets = append(sets, `credits_refreshed_at = NULL`)
 	} else if update.CreditsRefreshedAt != nil {

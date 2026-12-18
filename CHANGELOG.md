@@ -6,6 +6,20 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.39.0] — 2026-12-18
+
+### Ajouté
+- **Synchronisation temps réel (SSE)** : Nouveau flux `GET /api/events` avec courtier mémoire (`EventBroker`) et connexion partagée entre onglets (`useEventStream` + `BroadcastChannel`), mettant à jour instantanément la lecture en cours avec repli automatique sur le polling.
+- **Révocation des sessions JWT & Passkeys WebAuthn** : Validation atomique de `token_version` (`ver`), révocation automatique lors d'un changement/réinitialisation de mot de passe, bouton « Déconnecter tous les autres appareils » et authentification biométrique Passkeys (strictement désactivés lorsque l'authentification par reverse proxy est active).
+- **Support IA multi-fournisseurs** : Client compatible OpenAI (`Ollama` local, LM Studio, OpenRouter, Mistral, Groq, OpenAI) et sélection dynamique du modèle IA (y compris Gemini) depuis les paramètres système avec bouton de test unifié.
+- **Coffre-fort des sauvegardes automatiques** : Liste, déclenchement manuel, téléchargement, suppression et restauration (avec aperçu *dry-run* obligatoire) des archives quotidiennes depuis `/admin`.
+- **Bandes-annonces TMDB & Bouclier anti-spoilers** : Extraction de `trailer_key` TMDB avec lecteur modal `youtube-nocookie.com` chargé uniquement au clic, synopsis/durée dépliables par épisode et bouclier anti-spoilers masquant titres et résumés des épisodes non vus.
+- **Palette de commandes universelle (`Cmd+K` / `Ctrl+K`)** : Recherche unifiée (bibliothèque, personnalités, pages, thèmes), actions rapides au clavier (`+1 Épisode`, statut) et ajout direct par collage d'URL IMDb/TMDB/AniList.
+- **Radar qualité Prowlarr** : Détection déterministe des tags qualité (`4K`, `HDR10`/`DV`, `REMUX`/`BluRay`/`WEB-DL`, `MULTI`/`VFF`/`VOSTFR`, `CAM/TS`), filtres dédiés, recherche `?q=` et raccourci depuis les fiches *À voir*.
+
+### Modifié
+- **Assouplissement de `task_queue.task_type`** : Suppression de la contrainte SQLite `CHECK(task_type IN (...))` au profit d'une validation Go dans `model.IsValidTaskType` / `TaskWriter.Enqueue`.
+
 ## [v1.38.7] — 2026-12-16
 
 ### Corrigé

@@ -19,7 +19,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 				// (recherche TMDB, relations AniList) affichées directement depuis le CDN.
 				"img-src 'self' https://lh3.googleusercontent.com https://image.tmdb.org https://s4.anilist.co https://*.anilist.co https://artworks.thetvdb.com data:; "+
 				"connect-src 'self' https://accounts.google.com; "+
-				"frame-src https://accounts.google.com; "+
+				"frame-src https://accounts.google.com https://www.youtube-nocookie.com; "+
 				"worker-src 'self'; "+
 				"manifest-src 'self'")
 		next.ServeHTTP(w, r)

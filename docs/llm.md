@@ -287,6 +287,10 @@
 - `GET /api/admin/export/sqlite` : 1-Click compacted SQLite snapshot (`VACUUM INTO`) download.
 - `GET /api/admin/export/csv` : 1-Click spreadsheet CSV library export download.
 - `GET /api/admin/export/trakt` : 1-Click Trakt.tv sync JSON export download.
+- `GET /api/admin/backups`, `POST /api/admin/backups/run`, `GET/DELETE /api/admin/backups/{filename}`, `POST /api/admin/backups/{filename}/restore` : Automated daily backup vault management & dry-run JSON restore.
+- `GET /api/events` : Real-time Server-Sent Events stream (`playback.changed`, `title.mutated`, `refresh.progress`, `counts.changed`).
+- `POST /api/auth/sessions/revoke-all` & `GET/POST/DELETE /api/auth/passkey*` : JWT `token_version` revocation and WebAuthn Passkeys (blocked when trusted proxy auth is active).
+- `POST /api/admin/system-settings/test/ai` : Unified AI provider connectivity test (Gemini, Ollama, OpenAI-compatible).
 - `POST /api/admin/import` : Upload and import backup archive (.zip, .gz, .json, .csv) with dry-run support (`?dry_run=true|false`).
 - `GET /api/admin/season-audit` : Scan duplicate movie/series and split-season groups across all match statuses and return consolidation proposals (`title_type`, `source_match_status`, `target_match_status`, `merge_mode`).
 - `POST /api/admin/season-audit/accept` : Execute direct duplicate merge (`season_number <= 0` or movie) or split-season attachment (`400` on cross-type mismatch) and delete source title.
@@ -304,7 +308,7 @@
 - `POST /api/arr/title/{id}/search` : Trigger immediate `MoviesSearch` (Radarr) or `SeriesSearch` (Sonarr) command via `/api/v3/command` (`arr:write` scope).
 - `POST /api/arr/push/{id}` : Push title to Radarr/Sonarr download queue (clears matching import exclusions).
 - `POST /api/arr/queue/{id}/push` : Push title from queue directly to Radarr / Sonarr.
-- `GET /api/releases` & `POST /api/releases/add` : Browse Prowlarr releases feed and 1-click import.
+- `GET /api/releases` & `POST /api/releases/add` : Browse/search (`?q=`) Prowlarr releases feed with deterministic `ReleaseQuality` metadata and 1-click import.
 - `GET /api/share/{token}` : Public unauthenticated endpoint (rate-limited, 60s `Cache-Control`) returning `PublicSharedTitle` whitelist DTO (excludes `personal_notes`, watch history/dates/status, and `*arr` fields).
 - `GET /api/titles/{id}/share`, `POST /api/titles/{id}/share`, `DELETE /api/titles/{id}/share` : Query, create (idempotent), or revoke a title's public share link.
 - `GET /api/admin/shares` & `DELETE /api/admin/shares/{id}` : List active share links with title metadata and revoke by ID (`JWTAuth`).

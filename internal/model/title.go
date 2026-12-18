@@ -113,6 +113,7 @@ type Title struct {
 	SonarrDeletedAt    *time.Time      `json:"sonarr_deleted_at,omitempty"`
 	DownloadedAt       *time.Time      `json:"downloaded_at,omitempty"`
 	PersonalNotes      *string         `json:"personal_notes,omitempty"`
+	TrailerKey         *string         `json:"trailer_key,omitempty"`
 	CreatedAt          time.Time       `json:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at"`
 
