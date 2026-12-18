@@ -2,7 +2,9 @@ package handler_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,20 +17,19 @@ import (
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
+	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/notifications"
+	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func setupAdminHandler(t *testing.T) *handler.AdminHandler {
+func setupAdminHandlerWithDB(t *testing.T) (*handler.AdminHandler, *sql.DB) {
 	t.Helper()
-	db, _, err := database.Open(":memory:")
-	require.NoError(t, err)
-	require.NoError(t, database.Migrate(db))
-	t.Cleanup(func() { db.Close() })
+	db := testutil.NewTestDB(t)
 	taskRepo := repository.NewTaskRepository(db)
 	titleRepo := repository.NewTitleRepository(db)
 	settingRepo := repository.NewSettingRepository(db)
@@ -36,21 +37,94 @@ func setupAdminHandler(t *testing.T) *handler.AdminHandler {
 	episodeRepo := repository.NewEpisodeRepository(db)
 	eventRepo := repository.NewWatchEventRepository(db)
 	backupSvc := service.NewBackupService(db, titleRepo, seasonRepo, episodeRepo, eventRepo, taskRepo)
-	return handler.NewAdminHandler(context.Background(), db, taskRepo, titleRepo, settingRepo, nil, backupSvc) // bgSvc=nil
+	return handler.NewAdminHandler(context.Background(), db, taskRepo, titleRepo, settingRepo, nil, backupSvc), db // bgSvc=nil
+}
+
+func setupAdminHandler(t *testing.T) *handler.AdminHandler {
+	t.Helper()
+	h, _ := setupAdminHandlerWithDB(t)
+	return h
 }
 
 func TestAdminHandler_Counts(t *testing.T) {
-	h := setupAdminHandler(t)
+	t.Run("boundary_empty_database", func(t *testing.T) {
+		h := setupAdminHandler(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
-	rr := httptest.NewRecorder()
-	require.NoError(t, h.Counts(rr, req))
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rr := httptest.NewRecorder()
+		require.NoError(t, h.Counts(rr, req))
 
-	assert.Equal(t, http.StatusOK, rr.Code)
-	var body map[string]int
-	require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
-	assert.Equal(t, 0, body["dead_tasks"])
-	assert.Equal(t, 0, body["pending_validations"])
+		assert.Equal(t, http.StatusOK, rr.Code)
+		var body map[string]int
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+		assert.Equal(t, 0, body["dead_tasks"])
+		assert.Equal(t, 0, body["pending_validations"])
+	})
+
+	t.Run("nominal_counts_pending_review_plus_unconfirmed_and_dead_tasks", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2024,
+			Status:      model.TitleStatusPlanToWatch,
+			MatchStatus: model.MatchStatusPendingReview,
+		}, []model.TitleName{{Name: "Pending Review Movie", Language: "en", IsPrimary: true}})
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2023,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusUnconfirmed,
+		}, []model.TitleName{{Name: "Unconfirmed Movie", Language: "en", IsPrimary: true}})
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			Year:        2022,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusUnconfirmed,
+		}, []model.TitleName{{Name: "Unconfirmed Series", Language: "en", IsPrimary: true}})
+		testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeMovie,
+			Year:        2021,
+			Status:      model.TitleStatusCompleted,
+			MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Confirmed Movie", Language: "en", IsPrimary: true}})
+
+		dead1 := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+		dead2 := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 2}`, nil)
+		_ = testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 3}`, nil)
+		for _, id := range []int64{dead1, dead2} {
+			_, err := db.Exec(`UPDATE task_queue SET status = 'dead' WHERE id = ?`, id)
+			require.NoError(t, err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rr := httptest.NewRecorder()
+		require.NoError(t, h.Counts(rr, req))
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		var body map[string]int
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+		assert.Equal(t, 2, body["dead_tasks"])
+		assert.Equal(t, 3, body["pending_validations"])
+
+		reviewCount, err := repository.NewTitleRepository(db).ReviewCount(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, reviewCount, body["pending_validations"])
+	})
+
+	t.Run("error_closed_database", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+		require.NoError(t, db.Close())
+
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rr := httptest.NewRecorder()
+		err := h.Counts(rr, req)
+
+		require.Error(t, err)
+		apiErr, ok := err.(*httputil.APIError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusInternalServerError, apiErr.Status)
+	})
 }
 
 func TestAdminHandler_ListTasks(t *testing.T) {
@@ -149,6 +223,130 @@ func TestAdminHandler_DeleteTasksBatch(t *testing.T) {
 	require.NoError(t, h.DeleteTasksBatch(rr, req))
 
 	assert.Equal(t, http.StatusNoContent, rr.Code)
+}
+
+func TestAdminHandler_RetryTasksBatch(t *testing.T) {
+	t.Run("nominal_retries_dead_tasks_and_leaves_others_untouched", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+		repo := repository.NewTaskRepository(db)
+
+		idDead1 := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+		idDead2 := testutil.EnqueueTask(t, db, model.TaskTypeRefresh, `{"title_id": 2}`, nil)
+		idDeadUnselected := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 3}`, nil)
+		idPending := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 4}`, nil)
+		idSleeping := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 5}`, nil)
+
+		for _, id := range []int64{idDead1, idDead2, idDeadUnselected} {
+			_, err := db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7 WHERE id = ?`, id)
+			require.NoError(t, err)
+		}
+		_, err := db.Exec(`UPDATE task_queue SET attempts = 2, day = 2 WHERE id = ?`, idPending)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE task_queue SET status = 'sleeping', attempts = 3, day = 4 WHERE id = ?`, idSleeping)
+		require.NoError(t, err)
+
+		payload := fmt.Sprintf(`{"ids":[%d,%d,%d,%d]}`, idDead1, idDead2, idPending, idSleeping)
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(payload))
+		rr := httptest.NewRecorder()
+		require.NoError(t, h.RetryTasksBatch(rr, req))
+
+		assert.Equal(t, http.StatusNoContent, rr.Code)
+
+		for _, id := range []int64{idDead1, idDead2} {
+			task, getErr := repo.GetByID(id)
+			require.NoError(t, getErr)
+			assert.Equal(t, model.TaskStatusPending, task.Status)
+			assert.Equal(t, 0, task.Attempts)
+			assert.Equal(t, 1, task.Day)
+		}
+
+		unselected, err := repo.GetByID(idDeadUnselected)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusDead, unselected.Status)
+
+		pending, err := repo.GetByID(idPending)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusPending, pending.Status)
+		assert.Equal(t, 2, pending.Attempts)
+		assert.Equal(t, 2, pending.Day)
+
+		sleeping, err := repo.GetByID(idSleeping)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusSleeping, sleeping.Status)
+		assert.Equal(t, 3, sleeping.Attempts)
+		assert.Equal(t, 4, sleeping.Day)
+	})
+
+	t.Run("boundary_empty_ids_and_exact_max_1000_ids", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+		repo := repository.NewTaskRepository(db)
+
+		reqEmpty := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(`{"ids":[]}`))
+		rrEmpty := httptest.NewRecorder()
+		require.NoError(t, h.RetryTasksBatch(rrEmpty, reqEmpty))
+		assert.Equal(t, http.StatusNoContent, rrEmpty.Code)
+
+		idDead := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+		_, err := db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7 WHERE id = ?`, idDead)
+		require.NoError(t, err)
+
+		ids := make([]int64, 1000)
+		ids[0] = idDead
+		for i := 1; i < len(ids); i++ {
+			ids[i] = int64(900000 + i)
+		}
+		raw, err := json.Marshal(map[string][]int64{"ids": ids})
+		require.NoError(t, err)
+
+		reqMax := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(string(raw)))
+		rrMax := httptest.NewRecorder()
+		require.NoError(t, h.RetryTasksBatch(rrMax, reqMax))
+		assert.Equal(t, http.StatusNoContent, rrMax.Code)
+
+		retried, err := repo.GetByID(idDead)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusPending, retried.Status)
+	})
+
+	t.Run("error_invalid_json_empty_body_and_over_1000_ids", func(t *testing.T) {
+		h := setupAdminHandler(t)
+
+		tooMany := make([]int64, 1001)
+		for i := range tooMany {
+			tooMany[i] = int64(i + 1)
+		}
+		tooManyJSON, err := json.Marshal(map[string][]int64{"ids": tooMany})
+		require.NoError(t, err)
+
+		for _, body := range []string{"not json", "", string(tooManyJSON)} {
+			req := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(body))
+			rr := httptest.NewRecorder()
+			err := h.RetryTasksBatch(rr, req)
+
+			require.Error(t, err)
+			apiErr, ok := err.(*httputil.APIError)
+			require.True(t, ok)
+			assert.Equal(t, http.StatusBadRequest, apiErr.Status)
+		}
+	})
+
+	t.Run("error_canceled_context_returns_internal_error", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+		idDead := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+		_, err := db.Exec(`UPDATE task_queue SET status = 'dead' WHERE id = ?`, idDead)
+		require.NoError(t, err)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/tasks/batch-retry", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, idDead))).WithContext(ctx)
+		rr := httptest.NewRecorder()
+
+		err = h.RetryTasksBatch(rr, req)
+		require.Error(t, err)
+		apiErr, ok := err.(*httputil.APIError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusInternalServerError, apiErr.Status)
+	})
 }
 
 func TestAdminHandler_GetNotificationPrefs(t *testing.T) {

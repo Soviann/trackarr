@@ -283,6 +283,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Post("/admin/tasks/{id}/retry", httputil.WrapHandler(admin.RetryTask))
 			r.Delete("/admin/tasks/{id}", httputil.WrapHandler(admin.DeleteTask))
 			r.Post("/admin/tasks/batch-delete", httputil.WrapHandler(admin.DeleteTasksBatch))
+			r.Post("/admin/tasks/batch-retry", httputil.WrapHandler(admin.RetryTasksBatch))
 			r.Get("/admin/notifications", httputil.WrapHandler(admin.GetNotificationPrefs))
 			r.Put("/admin/notifications", httputil.WrapHandler(admin.UpdateNotificationPrefs))
 			r.Post("/admin/notifications/test", httputil.WrapHandler(admin.TestNotificationChannel))

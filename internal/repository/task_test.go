@@ -282,3 +282,161 @@ func TestTaskWriter_TaskTypeValidation(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+func TestTaskWriter_RetryDeadBatch(t *testing.T) {
+	t.Run("nominal_resets_only_selected_dead_tasks", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		repo := repository.NewTaskRepository(db)
+
+		idDead1 := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, nil)
+		idDead2 := testutil.EnqueueTask(t, db, model.TaskTypeRefresh, `{"title_id": 2}`, nil)
+		idDeadUnselected := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 3}`, nil)
+		idPending := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 4}`, nil)
+		idSleeping := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 5}`, nil)
+		idRunning := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 6}`, nil)
+
+		oldTime := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+		futureTime := time.Now().UTC().Add(12 * time.Hour).Truncate(time.Second)
+
+		for _, id := range []int64{idDead1, idDead2, idDeadUnselected} {
+			_, err := db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7, last_error = 'boom', run_at = ?, updated_at = ? WHERE id = ?`, oldTime, oldTime, id)
+			require.NoError(t, err)
+		}
+		_, err := db.Exec(`UPDATE task_queue SET status = 'pending', attempts = 2, day = 3, run_at = ?, updated_at = ? WHERE id = ?`, futureTime, oldTime, idPending)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE task_queue SET status = 'sleeping', attempts = 4, day = 4, run_at = ?, updated_at = ? WHERE id = ?`, futureTime, oldTime, idSleeping)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE task_queue SET status = 'running', attempts = 1, day = 2, run_at = ?, updated_at = ? WHERE id = ?`, oldTime, oldTime, idRunning)
+		require.NoError(t, err)
+
+		before := time.Now().Add(-time.Second)
+		err = database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			return repository.NewTaskWriter(tx).RetryDeadBatch(context.Background(), []int64{idDead1, idDead2, idPending, idSleeping, idRunning})
+		})
+		require.NoError(t, err)
+
+		for _, id := range []int64{idDead1, idDead2} {
+			task, getErr := repo.GetByID(id)
+			require.NoError(t, getErr)
+			assert.Equal(t, model.TaskStatusPending, task.Status)
+			assert.Equal(t, 0, task.Attempts)
+			assert.Equal(t, 1, task.Day)
+			assert.False(t, task.RunAt.Before(before), "run_at should be refreshed")
+			assert.False(t, task.UpdatedAt.Before(before), "updated_at should be refreshed")
+			require.NotNil(t, task.LastError)
+			assert.Equal(t, "boom", *task.LastError)
+		}
+
+		unselected, err := repo.GetByID(idDeadUnselected)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusDead, unselected.Status)
+		assert.Equal(t, 5, unselected.Attempts)
+		assert.Equal(t, 7, unselected.Day)
+
+		pending, err := repo.GetByID(idPending)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusPending, pending.Status)
+		assert.Equal(t, 2, pending.Attempts)
+		assert.Equal(t, 3, pending.Day)
+		assert.Equal(t, oldTime.Unix(), pending.UpdatedAt.Unix())
+
+		sleeping, err := repo.GetByID(idSleeping)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusSleeping, sleeping.Status)
+		assert.Equal(t, 4, sleeping.Attempts)
+		assert.Equal(t, 4, sleeping.Day)
+		assert.Equal(t, oldTime.Unix(), sleeping.UpdatedAt.Unix())
+
+		running, err := repo.GetByID(idRunning)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusRunning, running.Status)
+		assert.Equal(t, 1, running.Attempts)
+		assert.Equal(t, 2, running.Day)
+		assert.Equal(t, oldTime.Unix(), running.UpdatedAt.Unix())
+	})
+
+	t.Run("boundary_empty_nonexistent_duplicates_and_chunking_over_500", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		repo := repository.NewTaskRepository(db)
+
+		// Empty and nil slices are no-ops.
+		for _, empty := range [][]int64{nil, {}} {
+			err := database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+				return repository.NewTaskWriter(tx).RetryDeadBatch(context.Background(), empty)
+			})
+			require.NoError(t, err)
+		}
+
+		// Nonexistent IDs succeed cleanly.
+		err := database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			return repository.NewTaskWriter(tx).RetryDeadBatch(context.Background(), []int64{999998, 999999})
+		})
+		require.NoError(t, err)
+
+		// Duplicate IDs + multi-chunk (>500 IDs across 3 chunks: 500 + 500 + 50).
+		chunkPositions := []int{0, 499, 500, 501, 999, 1049}
+		deadIDs := make([]int64, len(chunkPositions))
+		for i := range chunkPositions {
+			id := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 10}`, nil)
+			_, execErr := db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7 WHERE id = ?`, id)
+			require.NoError(t, execErr)
+			deadIDs[i] = id
+		}
+
+		ids := make([]int64, 1050)
+		for i := range ids {
+			ids[i] = int64(900000 + i)
+		}
+		for i, pos := range chunkPositions {
+			ids[pos] = deadIDs[i]
+		}
+		// Add a duplicate dead ID inside chunk 1.
+		ids[1] = deadIDs[0]
+
+		err = database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			return repository.NewTaskWriter(tx).RetryDeadBatch(context.Background(), ids)
+		})
+		require.NoError(t, err)
+
+		for _, id := range deadIDs {
+			task, getErr := repo.GetByID(id)
+			require.NoError(t, getErr)
+			assert.Equal(t, model.TaskStatusPending, task.Status)
+			assert.Equal(t, 0, task.Attempts)
+			assert.Equal(t, 1, task.Day)
+		}
+	})
+
+	t.Run("error_canceled_context_and_dedup_conflict_rolls_back", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		repo := repository.NewTaskRepository(db)
+
+		dedupKey := "dup-retry-key"
+		deadConflictID := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, &dedupKey)
+		_, err := db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7 WHERE id = ?`, deadConflictID)
+		require.NoError(t, err)
+		// Active pending task with same dedup_key blocks retrying deadConflictID via idx_task_queue_dedup.
+		_ = testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 1}`, &dedupKey)
+		otherDeadID := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, `{"title_id": 2}`, nil)
+		_, err = db.Exec(`UPDATE task_queue SET status = 'dead', attempts = 5, day = 7 WHERE id = ?`, otherDeadID)
+		require.NoError(t, err)
+
+		// Canceled context fails inside active transaction.
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err = database.WithTx(db, func(tx *sql.Tx) error {
+			return repository.NewTaskWriter(tx).RetryDeadBatch(canceledCtx, []int64{otherDeadID})
+		})
+		assert.Error(t, err)
+
+		// Dedup conflict rolls back the entire batch transaction.
+		err = database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			return repository.NewTaskWriter(tx).RetryDeadBatch(context.Background(), []int64{otherDeadID, deadConflictID})
+		})
+		assert.Error(t, err)
+
+		stillDead, err := repo.GetByID(otherDeadID)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusDead, stillDead.Status)
+	})
+}
