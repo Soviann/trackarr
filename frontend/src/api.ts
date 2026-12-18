@@ -1,3 +1,4 @@
+import type { TMDBDiscoveryItem, TrendingMediaType } from './types'
 import {
   getProxyAuthConfig,
   notifyProxyForbidden,
@@ -75,4 +76,25 @@ export async function apiFetch<T = unknown>(path: string, options?: RequestInit)
   if (res.status === 204 || res.status === 202) return undefined as T
 
   return res.json()
+}
+
+export function getTitleRecommendations(
+  titleId: number,
+  signal?: AbortSignal
+): Promise<TMDBDiscoveryItem[]> {
+  return apiFetch<TMDBDiscoveryItem[]>(
+    `/titles/${encodeURIComponent(String(titleId))}/recommendations`,
+    signal ? { signal } : undefined
+  )
+}
+
+export function getTrendingDiscovery(
+  type: TrendingMediaType = 'all',
+  signal?: AbortSignal
+): Promise<TMDBDiscoveryItem[]> {
+  const params = new URLSearchParams({ type })
+  return apiFetch<TMDBDiscoveryItem[]>(
+    `/discover/trending?${params.toString()}`,
+    signal ? { signal } : undefined
+  )
 }

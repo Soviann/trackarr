@@ -18,7 +18,7 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 - Filterable Stats insights, decomposed watch time, Year/Media filters, 4-role Top Cast & Crew selector (*Actors*, *Directors*, *Writers*, *Composers*), role-filtered filmography drawer (`/stats`) & Person Filmography Radar (`/person/:name`).
 - Trackarr Wrapped annual retrospective story player and immutable archives gallery (`/wrapped`).
 - Unified Franchise & History Hub Bar with slide-up bottom sheets, editable watch logs with undo, manual `+ Rewatch` tracking, Next Episode Hero, and Binge Estimator.
-- Unified People & Title search (`/search`), search deduplication, full-card navigation, external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), and desktop sticky top header.
+- Unified People & Title search (`/search`), weekly TMDB trending discovery and similar title recommendations (`/add`, `/title/:id`), search deduplication, full-card navigation, external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), and desktop sticky top header.
 - Single-line closed filter handle, scrolling dismissible chips, and compact filter drawer with selects.
 - Gestures & shortcuts: Power user shortcuts (`Cmd+K`, `/`, `W`, `1..9`, `Escape`, `Shift+Click`), Universal Undo snackbar, circular `+1` quick mark, multi-select mode, mobile swipe actions, pull-to-refresh.
 - Match Review, Rematching, and Duplicate & Season Audit.

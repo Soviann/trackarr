@@ -106,6 +106,30 @@ export interface DiscoveryItem {
   adding?: boolean
 }
 
+export type TrendingMediaType = 'all' | 'movie' | 'series' | 'anime'
+
+export interface TMDBDiscoveryItem {
+  tmdb_id: number
+  media_type: 'movie' | 'tv'
+  type: TitleType
+  title: string
+  original_title?: string
+  release_date?: string
+  year: number
+  cover_url: string | null
+  overview?: string
+  vote_average: number
+  popularity: number
+  is_anime: boolean
+  in_library: boolean
+  local_title_id?: number | null
+  status?: TitleStatus | null
+  my_rating?: number | null
+  imdb_id?: string | null
+  radarr_id?: number | null
+  sonarr_id?: number | null
+}
+
 export interface TitleRelation {
   id: number
   title_id: number

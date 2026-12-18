@@ -19,6 +19,7 @@ import (
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/router"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/Soviann/trackarr/internal/service/matching"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -822,4 +823,143 @@ func TestNotificationsTestRoute_AuthAndDispatch(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.NewDecoder(rrAuth.Body).Decode(&resp))
 	assert.Equal(t, true, resp["ok"])
+}
+
+func TestDiscoverRoutes_AuthAndBehavior(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	t.Cleanup(func() { database.SetInvalidator(nil) })
+
+	tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/movie/550/recommendations":
+			_, _ = w.Write([]byte(`{
+				"results": [
+					{"id": 550, "media_type": "movie", "title": "Self", "release_date": "1999-10-15"},
+					{"id": 680, "media_type": "movie", "title": "Pulp Fiction", "release_date": "1994-10-14"}
+				]
+			}`))
+		case "/trending/movie/week":
+			_, _ = w.Write([]byte(`{"results":[{"id": 680, "title": "Pulp Fiction", "release_date": "1994-10-14"}]}`))
+		case "/trending/tv/week":
+			_, _ = w.Write([]byte(`{"results":[{"id": 1396, "name": "Breaking Bad", "first_air_date": "2008-01-20"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer tmdbSrv.Close()
+
+	tmdbClient := matching.NewTMDBClient("router-test-key")
+	tmdbClient.SetBaseURL(tmdbSrv.URL)
+	pipeline := matching.NewPipeline(tmdbClient, nil, nil, nil, "")
+
+	tmdb550 := int64(550)
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1999,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdb550,
+	}, []model.TitleName{{Name: "Fight Club", Language: "en", IsPrimary: true}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := &config.Config{JWTSecret: testRouterJWTSecret, MetadataLanguage: "fr"}
+	limiter := service.NewAPILimiter(100, 10)
+	mux := router.NewWithDeps(ctx, cfg, db, db, embed.FS{}, nil, pipeline, nil, nil, nil, nil, limiter)
+
+	apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+	_, readToken, err := apiKeySvc.CreateKey(ctx, "Library Read Key", []string{model.ScopeLibraryRead})
+	require.NoError(t, err)
+	_, arrOnlyToken, err := apiKeySvc.CreateKey(ctx, "Arr Only Key", []string{model.ScopeArrRead})
+	require.NoError(t, err)
+
+	endpoints := []string{
+		fmt.Sprintf("/api/titles/%d/recommendations", movieID),
+		"/api/discover/trending?type=all",
+	}
+
+	// 1. Unauthenticated -> 401 and wrong scope -> 403
+	for _, ep := range endpoints {
+		reqUnauth := httptest.NewRequest(http.MethodGet, ep, nil)
+		rrUnauth := httptest.NewRecorder()
+		mux.ServeHTTP(rrUnauth, reqUnauth)
+		assert.Equal(t, http.StatusUnauthorized, rrUnauth.Code, ep)
+
+		reqForbidden := httptest.NewRequest(http.MethodGet, ep, nil)
+		reqForbidden.Header.Set("Authorization", "Bearer "+arrOnlyToken)
+		rrForbidden := httptest.NewRecorder()
+		mux.ServeHTTP(rrForbidden, reqForbidden)
+		assert.Equal(t, http.StatusForbidden, rrForbidden.Code, ep)
+	}
+
+	// 2. ScopeLibraryRead -> recommendations 200 (self excluded) and trending 200
+	reqRec := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/titles/%d/recommendations", movieID), nil)
+	reqRec.Header.Set("Authorization", "Bearer "+readToken)
+	rrRec := httptest.NewRecorder()
+	mux.ServeHTTP(rrRec, reqRec)
+	require.Equal(t, http.StatusOK, rrRec.Code)
+	var recs []handler.DiscoveryItemDTO
+	require.NoError(t, json.NewDecoder(rrRec.Body).Decode(&recs))
+	require.Len(t, recs, 1)
+	assert.Equal(t, int64(680), recs[0].TMDBID)
+	assert.False(t, recs[0].InLibrary)
+
+	// 3. Create Pulp Fiction -> cached recommendations immediately reflect in_library=true and trending reconciles live
+	tmdb680 := int64(680)
+	pulpID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        1994,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+		TMDBID:      &tmdb680,
+	}, []model.TitleName{{Name: "Pulp Fiction", Language: "en", IsPrimary: true}})
+
+	reqRecAfter := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/titles/%d/recommendations", movieID), nil)
+	reqRecAfter.Header.Set("Authorization", "Bearer "+readToken)
+	rrRecAfter := httptest.NewRecorder()
+	mux.ServeHTTP(rrRecAfter, reqRecAfter)
+	require.Equal(t, http.StatusOK, rrRecAfter.Code)
+	var recsAfter []handler.DiscoveryItemDTO
+	require.NoError(t, json.NewDecoder(rrRecAfter.Body).Decode(&recsAfter))
+	require.Len(t, recsAfter, 1)
+	assert.True(t, recsAfter[0].InLibrary)
+	require.NotNil(t, recsAfter[0].LocalTitleID)
+	assert.Equal(t, pulpID, *recsAfter[0].LocalTitleID)
+
+	reqTrend := httptest.NewRequest(http.MethodGet, "/api/discover/trending", nil)
+	reqTrend.Header.Set("Authorization", "Bearer "+readToken)
+	rrTrend := httptest.NewRecorder()
+	mux.ServeHTTP(rrTrend, reqTrend)
+	require.Equal(t, http.StatusOK, rrTrend.Code)
+	var trending []handler.DiscoveryItemDTO
+	require.NoError(t, json.NewDecoder(rrTrend.Body).Decode(&trending))
+	require.Len(t, trending, 2)
+	assert.Equal(t, int64(680), trending[0].TMDBID)
+	assert.True(t, trending[0].InLibrary)
+	require.NotNil(t, trending[0].LocalTitleID)
+	assert.Equal(t, pulpID, *trending[0].LocalTitleID)
+	assert.Equal(t, int64(1396), trending[1].TMDBID)
+	assert.False(t, trending[1].InLibrary)
+
+	// 4. Boundary/error validation with JWT cookie
+	jwtCookie := &http.Cookie{Name: "token", Value: signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(time.Hour))}
+	reqBadType := httptest.NewRequest(http.MethodGet, "/api/discover/trending?type=invalid", nil)
+	reqBadType.AddCookie(jwtCookie)
+	rrBadType := httptest.NewRecorder()
+	mux.ServeHTTP(rrBadType, reqBadType)
+	assert.Equal(t, http.StatusBadRequest, rrBadType.Code)
+
+	reqBadID := httptest.NewRequest(http.MethodGet, "/api/titles/bad/recommendations", nil)
+	reqBadID.AddCookie(jwtCookie)
+	rrBadID := httptest.NewRecorder()
+	mux.ServeHTTP(rrBadID, reqBadID)
+	assert.Equal(t, http.StatusBadRequest, rrBadID.Code)
+
+	reqNotFound := httptest.NewRequest(http.MethodGet, "/api/titles/999999/recommendations", nil)
+	reqNotFound.AddCookie(jwtCookie)
+	rrNotFound := httptest.NewRecorder()
+	mux.ServeHTTP(rrNotFound, reqNotFound)
+	assert.Equal(t, http.StatusNotFound, rrNotFound.Code)
 }

@@ -31,7 +31,7 @@ func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *s
 	return NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, shutdownWG, sharedPush, sharedDispatcher, nil)
 }
 
-func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher, scheduler *service.Scheduler) *chi.Mux {
+func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher, scheduler *service.Scheduler, apiLimiter ...*service.APILimiter) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Capture raw socket peer IP before RealIP overwrites RemoteAddr from X-Forwarded-For / X-Real-IP.
@@ -146,11 +146,19 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	stats := handler.NewStatsHandler(writeDB, statsRepo, wrappedRepo, pipeline)
 	genres := handler.NewGenreHandler(genreReadRepo)
 	people := handler.NewPeopleHandler(peopleReadRepo)
+	var discoverLimiter matching.RateLimiter
+	if len(apiLimiter) > 0 && apiLimiter[0] != nil {
+		discoverLimiter = apiLimiter[0]
+		if pipeline != nil && pipeline.RateLimiter() == nil {
+			pipeline.SetRateLimiter(apiLimiter[0])
+		}
+	}
 	defaultLang := ""
 	if cfg != nil {
 		defaultLang = cfg.MetadataLanguage
 	}
 	personRadar := handler.NewPersonHandler(titleReadRepo, settingReadRepo, pipeline, defaultLang)
+	discover := handler.NewDiscoverHandler(titleReadRepo, settingReadRepo, pipeline, discoverLimiter, defaultLang)
 	activity := handler.NewActivityHandler(activityRepo)
 	history := handler.NewHistoryHandler(historyRepo, libSvc)
 	matchEvents := handler.NewMatchEventHandler(matchEventRepo)
@@ -172,6 +180,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	genres.SetCache(readCache)
 	people.SetCache(readCache)
 	personRadar.SetCache(readCache)
+	discover.SetCache(readCache)
 
 	reloader := service.NewDynamicConfigReloader(
 		cfg, writeDB, settingRepo, pipeline, bgSvc, nil, nil, realPushSvc,
@@ -339,10 +348,12 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 				r.Get("/titles/continue-watching", httputil.WrapHandler(library.ContinueWatching))
 				r.Get("/titles/upcoming", httputil.WrapHandler(library.Upcoming))
 				r.Get("/titles/{id}", httputil.WrapHandler(titles.GetByID))
+				r.Get("/titles/{id}/recommendations", httputil.WrapHandler(discover.GetRecommendations))
 				r.Get("/titles/{id}/history", httputil.WrapHandler(history.Get))
 				r.Get("/titles/{id}/share", httputil.WrapHandler(shareHandler.GetTitleShare))
 
 				r.Get("/tmdb/search", httputil.WrapHandler(tmdbSearch.Search))
+				r.Get("/discover/trending", httputil.WrapHandler(discover.GetTrending))
 				r.Get("/anilist/search", httputil.WrapHandler(anilistSearch.Search))
 				r.Get("/releases", httputil.WrapHandler(releasesHandler.List))
 
