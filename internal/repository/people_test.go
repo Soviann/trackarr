@@ -223,6 +223,40 @@ func TestPeopleRepository_Search(t *testing.T) {
 		res, err = repo.Search(ctx, "Actor", 100)
 		require.NoError(t, err)
 		assert.Len(t, res, 50)
+
+		// LIKE wildcard characters (% and _) are treated literally by instr(name_norm, ?)
+		for _, wildcardQuery := range []string{"%", "_", "Actor%", "Actor_01"} {
+			res, err = repo.Search(ctx, wildcardQuery, 20)
+			require.NoError(t, err)
+			assert.Empty(t, res, "query=%q", wildcardQuery)
+		}
+	})
+
+	t.Run("queries title_credits rather than parsing titles.credits JSON", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewPeopleRepository(db)
+
+		good := `[{"name":"Céline Sciamma","role":"Director"}]`
+		idIndexed := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2019, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, Credits: &good,
+		}, []model.TitleName{{Name: "Portrait", Language: "en", IsPrimary: true}})
+		_, err := db.Exec(`UPDATE titles SET credits = NULL WHERE id = ?`, idIndexed)
+		require.NoError(t, err)
+
+		idRawOnly := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2020, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed,
+		}, []model.TitleName{{Name: "Raw Only", Language: "en", IsPrimary: true}})
+		_, err = db.Exec(`UPDATE titles SET credits = ? WHERE id = ?`, `[{"name":"Raw Only Person","role":"Director"}]`, idRawOnly)
+		require.NoError(t, err)
+
+		res, err := repo.Search(ctx, "Sciamma", 20)
+		require.NoError(t, err)
+		require.Len(t, res, 1)
+		assert.Equal(t, "Céline Sciamma", res[0].Name)
+
+		rawRes, err := repo.Search(ctx, "Raw Only", 20)
+		require.NoError(t, err)
+		assert.Empty(t, rawRes)
 	})
 
 	t.Run("error and resilience: malformed credits JSON skipped and cancelled context fails", func(t *testing.T) {

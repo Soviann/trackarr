@@ -3,7 +3,6 @@ package repository
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -31,11 +30,6 @@ func NewPeopleRepository(db database.DBTX) *PeopleRepository {
 	return &PeopleRepository{db: db}
 }
 
-type creditEntryJSON struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
-}
-
 type personAggregate struct {
 	nameVariants map[string]int
 	roles        map[string]bool
@@ -48,7 +42,7 @@ type rankedPerson struct {
 	rank   int
 }
 
-// Search finds matching people across titles.credits case-insensitively and
+// Search finds matching people across title_credits case-insensitively and
 // accent-tolerantly, returning aggregated roles and distinct title counts.
 func (r *PeopleRepository) Search(ctx context.Context, query string, limit int) ([]model.PersonSearchResult, error) {
 	normQuery := normalizePersonText(query)
@@ -63,65 +57,63 @@ func (r *PeopleRepository) Search(ctx context.Context, query string, limit int) 
 		limit = MaxPeopleSearchLimit
 	}
 
+	queryTokens := strings.Fields(normQuery)
+	sqlTokens := queryTokens
+	if len(sqlTokens) > 50 {
+		sqlTokens = sqlTokens[:50]
+	}
+
+	conds := make([]string, 0, len(sqlTokens)+1)
+	args := make([]any, 0, len(sqlTokens))
+	conds = append(conds, `role != ''`)
+	for _, tok := range sqlTokens {
+		conds = append(conds, `instr(name_norm, ?) > 0`)
+		args = append(args, tok)
+	}
+
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, credits
-		FROM titles
-		WHERE credits IS NOT NULL
-		  AND credits != ''
-		  AND credits != '[]'
-	`)
+		SELECT title_id, name, name_norm, role
+		FROM title_credits
+		WHERE `+strings.Join(conds, ` AND `), args...)
 	if err != nil {
 		return nil, fmt.Errorf("people: search credits: %w", err)
 	}
 	defer rows.Close()
 
-	queryTokens := strings.Fields(normQuery)
 	byPerson := make(map[string]*personAggregate)
 
 	for rows.Next() {
 		var titleID int64
-		var rawCredits string
-		if err := rows.Scan(&titleID, &rawCredits); err != nil {
+		var name, normName, role string
+		if err := rows.Scan(&titleID, &name, &normName, &role); err != nil {
 			return nil, fmt.Errorf("people: scan title credits: %w", err)
 		}
 
-		var entries []creditEntryJSON
-		if err := json.Unmarshal([]byte(rawCredits), &entries); err != nil {
+		trimmedName := strings.TrimSpace(name)
+		if trimmedName == "" || normName == "" || role == "" {
+			continue
+		}
+		rank, matched := personMatchRank(normName, normQuery, queryTokens)
+		if !matched {
 			continue
 		}
 
-		for _, entry := range entries {
-			trimmedName := strings.TrimSpace(entry.Name)
-			if trimmedName == "" {
-				continue
+		agg, exists := byPerson[normName]
+		if !exists {
+			agg = &personAggregate{
+				nameVariants: make(map[string]int),
+				roles:        make(map[string]bool),
+				titleIDs:     make(map[int64]bool),
+				rank:         rank,
 			}
-			role := classifyCreditRole(entry.Role)
-			if role == "" {
-				continue
-			}
-			normName := normalizePersonText(trimmedName)
-			rank, matched := personMatchRank(normName, normQuery, queryTokens)
-			if !matched {
-				continue
-			}
-
-			agg, exists := byPerson[normName]
-			if !exists {
-				agg = &personAggregate{
-					nameVariants: make(map[string]int),
-					roles:        make(map[string]bool),
-					titleIDs:     make(map[int64]bool),
-					rank:         rank,
-				}
-				byPerson[normName] = agg
-			} else if rank < agg.rank {
-				agg.rank = rank
-			}
-
-			agg.nameVariants[trimmedName]++
-			agg.roles[role] = true
-			agg.titleIDs[titleID] = true
+			byPerson[normName] = agg
+		} else if rank < agg.rank {
+			agg.rank = rank
 		}
+
+		agg.nameVariants[trimmedName]++
+		agg.roles[role] = true
+		agg.titleIDs[titleID] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("people: iterate title credits: %w", err)

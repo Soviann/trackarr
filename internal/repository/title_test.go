@@ -2920,11 +2920,37 @@ func TestTitleRepository_List_PersonRoleFilter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, resNoPerson.Titles, 6)
 
-	// Combined with Search
+	// Combined with Search (FTS)
 	searchDune := "Dune"
 	resSearch, err := repo.List(repository.TitleFilter{Search: &searchDune, Person: &personLower, PersonRole: "writer"})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []int64{idBoth}, idsOf(resSearch))
+
+	// Combined with trigram Search fallback ("Duune" typo -> < 3 FTS matches)
+	searchTypo := "Duune"
+	resTrigram, err := repo.List(repository.TitleFilter{Search: &searchTypo, Person: &personLower, PersonRole: "writer"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []int64{idBoth}, idsOf(resTrigram))
+
+	// Accent-tolerant & whitespace-tolerant Person filter via title_credits.name_norm
+	cAccented := `[{"name":"Céline Sciamma","role":"Director"}]`
+	idAccented := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeMovie, Year: 2019, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, Credits: &cAccented,
+	}, []model.TitleName{{Name: "Portrait of a Lady on Fire", Language: "en", IsPrimary: true}})
+	// Clear raw JSON column to prove filtering executes against title_credits.
+	_, err = db.Exec(`UPDATE titles SET credits = NULL WHERE id = ?`, idAccented)
+	require.NoError(t, err)
+
+	personAccentQuery := "  celine   sciamma "
+	resAccented, err := repo.List(repository.TitleFilter{Person: &personAccentQuery, PersonRole: "director"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []int64{idAccented}, idsOf(resAccented))
+
+	// Boundary: combining-mark-only Person filter is treated as empty and does not filter
+	combiningOnly := "\u0301"
+	resCombining, err := repo.List(repository.TitleFilter{Person: &combiningOnly, PersonRole: "director"})
+	require.NoError(t, err)
+	assert.Len(t, resCombining.Titles, 7)
 }
 
 func TestTitleRepository_ListTitlesNeedingCreditsCatchUp(t *testing.T) {
@@ -3523,6 +3549,38 @@ func TestTitleRepository_ListByPersonNames(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		assert.Empty(t, got)
+	})
+
+	t.Run("boundary > 500 names chunked and blank-role title_credits matched", func(t *testing.T) {
+		db := setupTestDB(t)
+		repo := repository.NewTitleRepository(db)
+
+		cBlankRole := `[{"name":"Céline Sciamma","role":""}]`
+		id1 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2019, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, Credits: &cBlankRole,
+		}, []model.TitleName{{Name: "Portrait", Language: "en", IsPrimary: true}})
+		// Clear raw JSON column to prove ListByPersonNames reads from title_credits.
+		_, err := db.Exec(`UPDATE titles SET credits = NULL WHERE id = ?`, id1)
+		require.NoError(t, err)
+
+		cSecond := `[{"name":"Chunk Two Person","role":"Director"}]`
+		id2 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2022, Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, Credits: &cSecond,
+		}, []model.TitleName{{Name: "Chunk Two Film", Language: "en", IsPrimary: true}})
+
+		names := make([]string, 0, 560)
+		names = append(names, "celine sciamma")
+		for i := 0; i < 550; i++ {
+			names = append(names, fmt.Sprintf("Filler Alias %04d", i))
+		}
+		// Place second match and duplicate of first match in chunk 2 (> 500).
+		names = append(names, "chunk two person", "Céline Sciamma")
+
+		got, err := repo.ListByPersonNames(ctx, names)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		gotIDs := []int64{got[0].ID, got[1].ID}
+		assert.ElementsMatch(t, []int64{id1, id2}, gotIDs)
 	})
 
 	t.Run("error cancelled context fails cleanly", func(t *testing.T) {

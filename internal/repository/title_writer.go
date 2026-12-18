@@ -988,6 +988,11 @@ func (w *TitleWriter) MarkDownloaded(ctx context.Context, id int64, downloadedAt
 	return nil
 }
 
+type creditEntryJSON struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
 // syncCreditsTx replaces relational title_credits rows for titleID from the
 // serialized JSON credits array. Empty, malformed, or non-array payloads clear
 // existing rows and return nil.
