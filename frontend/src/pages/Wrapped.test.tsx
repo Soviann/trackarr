@@ -51,6 +51,15 @@ const sampleWrapped: WrappedResponse = {
     total_plays: 3,
     is_movie: true,
   },
+  habits: {
+    night_owl_pct: 62,
+    peak_day_of_week: 'Sunday',
+    peak_month: 'December',
+    longest_binge_eps: 8,
+    longest_binge_title: 'The Pitt',
+    longest_binge_date: '2026-04-12',
+    best_streak_days: 14,
+  },
   top_genres: [{ genre: 'Sci-Fi', count: 12 }, { genre: 'Drama', count: 9 }],
   top_actors: [{ name: 'Tom Hanks', count: 4 }],
   top_directors: [{ name: 'Christopher Nolan', count: 3 }],
@@ -78,7 +87,7 @@ describe('Wrapped Page', () => {
   it('renders overview slide on initial load and navigates through slides', async () => {
     apiFetchMock.mockResolvedValueOnce(sampleWrapped)
     const { Wrapped } = await import('./Wrapped')
-    const { container } = render(<Wrapped />)
+    render(<Wrapped />)
 
     await waitFor(() => {
       expect(screen.getByText('Trackarr Wrapped')).toBeTruthy()
@@ -91,14 +100,14 @@ describe('Wrapped Page', () => {
     fireEvent.click(screen.getByTestId('progress-1'))
     await waitFor(() => {
       expect(screen.getByText('Top Favorites')).toBeTruthy()
-      expect(screen.getByText('Movies')).toBeTruthy()
+      expect(screen.getByText(/Movies · 2026/)).toBeTruthy()
       expect(screen.getByText('Dune: Part Two')).toBeTruthy()
     })
 
     // Advance to Slide 3 (Favorites - TV Series) and verify split episodes + rewatches
     fireEvent.click(screen.getByTestId('progress-2'))
     await waitFor(() => {
-      expect(screen.getByText('TV Series')).toBeTruthy()
+      expect(screen.getByText(/TV Series · 2026/)).toBeTruthy()
       expect(screen.getByText('The Pitt')).toBeTruthy()
       expect(screen.getByText('2025 • 30 eps • 2 rewatches')).toBeTruthy()
     })
@@ -106,16 +115,34 @@ describe('Wrapped Page', () => {
     // Advance to Slide 4 (Favorites - Anime)
     fireEvent.click(screen.getByTestId('progress-3'))
     await waitFor(() => {
-      expect(screen.getByText('Anime')).toBeTruthy()
+      expect(screen.getByText(/Anime · 2026/)).toBeTruthy()
       expect(screen.getByText('Solo Leveling')).toBeTruthy()
     })
 
-    // Advance to Slide 5 (Releases - Movies)
+    // Advance to Slide 5 (Best Releases podium — 1 slide for all categories)
     fireEvent.click(screen.getByTestId('progress-4'))
     await waitFor(() => {
       expect(screen.getByText(/Best Releases/)).toBeTruthy()
-      expect(screen.getByText('Movies')).toBeTruthy()
       expect(screen.getByText('Dune: Part Two')).toBeTruthy()
+      expect(screen.getByText('Shōgun')).toBeTruthy()
+      expect(screen.getByText('Solo Leveling')).toBeTruthy()
+    })
+
+    // Advance to Slide 6 (Biggest Binge)
+    fireEvent.click(screen.getByTestId('progress-5'))
+    await waitFor(() => {
+      expect(screen.getByText('Biggest Binge')).toBeTruthy()
+      expect(screen.getByText('8')).toBeTruthy()
+      expect(screen.getByText('The Pitt')).toBeTruthy()
+    })
+
+    // Advance to Slide 7 (Viewing Rhythm / Habits)
+    fireEvent.click(screen.getByTestId('progress-6'))
+    await waitFor(() => {
+      expect(screen.getByText('Your Viewing Rhythm')).toBeTruthy()
+      expect(screen.getByText('62%')).toBeTruthy()
+      expect(screen.getByText(/Night Owl/)).toBeTruthy()
+      expect(screen.getByText('14 days')).toBeTruthy()
     })
 
     // Advance to Slide 8 (Rewatch)
@@ -131,6 +158,7 @@ describe('Wrapped Page', () => {
       expect(screen.getByText('Cast, Crew & Genres')).toBeTruthy()
       expect(screen.getByText('Tom Hanks')).toBeTruthy()
       expect(screen.getByText('Christopher Nolan')).toBeTruthy()
+      expect(screen.getByText('Sci-Fi')).toBeTruthy()
     })
 
     // Advance to Slide 10 (Persona)

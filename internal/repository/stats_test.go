@@ -929,4 +929,9 @@ func TestStatsRepository_GetWrappedData_YearScopedAndSplitRewatches(t *testing.T
 	assert.Equal(t, 6, resp2026.TopFavorites.Series[0].WatchCount)
 	assert.Equal(t, 2, resp2026.TopFavorites.Series[0].DistinctEpisodes)
 	assert.Equal(t, 2, resp2026.TopFavorites.Series[0].RewatchCount)
+	require.NotNil(t, resp2026.Habits)
+	assert.Equal(t, 100, resp2026.Habits.NightOwlPct)
+	assert.Equal(t, 2, resp2026.Habits.LongestBingeEps)
+	assert.Equal(t, "The Pitt", resp2026.Habits.LongestBingeTitle)
+	assert.Equal(t, 1, resp2026.Habits.BestStreakDays)
 }

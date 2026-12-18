@@ -421,16 +421,17 @@ func (r *StatsRepository) GetWrappedData(ctx context.Context, year int) (*model.
 	}
 
 	var bingeEps int
-	var bingeTitle string
+	var bingeTitle, bingeDate string
+	var bingeCover, bingeAccent sql.NullString
 	_ = r.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) AS cnt, `+displayNameExpr+` AS name
+		SELECT COUNT(*) AS cnt, `+displayNameExpr+` AS name, t.cover_url, t.accent_hex, DATE(we.created_at) AS binge_date
 		FROM watch_events we
 		JOIN titles t ON we.title_id = t.id
 		WHERE we.created_at >= ? AND we.created_at < ? AND we.episode_id IS NOT NULL
 		GROUP BY t.id, DATE(we.created_at)
 		ORDER BY cnt DESC
 		LIMIT 1
-	`, yearStart, yearEnd).Scan(&bingeEps, &bingeTitle)
+	`, yearStart, yearEnd).Scan(&bingeEps, &bingeTitle, &bingeCover, &bingeAccent, &bingeDate)
 
 	streakRows, _ := r.db.QueryContext(ctx, `
 		SELECT DISTINCT DATE(created_at) AS day
@@ -486,6 +487,25 @@ func (r *StatsRepository) GetWrappedData(ctx context.Context, year int) (*model.
 		RewatchChampion:   rewatchChamp,
 	}
 
+	var habits *model.WrappedHabits
+	if allEvents > 0 {
+		habits = &model.WrappedHabits{
+			NightOwlPct:       nightOwlPct,
+			PeakDayOfWeek:     peakDay,
+			PeakMonth:         peakMonth,
+			LongestBingeEps:   bingeEps,
+			LongestBingeTitle: bingeTitle,
+			LongestBingeDate:  bingeDate,
+			BestStreakDays:    bestStreak,
+		}
+		if bingeCover.Valid && bingeCover.String != "" {
+			habits.LongestBingeCoverURL = &bingeCover.String
+		}
+		if bingeAccent.Valid && bingeAccent.String != "" {
+			habits.LongestBingeAccent = &bingeAccent.String
+		}
+	}
+
 	response := &model.WrappedResponse{
 		Year:              targetYear,
 		AvailableYears:    availableYears,
@@ -494,6 +514,7 @@ func (r *StatsRepository) GetWrappedData(ctx context.Context, year int) (*model.
 		TopFavorites:      topFavorites,
 		TopReleases:       topReleases,
 		RewatchChampion:   rewatchChamp,
+		Habits:            habits,
 		TopGenres:         topGenres,
 		TopActors:         topActors,
 		TopDirectors:      topDirectors,

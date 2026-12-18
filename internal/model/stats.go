@@ -86,20 +86,20 @@ type GenreStat struct {
 
 // WrappedTitleItem represents a title highlighted in Wrapped stories.
 type WrappedTitleItem struct {
-	ID            int64    `json:"id"`
-	Title         string   `json:"title"`
-	OriginalTitle *string  `json:"original_title,omitempty"`
-	Year          int      `json:"year"`
-	Type          string   `json:"type"`
-	IsAnime       bool     `json:"is_anime"`
-	CoverURL      *string  `json:"cover_url,omitempty"`
-	AccentHex     *string  `json:"accent_hex,omitempty"`
+	ID               int64    `json:"id"`
+	Title            string   `json:"title"`
+	OriginalTitle    *string  `json:"original_title,omitempty"`
+	Year             int      `json:"year"`
+	Type             string   `json:"type"`
+	IsAnime          bool     `json:"is_anime"`
+	CoverURL         *string  `json:"cover_url,omitempty"`
+	AccentHex        *string  `json:"accent_hex,omitempty"`
 	MyRating         *int     `json:"my_rating,omitempty"`
 	WatchCount       int      `json:"watch_count"`
 	DistinctEpisodes int      `json:"distinct_episodes,omitempty"`
 	RewatchCount     int      `json:"rewatch_count,omitempty"`
 	ReleaseDate      *string  `json:"release_date,omitempty"`
-	Genres        []string `json:"genres,omitempty"`
+	Genres           []string `json:"genres,omitempty"`
 }
 
 // WrappedCategoryTop holds the top 3 items for Movies, Series, and Anime.
@@ -151,6 +151,19 @@ type WrappedRawStats struct {
 	RewatchChampion   *WrappedRewatch    `json:"rewatch_champion,omitempty"`
 }
 
+// WrappedHabits holds viewing rhythm and binge highlights for a year.
+type WrappedHabits struct {
+	NightOwlPct          int     `json:"night_owl_pct"`
+	PeakDayOfWeek        string  `json:"peak_day_of_week,omitempty"`
+	PeakMonth            string  `json:"peak_month,omitempty"`
+	LongestBingeEps      int     `json:"longest_binge_eps,omitempty"`
+	LongestBingeTitle    string  `json:"longest_binge_title,omitempty"`
+	LongestBingeCoverURL *string `json:"longest_binge_cover_url,omitempty"`
+	LongestBingeAccent   *string `json:"longest_binge_accent_hex,omitempty"`
+	LongestBingeDate     string  `json:"longest_binge_date,omitempty"`
+	BestStreakDays       int     `json:"best_streak_days,omitempty"`
+}
+
 // WrappedResponse is the response structure for GET /api/stats/wrapped.
 type WrappedResponse struct {
 	Year              int                `json:"year"`
@@ -160,6 +173,7 @@ type WrappedResponse struct {
 	TopFavorites      WrappedCategoryTop `json:"top_favorites"`
 	TopReleases       WrappedCategoryTop `json:"top_releases"`
 	RewatchChampion   *WrappedRewatch    `json:"rewatch_champion,omitempty"`
+	Habits            *WrappedHabits     `json:"habits,omitempty"`
 	TopGenres         []GenreStat        `json:"top_genres"`
 	TopActors         []PersonStat       `json:"top_actors"`
 	TopDirectors      []PersonStat       `json:"top_directors"`
