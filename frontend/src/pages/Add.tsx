@@ -1,16 +1,18 @@
-import { useState, useRef, useEffect } from 'preact/hooks'
+import { useState, useRef, useEffect, useMemo } from 'preact/hooks'
 import { route } from 'preact-router'
 import clsx from 'clsx'
-import type { Title, TitleStatus } from '../types'
-import { apiFetch } from '../api'
-import { getName } from '../utils'
+import type { TMDBDiscoveryItem, Title, TitleStatus, TrendingMediaType } from '../types'
+import { apiFetch, getTrendingDiscovery } from '../api'
+import { getName, getPreferredMetadataLanguage } from '../utils'
 import { detectUrlType } from '../utils/url'
 import { routeTo } from '../routes'
-import { useTranslation } from '../i18n'
+import { getLocale, translate, useTranslation, type TranslationKey } from '../i18n'
 import { useUndo } from '../context/UndoContext'
-import { useSearchStore } from '../store'
+import { useSearchStore, useTitleStore } from '../store'
 import { CoverImage } from '../components/CoverImage'
+import { ErrorBanner } from '../components/ErrorBanner'
 import { ExternalLinks } from '../components/ExternalLinks'
+import { StatusBadge } from '../components/StatusBadge'
 import s from './Add.module.css'
 
 interface SearchItem {
@@ -56,24 +58,122 @@ function extractSharedName(params: URLSearchParams): string | null {
   return null
 }
 
+const TRENDING_TABS: ReadonlyArray<{ value: TrendingMediaType; labelKey: TranslationKey }> = [
+  { value: 'all', labelKey: 'add.trendingTabAll' },
+  { value: 'movie', labelKey: 'add.trendingTabMovies' },
+  { value: 'series', labelKey: 'add.trendingTabSeries' },
+  { value: 'anime', labelKey: 'add.trendingTabAnime' },
+]
+
+function readShareParams(): { sharedUrl: string | null; sharedName: string | null } {
+  if (typeof window === 'undefined' || !window.location.search) {
+    return { sharedUrl: null, sharedName: null }
+  }
+  const params = new URLSearchParams(window.location.search)
+  return {
+    sharedUrl: extractSharedUrl(params),
+    sharedName: extractSharedName(params),
+  }
+}
+
+function isDiscoveryOwned(item: TMDBDiscoveryItem): boolean {
+  return Boolean(item.in_library && item.local_title_id != null && item.local_title_id > 0)
+}
+
+function applyCreatedTitleToDiscovery(
+  prev: TMDBDiscoveryItem[],
+  target: TMDBDiscoveryItem,
+  created: Title,
+  fallbackStatus: TitleStatus
+): TMDBDiscoveryItem[] {
+  return prev.map((it) =>
+    it.type === target.type && it.tmdb_id === target.tmdb_id
+      ? {
+          ...it,
+          in_library: true,
+          local_title_id: created.id,
+          status: created.status ?? fallbackStatus,
+          my_rating: created.my_rating ?? null,
+          imdb_id: created.imdb_id ?? it.imdb_id ?? null,
+          radarr_id: created.radarr_id ?? null,
+          sonarr_id: created.sonarr_id ?? null,
+        }
+      : it
+  )
+}
+
+function restoreUnownedDiscovery(
+  prev: TMDBDiscoveryItem[],
+  target: TMDBDiscoveryItem
+): TMDBDiscoveryItem[] {
+  return prev.map((it) =>
+    it.type === target.type && it.tmdb_id === target.tmdb_id
+      ? {
+          ...it,
+          in_library: false,
+          local_title_id: null,
+          status: null,
+          my_rating: null,
+          radarr_id: null,
+          sonarr_id: null,
+        }
+      : it
+  )
+}
+
 export function Add({ path: _ }: { path?: string }) {
   const { t } = useTranslation()
   const { showUndo } = useUndo()
-  const [query, setQuery] = useState('')
+  const invalidateTitleStore = useTitleStore((st) => st.invalidate)
+  const [query, setQuery] = useState(() => {
+    const { sharedUrl, sharedName } = readShareParams()
+    return sharedUrl ?? sharedName ?? ''
+  })
   const [results, setResults] = useState<SearchItem[]>([])
   const [loading, setLoading] = useState(false)
   const [hideInLibrary, setHideInLibrary] = useState(false)
+
+  const [trendingType, setTrendingType] = useState<TrendingMediaType>('all')
+  const [trendingItems, setTrendingItems] = useState<TMDBDiscoveryItem[]>([])
+  const [trendingLoading, setTrendingLoading] = useState(() => {
+    const { sharedUrl, sharedName } = readShareParams()
+    return !(sharedUrl || sharedName)
+  })
+  const [trendingError, setTrendingError] = useState<string | null>(null)
+  const [trendingActionError, setTrendingActionError] = useState<string | null>(null)
+  const [trendingReloadNonce, setTrendingReloadNonce] = useState(0)
+  const [addingTrendingKeys, setAddingTrendingKeys] = useState<Record<string, boolean>>({})
+
   const inputRef = useRef<HTMLInputElement>(null)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  const trimmedQuery = query.trim()
+  const hasQuery = trimmedQuery.length > 0
+  const urlType = trimmedQuery ? detectUrlType(trimmedQuery) : null
 
   const displayedResults = hideInLibrary ? results.filter((r) => !r.localTitleId) : results
+
+  const hasTrendingInLibrary = useMemo(
+    () => trendingItems.some((item) => isDiscoveryOwned(item)),
+    [trendingItems]
+  )
+
+  const displayedTrending = useMemo(
+    () => (hideInLibrary ? trendingItems.filter((item) => !isDiscoveryOwned(item)) : trendingItems),
+    [trendingItems, hideInLibrary]
+  )
 
   useEffect(() => {
     inputRef.current?.focus()
 
-    const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '')
-    const sharedUrl = extractSharedUrl(params)
-    const sharedName = extractSharedName(params)
-
+    const { sharedUrl, sharedName } = readShareParams()
     if (sharedUrl) {
       setQuery(sharedUrl)
       const target = sharedName
@@ -89,7 +189,37 @@ export function Add({ path: _ }: { path?: string }) {
     }
   }, [])
 
-  const urlType = query.trim() ? detectUrlType(query.trim()) : null
+  // Live trending feed when search query is empty
+  useEffect(() => {
+    if (hasQuery) {
+      setTrendingLoading(false)
+      setTrendingActionError(null)
+      return
+    }
+
+    const controller = new AbortController()
+    setTrendingLoading(true)
+    setTrendingError(null)
+    setTrendingActionError(null)
+    setTrendingItems([])
+
+    getTrendingDiscovery(trendingType, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setTrendingItems(Array.isArray(res) ? res : [])
+        setTrendingLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        if (err instanceof Error && err.name === 'AbortError') return
+        const fallback = translate(getLocale(), 'add.trendingLoadFailed')
+        setTrendingItems([])
+        setTrendingError(err instanceof Error && err.message ? err.message : fallback)
+        setTrendingLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [hasQuery, trendingType, trendingReloadNonce])
 
   // Debounced live search across TMDB, AniList, and local library
   useEffect(() => {
@@ -234,6 +364,9 @@ export function Add({ path: _ }: { path?: string }) {
         }),
       })
 
+      void invalidateTitleStore()
+      if (!isMountedRef.current) return
+
       setResults((prev) =>
         prev.map((r) => (r.id === item.id ? { ...r, localTitleId: created.id, adding: false } : r))
       )
@@ -241,14 +374,75 @@ export function Add({ path: _ }: { path?: string }) {
       showUndo({
         message: t('undo.titleAdded', { title: item.title }),
         onUndo: async () => {
-          setResults((prev) =>
-            prev.map((r) => (r.id === item.id ? { ...r, localTitleId: undefined } : r))
-          )
+          if (isMountedRef.current) {
+            setResults((prev) =>
+              prev.map((r) => (r.id === item.id ? { ...r, localTitleId: undefined } : r))
+            )
+          }
           await apiFetch(`/titles/${created.id}`, { method: 'DELETE' })
+          void invalidateTitleStore()
         },
       })
     } catch {
-      setResults((prev) => prev.map((r) => (r.id === item.id ? { ...r, adding: false } : r)))
+      if (isMountedRef.current) {
+        setResults((prev) => prev.map((r) => (r.id === item.id ? { ...r, adding: false } : r)))
+      }
+    }
+  }
+
+  const handleAddTrending = async (item: TMDBDiscoveryItem, status: TitleStatus) => {
+    const itemKey = `${item.type}-${item.tmdb_id}`
+    if (isDiscoveryOwned(item) || addingTrendingKeys[itemKey]) return
+
+    setAddingTrendingKeys((prev) => ({ ...prev, [itemKey]: true }))
+    setTrendingActionError(null)
+    const prefLang = getPreferredMetadataLanguage() || 'fr'
+
+    try {
+      const created = await apiFetch<Title>('/titles', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: item.type,
+          is_anime: item.is_anime,
+          year: item.year,
+          status,
+          match_status: 'confirmed',
+          names: [{ name: item.title, language: prefLang, is_primary: true }],
+          cover_url: item.cover_url,
+          tmdb_id: item.tmdb_id,
+        }),
+      })
+
+      void invalidateTitleStore()
+      if (!isMountedRef.current) return
+
+      setTrendingItems((prev) => applyCreatedTitleToDiscovery(prev, item, created, status))
+
+      showUndo({
+        message: t('undo.titleAdded', { title: item.title }),
+        onUndo: async () => {
+          try {
+            await apiFetch(`/titles/${created.id}`, { method: 'DELETE' })
+            void invalidateTitleStore()
+            if (!isMountedRef.current) return
+            setTrendingItems((prev) => restoreUnownedDiscovery(prev, item))
+          } catch {
+            if (!isMountedRef.current) return
+            setTrendingActionError(t('add.undoFailed'))
+          }
+        },
+      })
+    } catch {
+      if (!isMountedRef.current) return
+      setTrendingActionError(t('add.addFailed', { title: item.title }))
+    } finally {
+      if (isMountedRef.current) {
+        setAddingTrendingKeys((prev) => {
+          const next = { ...prev }
+          delete next[itemKey]
+          return next
+        })
+      }
     }
   }
 
@@ -308,21 +502,244 @@ export function Add({ path: _ }: { path?: string }) {
         </div>
       )}
 
-      {/* Empty Initial State */}
-      {!query.trim() && (
-        <div className={s.center}>
-          <div className={s.centerContent}>
-            <div className={s.emptyIcon}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--ink-mute)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="16" />
-                <line x1="8" y1="12" x2="16" y2="12" />
-              </svg>
-            </div>
-            <div className={s.emptyText}>{t('add.emptyTitle')}</div>
-            <div className={s.emptyHint}>{t('add.emptyHint')}</div>
+      {/* Live Trending Feed when query is empty */}
+      {!hasQuery && (
+        <section className={s.trendingSection} aria-label={t('add.trendingTitle')}>
+          <div className={s.trendingHeader}>
+            <h2 className={s.trendingHeading}>{t('add.trendingTitle')}</h2>
+            {hasTrendingInLibrary && (
+              <button
+                type="button"
+                aria-pressed={hideInLibrary}
+                className={clsx(s.filterChip, hideInLibrary && s.filterChipActive)}
+                onClick={() => setHideInLibrary((prev) => !prev)}
+              >
+                {t('add.hideInLibrary')}
+              </button>
+            )}
           </div>
-        </div>
+
+          <div
+            className={s.trendingTabs}
+            role="tablist"
+            aria-label={t('add.trendingTabsAria')}
+          >
+            {TRENDING_TABS.map((tab) => {
+              const selected = trendingType === tab.value
+              return (
+                <button
+                  key={tab.value}
+                  id={`trending-tab-${tab.value}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls="trending-tabpanel"
+                  className={clsx(s.trendingTab, selected && s.trendingTabActive)}
+                  onClick={() => setTrendingType(tab.value)}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              )
+            })}
+          </div>
+
+          {trendingActionError && (
+            <div className={s.errorWrap}>
+              <ErrorBanner
+                message={trendingActionError}
+                onDismiss={() => setTrendingActionError(null)}
+              />
+            </div>
+          )}
+
+          <div
+            id="trending-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`trending-tab-${trendingType}`}
+          >
+            {trendingLoading && (
+              <div
+                className={s.resultsList}
+                role="status"
+                aria-label={t('add.trendingLoading')}
+              >
+                <span className={s.srOnly}>{t('add.trendingLoading')}</span>
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx} className={s.skeletonCard} aria-hidden="true">
+                    <div className={s.skeletonPoster} />
+                    <div className={s.skeletonBody}>
+                      <div className={s.skeletonLine} />
+                      <div className={s.skeletonLineShort} />
+                      <div className={s.skeletonLineWide} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!trendingLoading && trendingError && (
+              <ErrorBanner
+                message={trendingError}
+                onRetry={() => setTrendingReloadNonce((n) => n + 1)}
+              />
+            )}
+
+            {!trendingLoading && !trendingError && trendingItems.length === 0 && (
+              <div className={s.center}>
+                <div className={s.centerContent}>
+                  <div className={s.emptyIcon}>
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--ink-mute)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="16" />
+                      <line x1="8" y1="12" x2="16" y2="12" />
+                    </svg>
+                  </div>
+                  <div className={s.emptyText}>{t('add.emptyTitle')}</div>
+                  <div className={s.emptyHint}>{t('add.emptyHint')}</div>
+                </div>
+              </div>
+            )}
+
+            {!trendingLoading &&
+              !trendingError &&
+              trendingItems.length > 0 &&
+              displayedTrending.length === 0 && (
+                <div className={s.allHiddenNotice}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                    <polyline points="22 4 12 14.01 9 11.01" />
+                  </svg>
+                  <span>{t('add.trendingAllInLibrary')}</span>
+                </div>
+              )}
+
+            {!trendingLoading && !trendingError && displayedTrending.length > 0 && (
+              <div className={s.resultsList}>
+                {displayedTrending.map((item) => {
+                  const itemKey = `${item.type}-${item.tmdb_id}`
+                  const isOwned = isDiscoveryOwned(item)
+                  const isBusy = Boolean(addingTrendingKeys[itemKey])
+                  const typeLabel =
+                    item.type === 'movie'
+                      ? item.is_anime
+                        ? `${t('add.movie')} • ${t('add.anime')}`
+                        : t('add.movie')
+                      : item.is_anime
+                        ? t('add.anime')
+                        : t('add.series')
+
+                  return (
+                    <div
+                      key={itemKey}
+                      className={clsx(s.resultCard, isOwned && s.cardInLibrary)}
+                    >
+                      {isOwned && (
+                        <a
+                          href={routeTo.title(item.local_title_id!)}
+                          className={s.stretchedLink}
+                          aria-label={item.title}
+                          onClick={(e) => {
+                            if (
+                              e.metaKey ||
+                              e.ctrlKey ||
+                              e.shiftKey ||
+                              e.altKey ||
+                              e.button === 1
+                            ) {
+                              return
+                            }
+                            e.preventDefault()
+                            route(routeTo.title(item.local_title_id!))
+                          }}
+                        />
+                      )}
+
+                      <div className={s.posterWrap}>
+                        <CoverImage
+                          coverUrl={item.cover_url}
+                          type={item.type}
+                          is_anime={item.is_anime}
+                          className={s.poster}
+                          alt={item.title}
+                        />
+                      </div>
+
+                      <div className={s.resultInfo}>
+                        <div className={s.titleRow}>
+                          <span className={s.titleName} title={item.title}>
+                            {item.title}
+                          </span>
+                          <ExternalLinks
+                            tmdbId={item.tmdb_id}
+                            imdbId={item.imdb_id}
+                            type={item.type}
+                          />
+                        </div>
+
+                        <div className={s.subRow}>
+                          <span>
+                            {typeLabel}
+                            {item.year > 0 ? ` • ${item.year}` : ''}
+                          </span>
+                          {item.vote_average > 0 && (
+                            <>
+                              {' • '}
+                              <span
+                                className={s.tmdbScore}
+                                aria-label={t('add.tmdbScoreAria', {
+                                  score: item.vote_average.toFixed(1),
+                                })}
+                              >
+                                ★ {item.vote_average.toFixed(1)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {item.overview && <p className={s.overview}>{item.overview}</p>}
+
+                        <div className={s.actionsRow}>
+                          {isOwned ? (
+                            <>
+                              <span className={s.inLibraryLink}>
+                                {t('add.inLibrary')} ↗
+                              </span>
+                              {item.status && <StatusBadge status={item.status} />}
+                              {item.my_rating != null && item.my_rating > 0 && (
+                                <span className={s.personalRatingBadge}>
+                                  {t('add.personalRating', { rating: item.my_rating })}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleAddTrending(item, 'plan_to_watch')}
+                                className={s.btnAction}
+                              >
+                                {isBusy ? '...' : t('add.planToWatch')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleAddTrending(item, 'watching')}
+                                className={clsx(s.btnAction, s.btnActionPrimary)}
+                              >
+                                {isBusy ? '...' : t('add.watching')}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       {/* Loading Indicator */}
