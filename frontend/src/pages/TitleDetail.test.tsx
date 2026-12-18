@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useState } from 'preact/hooks'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { TitleDetail, applyArrDeletedToTitle } from './TitleDetail'
+import { TitleDetailCastCrew } from '../components/TitleDetailCastCrew'
 import { useApi } from '../hooks/useApi'
 import { apiFetch, getTitleRecommendations } from '../api'
 import { setLocale } from '../i18n'
@@ -1911,6 +1912,200 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
         expect(screen.getByRole('alert').textContent).toContain('Failed to undo addition')
       })
       expect(screen.getByRole('link', { name: 'Interstellar' })).toBeTruthy()
+    })
+  })
+
+  describe('Extracted sub-components integration & boundaries', () => {
+    beforeEach(() => {
+      setLocale('en')
+      vi.resetAllMocks()
+      vi.mocked(getTitleRecommendations).mockResolvedValue([])
+    })
+
+    afterEach(() => {
+      setLocale('en')
+      cleanup()
+    })
+
+    it('wires TitleDetailTopBar back navigation and active vs inactive share states', async () => {
+      const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+      const clipboardSpy = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: clipboardSpy },
+        configurable: true,
+      })
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: mockNormalSeries, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(apiFetch).mockResolvedValueOnce({ share_url: '/s/abc123' })
+
+      render(<TitleDetail id="10" />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(backSpy).toHaveBeenCalledOnce()
+
+      const shareButtons = screen.getAllByRole('button', { name: 'Share' })
+      expect(shareButtons[0].className).toContain('shareHeaderBtn')
+      expect(shareButtons[0].querySelector('[class*="shareActiveDot"]')).toBeNull()
+      fireEvent.click(shareButtons[0])
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith('/titles/10/share', { method: 'POST' })
+      })
+
+      cleanup()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: { share_url: '/s/abc123' }, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: mockNormalSeries, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="10" />)
+      const activeShareButtons = screen.getAllByRole('button', { name: 'Public link active' })
+      expect(activeShareButtons[0].className).toContain('shareHeaderBtnActive')
+      expect(activeShareButtons[0].querySelector('[class*="shareActiveDot"]')).toBeTruthy()
+      fireEvent.click(activeShareButtons[0])
+      expect(screen.getAllByRole('button', { name: 'Copy link' }).length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByRole('button', { name: 'Revoke link' }).length).toBeGreaterThanOrEqual(1)
+
+      backSpy.mockRestore()
+    })
+
+    it('renders TitleDetailHero metadata, trailer trigger, and Prowlarr button conditions', async () => {
+      const heroSeries: Title = {
+        ...mockNormalSeries,
+        status: 'plan_to_watch',
+        runtime: 125,
+        series_status: 'in_production',
+        trailer_key: 'dQw4w9WgXcQ',
+        downloaded_at: null,
+        genres: ['Drama', 'Sci-Fi'],
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: { prowlarr_configured: true }, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: heroSeries, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="10" />)
+
+      expect(screen.getByText('Series · 2024 · 2h 05m · In production')).toBeTruthy()
+      expect(screen.getByText('Drama')).toBeTruthy()
+      expect(screen.getByText('Sci-Fi')).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: /Check Prowlarr/ }))
+      expect(mockRoute).toHaveBeenCalledWith('/releases?q=Regular%20Series')
+
+      fireEvent.click(screen.getByRole('button', { name: /Trailer/ }))
+      expect(await screen.findByText(/Official Trailer — Regular Series/)).toBeTruthy()
+
+      // Boundary: downloaded_at hides Check Prowlarr even when prowlarr_configured is true
+      cleanup()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: { prowlarr_configured: true }, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return {
+          data: { ...heroSeries, downloaded_at: '2026-01-01T00:00:00Z', trailer_key: null },
+          loading: false,
+          error: null,
+          mutate: vi.fn(),
+          setData: vi.fn(),
+        }
+      })
+
+      render(<TitleDetail id="10" />)
+      expect(screen.queryByRole('button', { name: /Check Prowlarr/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Trailer/ })).toBeNull()
+    })
+
+    it('handles TitleDetailBento season batch toggle (success & error) and spoiler shield toggle', async () => {
+      const seasonSeries: Title = {
+        ...mockNormalSeries,
+        seasons: [
+          {
+            id: 1,
+            title_id: 10,
+            season_number: 1,
+            total_episodes: 2,
+            episodes: [
+              { id: 101, season_id: 1, episode: 1, name: 'Ep 1', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+              { id: 102, season_id: 1, episode: 2, name: 'Ep 2', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+            ],
+          },
+        ],
+      }
+
+      const setSettingsMock = vi.fn()
+      const mutateMock = vi.fn()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: { spoiler_shield: false }, loading: false, error: null, mutate: vi.fn(), setData: setSettingsMock }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: seasonSeries, loading: false, error: null, mutate: mutateMock, setData: vi.fn() }
+      })
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({ ...seasonSeries })
+        .mockRejectedValueOnce(new Error('network fail'))
+
+      render(<TitleDetail id="10" />)
+
+      // Toggle spoiler shield
+      const shieldBtn = screen.getByTitle('Spoiler shield off (click to enable)')
+      expect(shieldBtn.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(shieldBtn)
+      expect(setSettingsMock).toHaveBeenCalledOnce()
+      expect(apiFetch).toHaveBeenCalledWith('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ spoiler_shield: 'true' }),
+      })
+
+      // Season batch mark watched (nominal)
+      fireEvent.click(screen.getByRole('button', { name: '✓ Mark Season Watched' }))
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith('/titles/10/episodes/batch-watch', {
+          method: 'POST',
+          body: JSON.stringify({ episode_ids: [101, 102], watched: true }),
+        })
+        expect(mockShowUndo).toHaveBeenCalledOnce()
+      })
+
+      // Season batch mark watched (error surfaces ErrorBanner)
+      fireEvent.click(screen.getByRole('button', { name: '✓ Mark Season Watched' }))
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Failed to update season')
+      })
+      expect(mutateMock).toHaveBeenCalled()
+    })
+
+    it('renders nothing in TitleDetailCastCrew for null, empty, non-array, or malformed credits', () => {
+      for (const raw of [null, '[]', '{"name":"NotArray"}', 'not-json{']) {
+        const { container, unmount } = render(<TitleDetailCastCrew credits={raw} />)
+        expect(container.firstChild).toBeNull()
+        unmount()
+      }
     })
   })
 })

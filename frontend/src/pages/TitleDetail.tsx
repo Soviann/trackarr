@@ -2,14 +2,10 @@ import { useState, useMemo, useEffect, useRef } from 'preact/hooks'
 import type { CSSProperties } from 'preact'
 import clsx from 'clsx'
 import { route } from 'preact-router'
-import type { CreateTitleShareResponse, PersonRole, Settings, Title, TitleRelation } from '../types'
+import type { CreateTitleShareResponse, Season, Settings, Title, TitleRelation } from '../types'
 import { useApi } from '../hooks/useApi'
-import { computeAniListUrl, getName, getAlternativeNames, languageLabel, getTypeLabel, getStatusLabel, formatMatchSource, formatDate, formatDateTime, formatRelativeTime, formatWatchtime, hexToRgba, isUnairedOrTBA } from '../utils'
+import { computeAniListUrl, getName, getAlternativeNames, languageLabel, formatMatchSource, formatDate, formatDateTime, formatRelativeTime, formatWatchtime, hexToRgba, isUnairedOrTBA } from '../utils'
 import { apiFetch } from '../api'
-import { colors } from '../theme'
-import { SeasonTab } from '../components/SeasonTab'
-import { SeasonAniListStrip } from '../components/SeasonAniListStrip'
-import { EpisodeRow } from '../components/EpisodeRow'
 import { ActionDrawer } from '../components/ActionDrawer'
 import { RatingPrompt } from '../components/RatingPrompt'
 import { EditSheet } from '../components/EditSheet'
@@ -17,24 +13,26 @@ import { RewatchSheet } from '../components/RewatchSheet'
 import { RematchSheet } from '../components/RematchSheet'
 import { ArrPushSheet } from '../components/ArrPushSheet'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
-import { StatusBadge } from '../components/StatusBadge'
 import { WatchProviderBadges } from '../components/WatchProviderBadges'
 import { getMatchingProviders } from '../utils/providers'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { coverBackground } from '../components/CoverPlaceholder'
 import { CoverImage } from '../components/CoverImage'
 import { TitleHistory } from '../components/TitleHistory'
-import { SeasonSideStories } from '../components/SeasonSideStories'
 import { FranchiseRelationsSection } from '../components/FranchiseRelationsSection'
 import { BottomSheet } from '../components/BottomSheet'
 import { PullToRefresh } from '../components/PullToRefresh'
 import { NextEpisodeHero } from '../components/NextEpisodeHero'
 import { PersonalNotesCard } from '../components/PersonalNotesCard'
 import { RecommendationsCarousel } from '../components/RecommendationsCarousel'
+import { TitleDetailTopBar, TitleDetailHero } from '../components/TitleDetailHero'
+import { TitleDetailRatingsCard } from '../components/TitleDetailRatingsCard'
+import { TitleDetailBento } from '../components/TitleDetailBento'
+import { TitleDetailCastCrew } from '../components/TitleDetailCastCrew'
 import { routeTo } from '../routes'
 import { useTitleStore } from '../store'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
-import { useTranslation, type TranslationKey } from '../i18n'
+import { useTranslation } from '../i18n'
 import { useUndo } from '../context/UndoContext'
 import s from './TitleDetail.module.css'
 
@@ -76,32 +74,6 @@ export function applyArrDeletedToTitle(prev: Title, addImportExclusion: boolean)
   }
 }
 
-function formatSeriesStatus(st: string | null) {
-  if (!st) return ''
-  return st.charAt(0).toUpperCase() + st.slice(1).replace('_', ' ')
-}
-
-function formatRuntime(minutes: number): string {
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return h > 0 ? `${h}h ${m.toString().padStart(2, '0')}m` : `${m}m`
-}
-
-function parseJSON<T>(json: string | null): T | null {
-  if (!json) return null
-  try { return JSON.parse(json) } catch { return null }
-}
-
-const CREW_ROLE_MAP: Record<string, { filter: PersonRole; labelKey: TranslationKey }> = {
-  Director: { filter: 'director', labelKey: 'stats.director' },
-  Writer: { filter: 'writer', labelKey: 'stats.writer' },
-  Composer: { filter: 'composer', labelKey: 'stats.composer' },
-}
-
-function getCrewRoleMeta(role: string): { filter: PersonRole; labelKey: TranslationKey } | undefined {
-  return Object.prototype.hasOwnProperty.call(CREW_ROLE_MAP, role) ? CREW_ROLE_MAP[role] : undefined
-}
-
 export function TitleDetail({ id }: { id?: string; path?: string }) {
   const { data: title, loading, error, mutate, setData } = useApi<Title>(id ? `/titles/${id}` : null)
   const { data: settings, setData: setSettings } = useApi<Settings>('/settings')
@@ -117,7 +89,6 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const [showHistory, setShowHistory] = useState(false)
   const [showRewatch, setShowRewatch] = useState(false)
   const [synopsisExpanded, setSynopsisExpanded] = useState(false)
-  const [castExpanded, setCastExpanded] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
@@ -151,54 +122,25 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   }
   const name = getName(title)
   const altNames = getAlternativeNames(title)
-  const typeLabel = getTypeLabel(title.type)
   const isSonarrDeleted = title.type === 'series' && title.sonarr_id == null && Boolean(title.sonarr_deleted_at)
   const current = sortedSeasons.find((ss) => ss.season_number === activeSeason)
     ?? sortedSeasons.find((ss) => (ss.episodes ?? []).some((e) => !e.watched))
     ?? sortedSeasons[sortedSeasons.length - 1]
 
-  const currentEps = current?.episodes ?? []
-  const watched = currentEps.filter((e) => e.watched).length
-  const total = current?.total_episodes ?? currentEps.length
-  const pct = total > 0 ? (watched / total) * 100 : 0
-
-  const activeSeasonSideStories = useMemo(() => {
-    if (!current || !title.relations) return []
-    return title.relations.filter(
-      (r) =>
-        (r.season_id != null && r.season_id === current.id) ||
-        (r.season_number != null && r.season_number === current.season_number)
-    )
-  }, [current?.id, current?.season_number, title.relations])
-
-  const genres = title.genres
-  const credits = useMemo(() => {
-    const raw = parseJSON<{ name: string; role: string }[]>(title.credits)
-    return Array.isArray(raw) ? raw : null
-  }, [title.credits])
-  const crew = useMemo(() => credits?.filter((c) => getCrewRoleMeta(c.role) !== undefined) ?? [], [credits])
-  const actors = useMemo(() => credits?.filter((c) => getCrewRoleMeta(c.role) === undefined) ?? [], [credits])
-
-  const isAllSeasonWatched = useMemo(() => {
-    if (!current || !current.episodes || current.episodes.length === 0) return false
-    return current.episodes.every((e) => e.watched)
-  }, [current])
-
-  const handleSeasonToggleAll = async () => {
-    if (!current || !current.episodes || current.episodes.length === 0) return
-    const targetWatched = !isAllSeasonWatched
-    const epIds = current.episodes.map((e) => e.id)
+  const handleSeasonToggleAll = async (season: Season, targetWatched: boolean) => {
+    if (!season.episodes || season.episodes.length === 0) return
+    const epIds = season.episodes.map((e) => e.id)
     const prevTitle = title
 
     setData((prev) => {
       if (!prev) return prev
       return {
         ...prev,
-        seasons: (prev.seasons ?? []).map((s) => {
-          if (s.id !== current.id) return s
+        seasons: (prev.seasons ?? []).map((ss) => {
+          if (ss.id !== season.id) return ss
           return {
-            ...s,
-            episodes: (s.episodes ?? []).map((e) => ({ ...e, watched: targetWatched })),
+            ...ss,
+            episodes: (ss.episodes ?? []).map((e) => ({ ...e, watched: targetWatched })),
           }
         }),
       }
@@ -220,8 +162,8 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
 
       showUndo({
         message: targetWatched
-          ? t('undo.seasonMarked', { season: `S${current.season_number}` })
-          : t('undo.seasonUnmarked', { season: `S${current.season_number}` }),
+          ? t('undo.seasonMarked', { season: `S${season.season_number}` })
+          : t('undo.seasonUnmarked', { season: `S${season.season_number}` }),
         onUndo: async () => {
           setData(prevTitle)
           await apiFetch(`/titles/${title.id}/episodes/batch-watch`, {
@@ -238,6 +180,15 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
       setActionError(t('details.failedUpdateSeason'))
       mutate()
     }
+  }
+
+  const handleToggleSpoilerShield = () => {
+    const next = !spoilerShield
+    setSettings((prev) => (prev ? { ...prev, spoiler_shield: next } : prev))
+    void apiFetch('/admin/system-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ spoiler_shield: next ? 'true' : 'false' }),
+    }).catch(() => { /* best effort */ })
   }
 
   const handleRefresh = async () => {
@@ -500,11 +451,6 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
     }
   }
 
-  // Build meta line
-  const metaParts = [typeLabel, String(title.year)]
-  if (title.runtime) metaParts.push(formatRuntime(title.runtime))
-  if (title.series_status) metaParts.push(formatSeriesStatus(title.series_status))
-
   const coverBg = coverBackground(title.cover_url, title.type)
 
   const pageStyle = {
@@ -528,31 +474,11 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
       <div className={s.backdrop} aria-hidden="true" />
       <div className={s.ambientMesh} aria-hidden="true" />
 
-      {/* Hero — spacer on mobile, holds back button */}
-      <div className={s.hero}>
-        <button onClick={() => history.back()} aria-label={t('common.back')} className={s.backBtn}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="19" y1="12" x2="5" y2="12" />
-            <polyline points="12 19 5 12 12 5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          onClick={() => (hasActiveShare ? setShowShareSheet(true) : void handleShare())}
-          disabled={shareLoading}
-          aria-label={hasActiveShare ? t('share.shareActive') : t('share.share')}
-          className={clsx(s.shareHeaderBtn, hasActiveShare && s.shareHeaderBtnActive)}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="18" cy="5" r="3" />
-            <circle cx="6" cy="12" r="3" />
-            <circle cx="18" cy="19" r="3" />
-            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
-            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-          </svg>
-          {hasActiveShare && <span className={s.shareActiveDot} aria-hidden="true" />}
-        </button>
-      </div>
+      <TitleDetailTopBar
+        hasActiveShare={hasActiveShare}
+        shareLoading={shareLoading}
+        onShareClick={() => (hasActiveShare ? setShowShareSheet(true) : void handleShare())}
+      />
 
       {/* Layout Grid / Container */}
       <div className={s.layoutContainer}>
@@ -883,71 +809,17 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         {/* Right column (Desktop: identity header, hero, ratings, synopsis, seasons & episodes, cast, franchise) */}
         <div className={s.mainCol}>
           {/* Identity zone */}
-          <div className={s.identity}>
-            {/* Tablet-only authentic 2:3 poster (640px - 1023px) */}
-            <div className={s.tabletPosterWrap}>
-              <CoverImage
-                coverUrl={title.cover_url}
-                type={title.type}
-                is_anime={title.is_anime}
-                className={s.tabletPoster}
-                iconSize="36px"
-              />
-            </div>
-
-            <div className={s.identityInfo}>
-              <div className={s.identityTitle}>{name}</div>
-              <div className={s.identityMeta}>{metaParts.join(' · ')}</div>
-              {genres && genres.length > 0 && (
-                <div className={s.genrePills}>
-                  {genres.map((g) => <span key={g} className={s.genrePill}>{g}</span>)}
-                </div>
-              )}
-              <div className={s.statusRow}>
-                <div className={s.statusBadgesGroup}>
-                  <StatusBadge status={title.status} caughtUp={title.caught_up} />
-                  {(title.watch_count ?? 0) > 1 && (
-                    <span
-                      className={s.watchCountBadge}
-                      aria-label={t('details.watchCountAria', { count: title.watch_count ?? 0 })}
-                    >
-                      ×{title.watch_count}
-                    </span>
-                  )}
-                </div>
-                {title.status === 'completed' && (
-                  <button
-                    type="button"
-                    className={s.rewatchBtn}
-                    onClick={() => setShowRewatch(true)}
-                  >
-                    {t('details.rewatchAction')}
-                  </button>
-                )}
-                {title.trailer_key && (
-                  <button
-                    type="button"
-                    className={s.rewatchBtn}
-                    onClick={() => {
-                      setTrailerIframeLoaded(false)
-                      setShowTrailer(true)
-                    }}
-                  >
-                    ▶ {t('details.trailerBtn')}
-                  </button>
-                )}
-                {title.status === 'plan_to_watch' && !title.downloaded_at && settings?.prowlarr_configured && (
-                  <button
-                    type="button"
-                    className={s.rewatchBtn}
-                    onClick={() => route(`${routeTo.releases()}?q=${encodeURIComponent(name)}`)}
-                  >
-                    🔍 {t('details.checkProwlarrBtn')}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <TitleDetailHero
+            title={title}
+            name={name}
+            prowlarrConfigured={Boolean(settings?.prowlarr_configured)}
+            onOpenRewatch={() => setShowRewatch(true)}
+            onOpenTrailer={() => {
+              setTrailerIframeLoaded(false)
+              setShowTrailer(true)
+            }}
+            onCheckProwlarr={() => route(`${routeTo.releases()}?q=${encodeURIComponent(name)}`)}
+          />
 
           {/* Hero & Rating Action Row */}
           <div className={s.actionRow}>
@@ -959,88 +831,12 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             />
 
             {/* Ratings card */}
-            <div className={clsx(s.card, s.ratingsCard)}>
-              {title.my_rating != null && title.my_rating > 0 ? (
-                /* State B: Already Rated (Clean display + Edit action) */
-                <div className={s.ratingHeaderRow}>
-                  <div className={s.ratedScoreGroup}>
-                    <span className={s.statLabelTerminal}>{t('details.myRating')}</span>
-                    <span className={s.myRating}>{title.my_rating}</span>
-                    <span className={s.myRatingSuffix}>/10</span>
-                  </div>
-                  <div className={s.ratedActionsGroup}>
-                    <div className={s.extRatings}>
-                      {title.tmdb_rating != null && (
-                        <div className={s.extItem}>
-                          <div className={`${s.extScore} ${s.tmdbColor}`}>{title.tmdb_rating.toFixed(1)}</div>
-                          <div className={s.extSource}>TMDB</div>
-                        </div>
-                      )}
-                      {title.anilist_rating != null && (
-                        <div className={s.extItem}>
-                          <div className={`${s.extScore} ${s.anilistColor}`}>{title.anilist_rating}%</div>
-                          <div className={s.extSource}>AniList</div>
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className={s.btnEditRating}
-                      onClick={() => setShowRating(true)}
-                    >
-                      {t('details.editRating')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                /* State A: Unrated (Direct 1-to-10 1-tap strip) */
-                <div>
-                  <div className={s.ratingHeaderRow} style={{ marginBottom: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className={s.statLabelTerminal}>{t('details.rateThisTitle')}</span>
-                      {autoOpenImdb && title.imdb_id ? (
-                        <span
-                          className={`${s.extLinkBadge} ${s.extLinkImdb}`}
-                          title={t('ratingPrompt.saveAndRate')}
-                          data-testid="rate-strip-imdb-badge"
-                        >
-                          IMDb ↗
-                        </span>
-                      ) : (
-                        <span className={s.noRating}>{t('details.notRated')}</span>
-                      )}
-                    </div>
-                    <div className={s.extRatings}>
-                      {title.tmdb_rating != null && (
-                        <div className={s.extItem}>
-                          <div className={`${s.extScore} ${s.tmdbColor}`}>{title.tmdb_rating.toFixed(1)}</div>
-                          <div className={s.extSource}>TMDB</div>
-                        </div>
-                      )}
-                      {title.anilist_rating != null && (
-                        <div className={s.extItem}>
-                          <div className={`${s.extScore} ${s.anilistColor}`}>{title.anilist_rating}%</div>
-                          <div className={s.extSource}>AniList</div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className={s.rateStrip}>
-                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        className={s.rateBtn}
-                        onClick={() => handleSaveRating(val)}
-                        aria-label={t('ratingPrompt.rateValueAria', { val })}
-                      >
-                        {val}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            <TitleDetailRatingsCard
+              title={title}
+              autoOpenImdb={autoOpenImdb}
+              onRate={handleSaveRating}
+              onEditRating={() => setShowRating(true)}
+            />
           </div>
 
           {/* Synopsis card */}
@@ -1056,252 +852,22 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             </div>
           )}
 
-          {/* Hub Saisons & Épisodes: Studio Bento */}
-          {title.type !== 'movie' && sortedSeasons.length > 0 && (
-            <div className={s.bentoStudio}>
-              {/* Left Bento Rail: Seasons & Progress */}
-              <div className={s.bentoSeasonsCol}>
-                <div className={s.bentoSeasonsHeader}>
-                  <span className={s.bentoSectionTitle}>{t('details.bentoSeasonHeader')}</span>
-                </div>
-
-                {/* Season tabs / rail items */}
-                <div className={s.bentoSeasonsList}>
-                  {sortedSeasons.map((ss) => {
-                    const eps = ss.episodes ?? []
-                    const sWatched = eps.filter((e) => e.watched).length
-                    const sTotal = ss.total_episodes ?? eps.length
-                    const isAllW = sTotal > 0 && sWatched >= sTotal
-                    const isActive = ss.id === current?.id
-                    return (
-                      <button
-                        key={ss.id}
-                        type="button"
-                        className={clsx(s.bentoSeasonItem, isActive && s.bentoSeasonItemActive)}
-                        onClick={() => setActiveSeason(ss.season_number)}
-                        aria-label={t('details.seasonProgress', { season: ss.season_number, watched: sWatched, total: sTotal })}
-                      >
-                        <div className={s.bentoSeasonItemInfo}>
-                          <span className={s.bentoSeasonNum}>S{ss.season_number}</span>
-                          <span className={s.bentoSeasonCount}>{sWatched}/{sTotal}</span>
-                        </div>
-                        {isAllW && (
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="var(--accent)" stroke="none">
-                            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z" />
-                          </svg>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {/* Active season progress & bulk watch toggle */}
-                {current && (
-                  <div className={s.bentoActiveSeasonMeta}>
-                    <div className={s.progressTrack}>
-                      <div className={s.progressBar} style={{ width: `${pct}%` }} />
-                    </div>
-                    <div className={s.progressHeaderRow}>
-                      <div className={s.progressLabel}>
-                        {t('details.seasonProgress', { season: current.season_number, watched, total })}
-                      </div>
-                      <button
-                        type="button"
-                        className={clsx(s.seasonBatchToggle, isAllSeasonWatched && s.seasonBatchToggleWatched)}
-                        onClick={handleSeasonToggleAll}
-                        title={isAllSeasonWatched ? t('details.markSeasonUnwatched') : t('details.markSeasonWatched')}
-                        aria-label={isAllSeasonWatched ? t('details.markSeasonUnwatched') : t('details.markSeasonWatched')}
-                      >
-                        <span className={s.seasonBatchLabel}>
-                          {isAllSeasonWatched ? t('details.markSeasonUnwatched') : t('details.markSeasonWatched')}
-                        </span>
-                        <span className={s.seasonBatchBox}>
-                          {isAllSeasonWatched ? (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--accent)" stroke="none">
-                              <path d="M20 6L9 17l-5-5 1.41-1.41L9 14.17 18.59 4.58z" />
-                            </svg>
-                          ) : (
-                            <div className={s.seasonBatchEmpty} />
-                          )}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Right Bento Pane: Episode listing */}
-              <div className={s.bentoEpisodesCol}>
-                <div className={s.bentoEpisodesHeader}>
-                  <span className={s.bentoSectionTitle}>
-                    {t('details.bentoEpisodesHeader')} {current ? `— S${current.season_number}` : ''}
-                  </span>
-                  <div className={s.bentoEpisodesHeaderRight}>
-                    <button
-                      type="button"
-                      className={s.rewatchBtn}
-                      title={spoilerShield ? t('details.spoilerShieldOn') : t('details.spoilerShieldOff')}
-                      aria-pressed={spoilerShield}
-                      onClick={() => {
-                        const next = !spoilerShield
-                        setSettings((prev) => (prev ? { ...prev, spoiler_shield: next } : prev))
-                        void apiFetch('/admin/system-settings', {
-                          method: 'PUT',
-                          body: JSON.stringify({ spoiler_shield: next ? 'true' : 'false' }),
-                        }).catch(() => { /* best effort */ })
-                      }}
-                    >
-                      {spoilerShield ? '🙈' : '👁️'}
-                    </button>
-                    <span className={s.bentoShortcutsBadge} title={t('details.bentoShortcutsHint')}>
-                      {t('details.bentoShortcutsHint')}
-                    </span>
-                    <span className={s.bentoEpisodeCountPill}>
-                      {watched} / {total}
-                    </span>
-                  </div>
-                </div>
-
-                {/* AniList strip for the active season or unmapped anime series */}
-                {title.is_anime && (
-                  <SeasonAniListStrip
-                    season={current ?? {
-                      id: 0,
-                      title_id: title.id,
-                      season_number: 1,
-                      total_episodes: null,
-                      episode_count: 0,
-                      watched_count: 0,
-                      anilist_id: title.anilist_id != null ? String(title.anilist_id) : null,
-                      anilist_parts: [],
-                      episodes: [],
-                    }}
-                    onEdit={() => setRematchSeasonID(current?.id ?? 0)}
-                  />
-                )}
-
-                {/* Scrollable episode list */}
-                {current && ((current.episodes ?? []).length > 0 || activeSeasonSideStories.length > 0) && (
-                  <div className={s.bentoEpisodeScroll}>
-                    {[...(current.episodes ?? [])]
-                      .sort((a, b) => a.episode - b.episode)
-                      .map((ep) => (
-                        <EpisodeRow key={ep.id} episode={ep} onToggle={handleEpisodeToggle} spoilerShield={spoilerShield} />
-                      ))}
-
-                    {/* Side stories for the active season */}
-                    {activeSeasonSideStories.length > 0 && (
-                      <SeasonSideStories
-                        seasonNumber={current.season_number}
-                        sideStories={activeSeasonSideStories}
-                        onToggleWatched={handleToggleSideStoryWatched}
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* AniList strip for anime series without seasons */}
-          {title.type !== 'movie' && sortedSeasons.length === 0 && title.is_anime && (
-            <SeasonAniListStrip
-              season={{
-                id: 0,
-                title_id: title.id,
-                season_number: 1,
-                total_episodes: null,
-                episode_count: 0,
-                watched_count: 0,
-                anilist_id: title.anilist_id != null ? String(title.anilist_id) : null,
-                anilist_parts: [],
-                episodes: [],
-              }}
-              onEdit={() => setRematchSeasonID(0)}
-            />
-          )}
-
-          {/* Empty state for series without seasons/episodes */}
-          {title.type !== 'movie' &&
-            (sortedSeasons.length === 0 ||
-              ((current?.episodes ?? []).length === 0 && activeSeasonSideStories.length === 0)) && (
-            <div className={s.emptyEpisodes}>
-              <span>{t('details.noEpisodesYet')}</span>
-            </div>
-          )}
+          {/* Seasons & Episodes Hub: Studio Bento */}
+          <TitleDetailBento
+            title={title}
+            sortedSeasons={sortedSeasons}
+            current={current}
+            spoilerShield={spoilerShield}
+            onSelectSeason={setActiveSeason}
+            onSeasonToggleAll={handleSeasonToggleAll}
+            onEpisodeToggle={handleEpisodeToggle}
+            onToggleSideStoryWatched={handleToggleSideStoryWatched}
+            onToggleSpoilerShield={handleToggleSpoilerShield}
+            onRematchSeason={setRematchSeasonID}
+          />
 
           {/* Cast & Crew card */}
-          {credits && credits.length > 0 && (
-            <div className={s.card}>
-              <div className={s.cardLabel}>{t('details.castCrew')}</div>
-
-              {/* Crew (Director, Writer, Composer) */}
-              {crew.length > 0 && (
-                <div className={s.castList}>
-                  {crew.map((c) => {
-                    const roleMeta = getCrewRoleMeta(c.role)!
-                    const href = routeTo.person(c.name, roleMeta.filter)
-                    return (
-                      <div key={`crew-${c.name}-${c.role}`} className={s.castEntry}>
-                        <a
-                          href={href}
-                          className={s.castPerson}
-                          onClick={(e) => {
-                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) return
-                            e.preventDefault()
-                            e.stopPropagation()
-                            route(href)
-                          }}
-                        >
-                          {c.name}
-                        </a>
-                        <span className={s.castRole}>{t(roleMeta.labelKey)}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-
-              {/* Actors */}
-              {actors.length > 0 && (
-                <div className={crew.length > 0 ? s.castSection : undefined}>
-                  {crew.length > 0 && <div className={s.castSubLabel}>{t('details.actors')}</div>}
-                  <div className={s.castList}>
-                    {(castExpanded ? actors : actors.slice(0, 10)).map((c) => {
-                      const href = routeTo.person(c.name, 'actor')
-                      const roleLabel = !c.role || c.role === 'Actor' ? t('stats.actor') : c.role
-                      return (
-                        <div key={`actor-${c.name}-${c.role}`} className={s.castEntry}>
-                          <a
-                            href={href}
-                            className={s.castPerson}
-                            onClick={(e) => {
-                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) return
-                              e.preventDefault()
-                              e.stopPropagation()
-                              route(href)
-                            }}
-                          >
-                            {c.name}
-                          </a>
-                          <span className={s.castRole}>{roleLabel}</span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                  {actors.length > 10 && (
-                    <button
-                      type="button"
-                      className={s.castToggle}
-                      onClick={() => setCastExpanded(!castExpanded)}
-                    >
-                      {castExpanded ? t('details.showLess') : t('details.showMore')}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          <TitleDetailCastCrew credits={title.credits} />
 
           {/* Franchise & Watch History Hub Bar */}
           <FranchiseRelationsSection
