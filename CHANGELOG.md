@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.40.2] — 2026-12-18
+
+### Modifié
+- **Génération annuelle de Trackarr Wrapped au 15 décembre** : mise à jour de `Scheduler.CheckAnnualWrapped` (`checkAnnualWrappedAt`) pour planifier automatiquement la génération du snapshot annuel dès le 15 décembre de chaque année (tout en conservant la vérification de rattrapage de l'année précédente si nécessaire).
+
 ## [v1.40.1] — 2026-12-18
 
 ### Modifié

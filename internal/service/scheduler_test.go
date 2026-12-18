@@ -159,6 +159,42 @@ func TestScheduler_CheckAnnualWrapped(t *testing.T) {
 	assert.Len(t, tasks2, 1)
 }
 
+func TestScheduler_CheckAnnualWrappedAt_Dec15(t *testing.T) {
+	db := setupSchedulerTestDB(t)
+	statsRepo := repository.NewStatsRepository(db)
+	wrappedRepo := repository.NewWrappedRepository(db)
+	sched := NewScheduler(db, &fakeMetadataSyncer{}, &fakeCoverSyncer{}, statsRepo, wrappedRepo)
+	taskRepo := repository.NewTaskRepository(db)
+
+	relDate := "2026-05-01"
+	titleID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+		Year:        2026,
+		ReleaseDate: &relDate,
+	}, nil)
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{
+		TitleID:   titleID,
+		Source:    model.WatchEventSourceManual,
+		CreatedAt: time.Date(2026, 6, 15, 20, 0, 0, 0, time.UTC),
+	})
+
+	// Boundary: December 14 does NOT enqueue current year 2026
+	sched.checkAnnualWrappedAt(context.Background(), time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC))
+	tasks, err := taskRepo.ListPending()
+	require.NoError(t, err)
+	assert.Empty(t, tasks)
+
+	// Nominal: December 15 enqueues current year 2026
+	sched.checkAnnualWrappedAt(context.Background(), time.Date(2026, time.December, 15, 0, 5, 0, 0, time.UTC))
+	tasks, err = taskRepo.ListPending()
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, model.TaskTypeGenerateWrapped, tasks[0].TaskType)
+	assert.Contains(t, tasks[0].Payload, `"year":2026`)
+}
+
 func TestScheduler_RunMaintenance(t *testing.T) {
 	db := setupSchedulerTestDB(t)
 	sched := NewScheduler(db, nil, nil, nil, nil)

@@ -423,51 +423,63 @@ func (s *Scheduler) syncJellyfinMovies(ctx context.Context) {
 	s.recordJob("jellyfin_unwatched", start, status, fmt.Sprintf("fetched=%d created=%d errors=%d", summary.Fetched, summary.Created, summary.Errors), "")
 }
 
-// CheckAnnualWrapped checks if the previous calendar year has concluded and needs
-// an annual Wrapped snapshot generated. Snapshots are only generated at date (for the
-// immediately elapsed year), never retroactively backfilled for older historical years.
+// CheckAnnualWrapped checks if the current year (starting December 15) or the
+// immediately elapsed calendar year needs an annual Wrapped snapshot generated.
 func (s *Scheduler) CheckAnnualWrapped(ctx context.Context) {
+	s.checkAnnualWrappedAt(ctx, time.Now())
+}
+
+func (s *Scheduler) checkAnnualWrappedAt(ctx context.Context, now time.Time) {
 	if s == nil || s.wrappedRepo == nil || s.statsRepo == nil || s.writeDB == nil {
 		return
 	}
 
-	previousYear := time.Now().Year() - 1
-	if previousYear < 2025 {
-		return
+	years := make([]int, 0, 2)
+	if now.Month() == time.December && now.Day() >= 15 && now.Year() >= 2025 {
+		years = append(years, now.Year())
+	}
+	if prev := now.Year() - 1; prev >= 2025 {
+		years = append(years, prev)
 	}
 
-	has, err := s.wrappedRepo.HasSnapshot(ctx, previousYear)
+	for _, targetYear := range years {
+		s.ensureWrappedEnqueued(ctx, targetYear)
+	}
+}
+
+func (s *Scheduler) ensureWrappedEnqueued(ctx context.Context, targetYear int) {
+	has, err := s.wrappedRepo.HasSnapshot(ctx, targetYear)
 	if err != nil {
-		log.Printf("scheduler: check wrapped snapshot for %d: %v", previousYear, err)
+		log.Printf("scheduler: check wrapped snapshot for %d: %v", targetYear, err)
 		return
 	}
 	if has {
 		return
 	}
 
-	// Only enqueue if the elapsed year actually has watch activity
-	rawStats, _, err := s.statsRepo.GetWrappedData(ctx, previousYear)
+	// Only enqueue if the target year actually has watch activity
+	rawStats, _, err := s.statsRepo.GetWrappedData(ctx, targetYear)
 	if err != nil {
-		log.Printf("scheduler: check wrapped data for %d: %v", previousYear, err)
+		log.Printf("scheduler: check wrapped data for %d: %v", targetYear, err)
 		return
 	}
 	if rawStats.TotalTitles == 0 {
 		return
 	}
 
-	payload, err := json.Marshal(GenerateWrappedPayload{Year: previousYear})
+	payload, err := json.Marshal(GenerateWrappedPayload{Year: targetYear})
 	if err != nil {
-		log.Printf("scheduler: marshal generate_wrapped payload for %d: %v", previousYear, err)
+		log.Printf("scheduler: marshal generate_wrapped payload for %d: %v", targetYear, err)
 		return
 	}
 
-	dedupKey := fmt.Sprintf("generate_wrapped:%d", previousYear)
+	dedupKey := fmt.Sprintf("generate_wrapped:%d", targetYear)
 	if enqErr := database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
 		_, e := repository.NewTaskWriter(tx).Enqueue(ctx, model.TaskTypeGenerateWrapped, string(payload), &dedupKey)
 		return e
 	}); enqErr != nil {
-		log.Printf("scheduler: enqueue generate_wrapped for %d: %v", previousYear, enqErr)
+		log.Printf("scheduler: enqueue generate_wrapped for %d: %v", targetYear, enqErr)
 	} else {
-		log.Printf("scheduler: enqueued generate_wrapped for year %d", previousYear)
+		log.Printf("scheduler: enqueued generate_wrapped for year %d", targetYear)
 	}
 }
