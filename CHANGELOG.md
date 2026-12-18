@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.39.1] — 2026-12-18
+
+### Corrigé
+- **Lint CI (`admin_settings.go`) & Workflow Dependabot** : Correction de la signature de `testGemini` (`error` retourné en dernier selon la règle `ST1008`) et suppression du heredoc sensible à l'indentation dans le workflow `dependabot-antigravity-fix.yml`.
+
 ## [v1.39.0] — 2026-12-18
 
 ### Ajouté

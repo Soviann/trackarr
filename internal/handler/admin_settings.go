@@ -458,10 +458,10 @@ func (h *AdminSettingsHandler) resolveSetting(raw, key string) string {
 	return val
 }
 
-func (h *AdminSettingsHandler) testGemini(ctx context.Context, rawKeys, modelName string) (int, error, int) {
+func (h *AdminSettingsHandler) testGemini(ctx context.Context, rawKeys, modelName string) (int, int, error) {
 	resolved := h.resolveMaskedSetting(rawKeys, "gemini_api_keys")
 	if resolved == "" {
-		return 0, fmt.Errorf("missing"), http.StatusBadRequest
+		return 0, http.StatusBadRequest, fmt.Errorf("missing")
 	}
 	var cleanKeys []string
 	for _, k := range matching.ParseAPIKeys(resolved) {
@@ -470,7 +470,7 @@ func (h *AdminSettingsHandler) testGemini(ctx context.Context, rawKeys, modelNam
 		}
 	}
 	if len(cleanKeys) == 0 {
-		return 0, fmt.Errorf("none_valid"), http.StatusBadRequest
+		return 0, http.StatusBadRequest, fmt.Errorf("none_valid")
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -480,7 +480,7 @@ func (h *AdminSettingsHandler) testGemini(ctx context.Context, rawKeys, modelNam
 		matching.PlexInfo{Title: "Inception", Year: 2010, Type: "movie"},
 		matching.MatchCandidate{Title: "Inception", Year: 2010, TMDBID: 27205, IMDBID: "tt1375666"},
 	)
-	return len(cleanKeys), err, http.StatusOK
+	return len(cleanKeys), http.StatusOK, err
 }
 
 func (h *AdminSettingsHandler) TestGemini(w http.ResponseWriter, r *http.Request) error {
@@ -489,7 +489,7 @@ func (h *AdminSettingsHandler) TestGemini(w http.ResponseWriter, r *http.Request
 	}
 	_ = httputil.ReadJSON(r, &body, 4096)
 
-	count, err, status := h.testGemini(r.Context(), body.APIKeys, "")
+	count, status, err := h.testGemini(r.Context(), body.APIKeys, "")
 	if status == http.StatusBadRequest {
 		if err.Error() == "missing" {
 			return httputil.BadRequest("Clé d'API Gemini manquante")
@@ -526,7 +526,7 @@ func (h *AdminSettingsHandler) TestAI(w http.ResponseWriter, r *http.Request) er
 	modelName := h.resolveSetting(body.Model, "ai_model")
 
 	if provider == "" || provider == "gemini" {
-		_, err, status := h.testGemini(r.Context(), body.APIKeys, modelName)
+		_, status, err := h.testGemini(r.Context(), body.APIKeys, modelName)
 		if status == http.StatusBadRequest {
 			if err.Error() == "missing" {
 				return httputil.BadRequest("Missing Gemini API key")
