@@ -945,6 +945,8 @@ export const fr: TranslationSchema = {
     seriesEpisodesDetail: '{plays} épisodes scrobblés ({distinct} uniques)',
     movieWatches: '{count} visionnages',
     seriesEpisodesWatched: '{count} épisodes',
+    seriesRewatches: '{count} revisionnages',
+    seriesRewatchSingle: '1 revisionnage',
     movieRewatch: 'Film champion du revisionnage',
     seriesRewatch: 'Série championne du revisionnage',
     slide5Title: 'Cast, Équipe & Genres',

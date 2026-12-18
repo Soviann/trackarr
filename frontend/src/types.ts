@@ -614,6 +614,8 @@ export interface WrappedTitleItem {
   accent_hex?: string | null
   my_rating?: number | null
   watch_count: number
+  distinct_episodes?: number
+  rewatch_count?: number
   release_date?: string | null
   genres?: string[] | null
 }
