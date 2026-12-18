@@ -34,9 +34,16 @@ func (r *StatsRepository) queryWrappedTitleItems(ctx context.Context, query stri
 			&accent,
 			&rating,
 			&item.WatchCount,
+			&item.DistinctEpisodes,
 			&releaseDate,
 		); err != nil {
 			return nil, err
+		}
+		if item.Type != string(model.TitleTypeMovie) && item.DistinctEpisodes > 0 {
+			cycles := int(math.Round(float64(item.WatchCount) / float64(item.DistinctEpisodes)))
+			if cycles > 1 {
+				item.RewatchCount = cycles - 1
+			}
 		}
 		item.Title = name
 		if origTitle.Valid && origTitle.String != "" {
@@ -146,6 +153,7 @@ func (r *StatsRepository) GetWrappedData(ctx context.Context, year int) (*model.
 				ELSE (COUNT(CASE WHEN we.source IN ('plex', 'jellyfin', 'emby') AND we.episode_id IS NOT NULL THEN 1 END) +
 				      COUNT(DISTINCT CASE WHEN we.source NOT IN ('plex', 'jellyfin', 'emby') AND we.episode_id IS NOT NULL THEN we.episode_id END))
 			END AS watch_count,
+			COUNT(DISTINCT CASE WHEN we.episode_id IS NOT NULL THEN we.episode_id END) AS distinct_episodes,
 			t.release_date
 		FROM watch_events we
 		JOIN titles t ON we.title_id = t.id

@@ -94,9 +94,11 @@ type WrappedTitleItem struct {
 	IsAnime       bool     `json:"is_anime"`
 	CoverURL      *string  `json:"cover_url,omitempty"`
 	AccentHex     *string  `json:"accent_hex,omitempty"`
-	MyRating      *int     `json:"my_rating,omitempty"`
-	WatchCount    int      `json:"watch_count"`
-	ReleaseDate   *string  `json:"release_date,omitempty"`
+	MyRating         *int     `json:"my_rating,omitempty"`
+	WatchCount       int      `json:"watch_count"`
+	DistinctEpisodes int      `json:"distinct_episodes,omitempty"`
+	RewatchCount     int      `json:"rewatch_count,omitempty"`
+	ReleaseDate      *string  `json:"release_date,omitempty"`
 	Genres        []string `json:"genres,omitempty"`
 }
 

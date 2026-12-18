@@ -861,18 +861,72 @@ func TestStatsRepository_GetWrappedData_ExcludesManualRewatches(t *testing.T) {
 
 	require.Len(t, resp.TopFavorites.Series, 2)
 	var manualSeriesCount, plexSeriesCount int
+	var manualDistinct, plexDistinct, manualRewatches, plexRewatches int
 	for _, s := range resp.TopFavorites.Series {
 		switch s.ID {
 		case manualSeriesID:
 			manualSeriesCount = s.WatchCount
+			manualDistinct = s.DistinctEpisodes
+			manualRewatches = s.RewatchCount
 		case plexSeriesID:
 			plexSeriesCount = s.WatchCount
+			plexDistinct = s.DistinctEpisodes
+			plexRewatches = s.RewatchCount
 		}
 	}
 	assert.Equal(t, 2, manualSeriesCount, "manual series rewatches must remain capped at 1 per distinct episode")
+	assert.Equal(t, 2, manualDistinct)
+	assert.Equal(t, 0, manualRewatches)
 	assert.Equal(t, 4, plexSeriesCount, "plex scrobbles count in full")
+	assert.Equal(t, 2, plexDistinct)
+	assert.Equal(t, 1, plexRewatches)
 
 	require.NotNil(t, resp.RewatchChampion)
 	assert.Equal(t, "Plex Rewatched Series", resp.RewatchChampion.Title.Title)
 	assert.Equal(t, 2, resp.RewatchChampion.TotalPlays)
+}
+
+func TestStatsRepository_GetWrappedData_YearScopedAndSplitRewatches(t *testing.T) {
+	db := setupTestDB(t)
+	repo := repository.NewStatsRepository(db)
+
+	// Series watched in 2025 (1x) and rewatched twice in 2026 (3x total, 2x in 2026 = 1 rewatch in 2026)
+	pittID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeSeries, Year: 2025, Runtime: ptr(45),
+		Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, MyRating: ptr(10),
+	}, []model.TitleName{{Name: "The Pitt", Language: "en", IsPrimary: true}})
+	s1 := testutil.GetOrCreateSeason(t, db, pittID, 1)
+	ep1 := testutil.SeedEpisode(t, db, s1.ID, 1, "2025-01-09", true)
+	ep2 := testutil.SeedEpisode(t, db, s1.ID, 2, "2025-01-09", true)
+
+	// 2025 watch
+	ts2025 := time.Date(2025, 4, 10, 20, 0, 0, 0, time.UTC)
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: pittID, EpisodeID: &ep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts2025})
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: pittID, EpisodeID: &ep2.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts2025})
+
+	// 2026: 3 viewings in 2026 (initial + 2 rewatches = 6 plays across 2 distinct episodes)
+	for i := 0; i < 3; i++ {
+		ts2026 := time.Date(2026, time.Month(2+i), 15, 21, 0, 0, 0, time.UTC)
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: pittID, EpisodeID: &ep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts2026})
+		testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: pittID, EpisodeID: &ep2.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts2026})
+	}
+
+	// Anime watched only in 2025 — must NOT appear in 2026 Wrapped
+	oldAnimeID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeSeries, IsAnime: true, Year: 2025, Runtime: ptr(24),
+		Status: model.TitleStatusCompleted, MatchStatus: model.MatchStatusConfirmed, MyRating: ptr(10),
+	}, []model.TitleName{{Name: "Old Anime 2025", Language: "en", IsPrimary: true}})
+	as1 := testutil.GetOrCreateSeason(t, db, oldAnimeID, 1)
+	aep1 := testutil.SeedEpisode(t, db, as1.ID, 1, "2025-01-01", true)
+	testutil.CreateWatchEvent(t, db, &model.WatchEvent{TitleID: oldAnimeID, EpisodeID: &aep1.ID, Source: model.WatchEventSourcePlex, CreatedAt: ts2025})
+
+	_, resp2026, err := repo.GetWrappedData(context.Background(), 2026)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resp2026.Overview.TotalTitles)
+	assert.Equal(t, 0, resp2026.Overview.TotalAnime)
+	assert.Empty(t, resp2026.TopFavorites.Anime)
+	require.Len(t, resp2026.TopFavorites.Series, 1)
+	assert.Equal(t, 6, resp2026.TopFavorites.Series[0].WatchCount)
+	assert.Equal(t, 2, resp2026.TopFavorites.Series[0].DistinctEpisodes)
+	assert.Equal(t, 2, resp2026.TopFavorites.Series[0].RewatchCount)
 }

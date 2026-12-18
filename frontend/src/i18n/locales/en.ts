@@ -1046,6 +1046,8 @@ export const en = {
     seriesEpisodesDetail: '{plays} episodes scrobbled ({distinct} unique)',
     movieWatches: '{count} viewings',
     seriesEpisodesWatched: '{count} eps',
+    seriesRewatches: '{count} rewatches',
+    seriesRewatchSingle: '1 rewatch',
     movieRewatch: 'Movie rewatch champion',
     seriesRewatch: 'Rewatch champion series',
     slide5Title: 'Cast, Crew & Genres',

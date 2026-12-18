@@ -28,6 +28,7 @@ const sampleWrapped: WrappedResponse = {
     ],
     series: [
       { id: 2, title: 'Shōgun', year: 2026, type: 'series', is_anime: false, my_rating: 9, watch_count: 10 },
+      { id: 4, title: 'The Pitt', year: 2025, type: 'series', is_anime: false, my_rating: 10, watch_count: 90, distinct_episodes: 30, rewatch_count: 2 },
     ],
     anime: [
       { id: 3, title: 'Solo Leveling', year: 2026, type: 'series', is_anime: true, my_rating: 8, watch_count: 12 },
@@ -39,6 +40,7 @@ const sampleWrapped: WrappedResponse = {
     ],
     series: [
       { id: 2, title: 'Shōgun', year: 2026, type: 'series', is_anime: false, my_rating: 9, watch_count: 10 },
+      { id: 4, title: 'The Pitt', year: 2025, type: 'series', is_anime: false, my_rating: 10, watch_count: 90, distinct_episodes: 30, rewatch_count: 2 },
     ],
     anime: [
       { id: 3, title: 'Solo Leveling', year: 2026, type: 'series', is_anime: true, my_rating: 8, watch_count: 12 },
@@ -85,37 +87,54 @@ describe('Wrapped Page', () => {
       expect(screen.getByText('310')).toBeTruthy()
     })
 
-    // Advance to Slide 2 (Favorites)
+    // Advance to Slide 2 (Favorites - Movies)
     fireEvent.click(screen.getByTestId('progress-1'))
     await waitFor(() => {
       expect(screen.getByText('Top Favorites')).toBeTruthy()
+      expect(screen.getByText('Movies')).toBeTruthy()
       expect(screen.getByText('Dune: Part Two')).toBeTruthy()
     })
 
-    // Advance to Slide 3 (Releases)
+    // Advance to Slide 3 (Favorites - TV Series) and verify split episodes + rewatches
     fireEvent.click(screen.getByTestId('progress-2'))
     await waitFor(() => {
+      expect(screen.getByText('TV Series')).toBeTruthy()
+      expect(screen.getByText('The Pitt')).toBeTruthy()
+      expect(screen.getByText('2025 • 30 eps • 2 rewatches')).toBeTruthy()
+    })
+
+    // Advance to Slide 4 (Favorites - Anime)
+    fireEvent.click(screen.getByTestId('progress-3'))
+    await waitFor(() => {
+      expect(screen.getByText('Anime')).toBeTruthy()
+      expect(screen.getByText('Solo Leveling')).toBeTruthy()
+    })
+
+    // Advance to Slide 5 (Releases - Movies)
+    fireEvent.click(screen.getByTestId('progress-4'))
+    await waitFor(() => {
       expect(screen.getByText(/Best Releases/)).toBeTruthy()
+      expect(screen.getByText('Movies')).toBeTruthy()
       expect(screen.getByText('Dune: Part Two')).toBeTruthy()
     })
 
-    // Advance to Slide 4 (Rewatch)
-    fireEvent.click(screen.getByTestId('progress-3'))
+    // Advance to Slide 8 (Rewatch)
+    fireEvent.click(screen.getByTestId('progress-7'))
     await waitFor(() => {
       expect(screen.getByText('Rewatch Champion')).toBeTruthy()
       expect(screen.getByText('Dune: Part Two')).toBeTruthy()
     })
 
-    // Advance to Slide 5 (Cast & Genres)
-    fireEvent.click(screen.getByTestId('progress-4'))
+    // Advance to Slide 9 (Cast & Genres)
+    fireEvent.click(screen.getByTestId('progress-8'))
     await waitFor(() => {
       expect(screen.getByText('Cast, Crew & Genres')).toBeTruthy()
       expect(screen.getByText('Tom Hanks')).toBeTruthy()
       expect(screen.getByText('Christopher Nolan')).toBeTruthy()
     })
 
-    // Advance to Slide 6 (Persona)
-    fireEvent.click(screen.getByTestId('progress-5'))
+    // Advance to Slide 10 (Persona)
+    fireEvent.click(screen.getByTestId('progress-9'))
     await waitFor(() => {
       expect(screen.getByText('Your AI Viewing Persona')).toBeTruthy()
       expect(screen.getByText('The Nocturnal Cinephile')).toBeTruthy()

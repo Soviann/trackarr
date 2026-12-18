@@ -1,14 +1,31 @@
-import { useState, useEffect, useCallback, useRef } from 'preact/hooks'
+import { useState, useEffect, useCallback, useMemo } from 'preact/hooks'
 import { route } from 'preact-router'
 import { routeTo } from '../routes'
 import { apiFetch } from '../api'
 import { getCoverUrl, formatWatchtime } from '../utils'
 import { useTranslation, getLocaleTag, type TranslationKey } from '../i18n'
-import type { WrappedResponse, WrappedTitleItem, TitleType } from '../types'
+import type { WrappedResponse, WrappedTitleItem } from '../types'
 import s from './Wrapped.module.css'
 
-const TOTAL_SLIDES = 6
 const SLIDE_DURATION_MS = 8000 // 8 seconds per slide auto-advance
+
+type CategoryKey = 'movies' | 'series' | 'anime'
+
+type WrappedSlide =
+  | { id: 'overview'; coverUrl: string | null; accentClass?: string }
+  | { id: `favorites-${CategoryKey}`; kind: 'favorites'; category: CategoryKey; titles: WrappedTitleItem[]; coverUrl: string | null; accentClass: string }
+  | { id: `releases-${CategoryKey}`; kind: 'releases'; category: CategoryKey; titles: WrappedTitleItem[]; coverUrl: string | null; accentClass: string }
+  | { id: 'rewatch'; coverUrl: string | null; accentClass: string }
+  | { id: 'cast-genres'; coverUrl: string | null; accentClass?: string }
+  | { id: 'persona'; coverUrl: string | null; accentClass?: string }
+
+const CATEGORY_ORDER: CategoryKey[] = ['movies', 'series', 'anime']
+
+const CATEGORY_META: Record<CategoryKey, { emoji: string; labelKey: TranslationKey; accentClass: string }> = {
+  movies: { emoji: '🎬', labelKey: 'wrapped.categoryMovies', accentClass: s.themeMovies },
+  series: { emoji: '📺', labelKey: 'wrapped.categorySeries', accentClass: s.themeSeries },
+  anime: { emoji: '⛩️', labelKey: 'wrapped.categoryAnime', accentClass: s.themeAnime },
+}
 
 interface WrappedProps {
   path?: string
@@ -24,11 +41,65 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
   const [isManuallyPaused, setIsManuallyPaused] = useState(false)
   const [isHolding, setIsHolding] = useState(false)
   const [slideProgress, setSlideProgress] = useState(0)
-  const [selectedCategoryFav, setSelectedCategoryFav] = useState<'movies' | 'series' | 'anime'>('movies')
-  const [selectedCategoryRel, setSelectedCategoryRel] = useState<'movies' | 'series' | 'anime'>('movies')
 
   const isPaused = isManuallyPaused || isHolding
   const queryYear = urlYear || new URLSearchParams(window.location.search).get('year') || ''
+
+  const slides = useMemo<WrappedSlide[]>(() => {
+    if (!data || data.overview.total_titles === 0) return []
+    const list: WrappedSlide[] = [
+      {
+        id: 'overview',
+        coverUrl:
+          data.top_favorites.movies[0]?.cover_url ||
+          data.top_favorites.series[0]?.cover_url ||
+          data.top_favorites.anime[0]?.cover_url ||
+          null,
+      },
+    ]
+
+    for (const category of CATEGORY_ORDER) {
+      const titles = data.top_favorites[category] || []
+      if (titles.length > 0) {
+        list.push({
+          id: `favorites-${category}`,
+          kind: 'favorites',
+          category,
+          titles,
+          coverUrl: titles[0]?.cover_url ?? null,
+          accentClass: CATEGORY_META[category].accentClass,
+        })
+      }
+    }
+
+    for (const category of CATEGORY_ORDER) {
+      const titles = data.top_releases[category] || []
+      if (titles.length > 0) {
+        list.push({
+          id: `releases-${category}`,
+          kind: 'releases',
+          category,
+          titles,
+          coverUrl: titles[0]?.cover_url ?? null,
+          accentClass: CATEGORY_META[category].accentClass,
+        })
+      }
+    }
+
+    if (data.rewatch_champion) {
+      list.push({
+        id: 'rewatch',
+        coverUrl: data.rewatch_champion.title?.cover_url ?? null,
+        accentClass: s.themeRewatch,
+      })
+    }
+
+    list.push({ id: 'cast-genres', coverUrl: null })
+    list.push({ id: 'persona', coverUrl: null })
+    return list
+  }, [data])
+
+  const totalSlides = slides.length
 
   // Load Wrapped data
   const loadData = useCallback(() => {
@@ -57,13 +128,13 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
   // Slide navigation
   const nextSlide = useCallback(() => {
     setCurrentSlide((prev) => {
-      if (prev < TOTAL_SLIDES - 1) {
+      if (prev < totalSlides - 1) {
         setSlideProgress(0)
         return prev + 1
       }
       return prev
     })
-  }, [])
+  }, [totalSlides])
 
   const prevSlide = useCallback(() => {
     setCurrentSlide((prev) => {
@@ -82,7 +153,7 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
 
   // Timer auto-advance (stops on the last slide to let the user review)
   useEffect(() => {
-    if (loading || !data || isPaused || currentSlide >= TOTAL_SLIDES - 1) return
+    if (loading || !data || totalSlides === 0 || isPaused || currentSlide >= totalSlides - 1) return
 
     const interval = 50
     const step = (interval / SLIDE_DURATION_MS) * 100
@@ -98,7 +169,7 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
     }, interval)
 
     return () => clearInterval(timer)
-  }, [loading, data, isPaused, nextSlide, currentSlide])
+  }, [loading, data, totalSlides, isPaused, nextSlide, currentSlide])
 
   // Keyboard navigation
   useEffect(() => {
@@ -186,25 +257,15 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
     )
   }
 
-  // Dynamic backdrop cover based on slide
-  let currentCoverUrl: string | null = null
-  if (currentSlide === 1) {
-    currentCoverUrl = data.top_favorites[selectedCategoryFav]?.[0]?.cover_url ?? null
-  } else if (currentSlide === 2) {
-    currentCoverUrl = data.top_releases[selectedCategoryRel]?.[0]?.cover_url ?? null
-  } else if (currentSlide === 3) {
-    currentCoverUrl = data.rewatch_champion?.title?.cover_url ?? null
-  } else if (currentSlide === 0) {
-    currentCoverUrl = data.top_favorites.movies[0]?.cover_url || data.top_favorites.series[0]?.cover_url || null
-  }
-
-  const backdropStyle = currentCoverUrl
-    ? { backgroundImage: `url(${getCoverUrl(currentCoverUrl)})` }
+  // Dynamic backdrop cover & theme accent based on active slide
+  const activeSlide = slides[currentSlide] ?? slides[0]
+  const backdropStyle = activeSlide?.coverUrl
+    ? { backgroundImage: `url(${getCoverUrl(activeSlide.coverUrl)})` }
     : undefined
 
   return (
     <div
-      className={s.container}
+      className={`${s.container} ${activeSlide?.accentClass ?? ''}`}
       onMouseDown={() => setIsHolding(true)}
       onMouseUp={() => setIsHolding(false)}
       onTouchStart={() => setIsHolding(true)}
@@ -216,13 +277,13 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
       {/* Progress Bars & Controls */}
       <div className={s.topBar}>
         <div className={s.progressContainer}>
-          {Array.from({ length: TOTAL_SLIDES }).map((_, idx) => {
+          {slides.map((slide, idx) => {
             let width = '0%'
             if (idx < currentSlide) width = '100%'
-            else if (idx === currentSlide) width = currentSlide === TOTAL_SLIDES - 1 ? '100%' : `${slideProgress}%`
+            else if (idx === currentSlide) width = currentSlide === totalSlides - 1 ? '100%' : `${slideProgress}%`
             return (
               <button
-                key={idx}
+                key={slide.id}
                 type="button"
                 data-testid={`progress-${idx}`}
                 className={s.progressBarBg}
@@ -305,28 +366,21 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
           }}
         />
 
-        {currentSlide === 0 && <SlideOverview data={data} t={t} />}
-        {currentSlide === 1 && (
-          <SlideFavorites
-            topFavorites={data.top_favorites}
-            category={selectedCategoryFav}
-            onSelectCategory={setSelectedCategoryFav}
+        {activeSlide?.id === 'overview' && <SlideOverview key="overview" data={data} t={t} />}
+        {(activeSlide?.id.startsWith('favorites-') || activeSlide?.id.startsWith('releases-')) && 'category' in activeSlide && (
+          <SlideCategoryRanking
+            key={activeSlide.id}
+            kind={activeSlide.kind}
+            category={activeSlide.category}
+            titles={activeSlide.titles}
             year={data.year}
             t={t}
           />
         )}
-        {currentSlide === 2 && (
-          <SlideReleases
-            topReleases={data.top_releases}
-            category={selectedCategoryRel}
-            onSelectCategory={setSelectedCategoryRel}
-            year={data.year}
-            t={t}
-          />
-        )}
-        {currentSlide === 3 && <SlideRewatch rewatch={data.rewatch_champion} year={data.year} t={t} />}
-        {currentSlide === 4 && (
+        {activeSlide?.id === 'rewatch' && <SlideRewatch key="rewatch" rewatch={data.rewatch_champion} year={data.year} t={t} />}
+        {activeSlide?.id === 'cast-genres' && (
           <SlideCastAndGenres
+            key="cast-genres"
             actors={data.top_actors}
             directors={data.top_directors}
             genres={data.top_genres}
@@ -334,8 +388,9 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
             t={t}
           />
         )}
-        {currentSlide === 5 && (
+        {activeSlide?.id === 'persona' && (
           <SlidePersona
+            key="persona"
             persona={data.persona}
             year={data.year}
             createdAt={data.created_at}
@@ -427,134 +482,108 @@ function SlideOverview({
   )
 }
 
-// Slide 2: Top Favorites
-function SlideFavorites({
-  topFavorites,
-  category,
-  onSelectCategory,
-  year,
-  t,
-}: {
-  topFavorites: WrappedResponse['top_favorites']
-  category: 'movies' | 'series' | 'anime'
-  onSelectCategory: (c: 'movies' | 'series' | 'anime') => void
-  year: number
+function formatTitleMeta(
+  item: WrappedTitleItem,
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
-}) {
-  const titles = topFavorites[category] || []
-
-  return (
-    <div className={s.slideContent}>
-      <div className={s.slideHeader}>
-        <h1 className={s.slideTitle}>{t('wrapped.slide2Title')}</h1>
-        <p className={s.slideSubtitle}>{t('wrapped.slide2Subtitle', { year })}</p>
-      </div>
-
-      <div className={s.categoryTabs} onClick={(e) => e.stopPropagation()}>
-        <button
-          className={`${s.categoryTab} ${category === 'movies' ? s.categoryTabActive : ''}`}
-          onClick={() => onSelectCategory('movies')}
-        >
-          🎬 {t('wrapped.categoryMovies')}
-        </button>
-        <button
-          className={`${s.categoryTab} ${category === 'series' ? s.categoryTabActive : ''}`}
-          onClick={() => onSelectCategory('series')}
-        >
-          📺 {t('wrapped.categorySeries')}
-        </button>
-        <button
-          className={`${s.categoryTab} ${category === 'anime' ? s.categoryTabActive : ''}`}
-          onClick={() => onSelectCategory('anime')}
-        >
-          ⛩️ {t('wrapped.categoryAnime')}
-        </button>
-      </div>
-
-      <div className={s.titlesList}>
-        {titles.length === 0 ? (
-          <p className={s.emptyDesc}>{t('wrapped.noFavorites')}</p>
-        ) : (
-          titles.map((item, idx) => <TitleRowItem key={item.id} item={item} rank={idx + 1} t={t} />)
-        )}
-      </div>
-    </div>
-  )
-}
-
-// Slide 3: Top Releases
-function SlideReleases({
-  topReleases,
-  category,
-  onSelectCategory,
-  year,
-  t,
-}: {
-  topReleases: WrappedResponse['top_releases']
-  category: 'movies' | 'series' | 'anime'
-  onSelectCategory: (c: 'movies' | 'series' | 'anime') => void
-  year: number
-  t: (key: TranslationKey, params?: Record<string, string | number>) => string
-}) {
-  const titles = topReleases[category] || []
-
-  return (
-    <div className={s.slideContent}>
-      <div className={s.slideHeader}>
-        <h1 className={s.slideTitle}>{t('wrapped.slide3Title', { year })}</h1>
-        <p className={s.slideSubtitle}>{t('wrapped.slide3Subtitle')}</p>
-      </div>
-
-      <div className={s.categoryTabs} onClick={(e) => e.stopPropagation()}>
-        <button
-          className={`${s.categoryTab} ${category === 'movies' ? s.categoryTabActive : ''}`}
-          onClick={() => onSelectCategory('movies')}
-        >
-          🎬 {t('wrapped.categoryMovies')}
-        </button>
-        <button
-          className={`${s.categoryTab} ${category === 'series' ? s.categoryTabActive : ''}`}
-          onClick={() => onSelectCategory('series')}
-        >
-          📺 {t('wrapped.categorySeries')}
-        </button>
-        <button
-          className={`${s.categoryTab} ${category === 'anime' ? s.categoryTabActive : ''}`}
-          onClick={() => onSelectCategory('anime')}
-        >
-          ⛩️ {t('wrapped.categoryAnime')}
-        </button>
-      </div>
-
-      <div className={s.titlesList}>
-        {titles.length === 0 ? (
-          <p className={s.emptyDesc}>{t('wrapped.noReleases', { year })}</p>
-        ) : (
-          titles.map((item, idx) => <TitleRowItem key={item.id} item={item} rank={idx + 1} t={t} />)
-        )}
-      </div>
-    </div>
-  )
-}
-
-function TitleRowItem({ item, rank, t }: { item: WrappedTitleItem; rank: number; t: (key: TranslationKey, params?: Record<string, string | number>) => string }) {
-  const rankClass = rank === 1 ? s.rank1 : rank === 2 ? s.rank2 : s.rank3
-  const cover = getCoverUrl(item.cover_url)
+): string {
   const isMovie = item.type === 'movie'
-  const countLabel = item.watch_count > 1
-    ? (isMovie ? t('wrapped.movieWatches', { count: item.watch_count }) : t('wrapped.seriesEpisodesWatched', { count: item.watch_count }))
+  const episodesCount = !isMovie && item.distinct_episodes != null && item.distinct_episodes > 0
+    ? item.distinct_episodes
+    : item.watch_count
+  const countLabel = isMovie
+    ? (item.watch_count > 1 ? t('wrapped.movieWatches', { count: item.watch_count }) : '')
+    : (episodesCount > 0 ? t('wrapped.seriesEpisodesWatched', { count: episodesCount }) : '')
+  const rewatchLabel = !isMovie && item.rewatch_count != null && item.rewatch_count > 0
+    ? (item.rewatch_count === 1
+      ? t('wrapped.seriesRewatchSingle')
+      : t('wrapped.seriesRewatches', { count: item.rewatch_count }))
     : ''
 
+  const metaParts: string[] = []
+  if (item.year) metaParts.push(`${item.year}`)
+  if (countLabel) metaParts.push(countLabel)
+  if (rewatchLabel) metaParts.push(rewatchLabel)
+  return metaParts.join(' • ')
+}
+
+// Dedicated Spotify Wrapped-style ranking slide per category
+function SlideCategoryRanking({
+  kind,
+  category,
+  titles,
+  year,
+  t,
+}: {
+  kind: 'favorites' | 'releases'
+  category: CategoryKey
+  titles: WrappedTitleItem[]
+  year: number
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string
+}) {
+  const meta = CATEGORY_META[category]
+  const title = kind === 'favorites' ? t('wrapped.slide2Title') : t('wrapped.slide3Title', { year })
+  const subtitle = kind === 'favorites' ? t('wrapped.slide2Subtitle', { year }) : t('wrapped.slide3Subtitle')
+  const [champion, ...runnersUp] = titles
+
   return (
-    <div className={s.titleRowCard}>
+    <div className={s.slideContent}>
+      <div className={s.slideHeader}>
+        <div className={s.categoryKicker}>
+          <span>{meta.emoji}</span>
+          <span>{t(meta.labelKey)}</span>
+        </div>
+        <h1 className={s.slideTitle}>{title}</h1>
+        <p className={s.slideSubtitle}>{subtitle}</p>
+      </div>
+
+      {champion && (
+        <div className={s.spotlightCard}>
+          <div className={`${s.spotlightRank} ${s.rank1}`}>#1</div>
+          {champion.cover_url && (
+            <img src={getCoverUrl(champion.cover_url)} alt={champion.title} className={s.spotlightPoster} />
+          )}
+          <div className={s.spotlightInfo}>
+            <div className={s.spotlightName}>{champion.title}</div>
+            <div className={s.spotlightMeta}>{formatTitleMeta(champion, t)}</div>
+            {champion.my_rating != null && (
+              <div className={s.spotlightRating}>★ {champion.my_rating}</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {runnersUp.length > 0 && (
+        <div className={s.titlesList}>
+          {runnersUp.map((item, idx) => (
+            <TitleRowItem key={item.id} item={item} rank={idx + 2} delayIndex={idx + 1} t={t} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TitleRowItem({
+  item,
+  rank,
+  delayIndex = 0,
+  t,
+}: {
+  item: WrappedTitleItem
+  rank: number
+  delayIndex?: number
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string
+}) {
+  const rankClass = rank === 1 ? s.rank1 : rank === 2 ? s.rank2 : s.rank3
+  const cover = getCoverUrl(item.cover_url)
+
+  return (
+    <div className={s.titleRowCard} style={{ animationDelay: `${delayIndex * 90}ms` }}>
       <div className={`${s.rankBadge} ${rankClass}`}>#{rank}</div>
       {cover && <img src={cover} alt={item.title} className={s.posterThumb} />}
       <div className={s.titleRowInfo}>
         <div className={s.titleRowName}>{item.title}</div>
-        <div className={s.titleRowMeta}>
-          {item.year ? `${item.year}` : ''}
-          {countLabel ? ` • ${countLabel}` : ''}
-        </div>
+        <div className={s.titleRowMeta}>{formatTitleMeta(item, t)}</div>
       </div>
       {item.my_rating != null && <div className={s.ratingPill}>★ {item.my_rating}</div>}
     </div>
