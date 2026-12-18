@@ -453,6 +453,9 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
           if (endpoint === '/settings') {
             return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
           }
+          if (endpoint?.endsWith('/history')) {
+            return { data: [], loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
           return {
             data: movie,
             loading: false,
@@ -1123,16 +1126,22 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
         if (endpoint === '/settings') {
           return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
         }
+        if (endpoint?.endsWith('/history')) {
+          return { data: [], loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
         return { data: completedMovie, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
       })
 
       render(<TitleDetail id="20" />)
       expect(screen.getByText('×2')).toBeTruthy()
+      expect(screen.queryByText('+ Rewatch')).toBeNull()
+      fireEvent.click(screen.getByTestId('open-history-btn'))
       expect(screen.getByText('+ Rewatch')).toBeTruthy()
 
       cleanup()
       setLocale('fr')
       render(<TitleDetail id="20" />)
+      fireEvent.click(screen.getByTestId('open-history-btn'))
       expect(screen.getByText('+ Revisionnage')).toBeTruthy()
 
       cleanup()
@@ -1140,6 +1149,9 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
         if (endpoint === '/settings') {
           return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint?.endsWith('/history')) {
+          return { data: [], loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
         }
         return {
           data: { ...completedMovie, status: 'watching', watch_count: 1 },
@@ -1151,6 +1163,7 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       })
       render(<TitleDetail id="20" />)
       expect(screen.queryByText('×1')).toBeNull()
+      fireEvent.click(screen.getByTestId('open-history-btn'))
       expect(screen.queryByText('+ Rewatch')).toBeNull()
     })
 
@@ -1168,6 +1181,9 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
         vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
           if (endpoint === '/settings') {
             return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+          }
+          if (endpoint?.endsWith('/history')) {
+            return { data: [], loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
           }
           return {
             data: movie,
@@ -1190,6 +1206,7 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
       expect(screen.getByText('×2')).toBeTruthy()
       expect(screen.getByText('4h')).toBeTruthy()
 
+      fireEvent.click(screen.getByTestId('open-history-btn'))
       fireEvent.click(screen.getByRole('button', { name: '+ Rewatch' }))
       const dateInput = await screen.findByLabelText('Watch date')
       fireEvent.input(dateInput, { target: { value: '2026-11-15' } })
@@ -1311,9 +1328,10 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
 
       render(<StatefulSeriesDetail />)
       expect(screen.getByText('Completed')).toBeTruthy()
-      expect(screen.getByRole('button', { name: '+ Rewatch' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: '+ Rewatch' })).toBeNull()
 
       fireEvent.click(screen.getByTestId('open-history-btn'))
+      expect(screen.getByRole('button', { name: '+ Rewatch' })).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: /S1 E1 — Pilot/, expanded: false }))
       fireEvent.click(screen.getByRole('button', { name: 'Delete watch event' }))
 
@@ -1362,12 +1380,16 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
         if (endpoint === '/settings') {
           return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
         }
+        if (endpoint?.endsWith('/history')) {
+          return { data: [], loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
         return { data: completedTwoSeasonSeries, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
       })
 
       render(<TitleDetail id="31" />)
       expect(screen.getByText('— S2 First')).toBeTruthy()
 
+      fireEvent.click(screen.getByTestId('open-history-btn'))
       fireEvent.click(screen.getByRole('button', { name: '+ Rewatch' }))
       await screen.findByRole('dialog', { name: 'Log rewatch' })
 

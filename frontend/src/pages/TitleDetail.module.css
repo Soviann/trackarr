@@ -223,20 +223,21 @@
 }
 
 .rewatchBtn {
-  min-height: 44px;
-  padding: 0 16px;
+  min-height: 26px;
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
   color: var(--ink);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   font-weight: 700;
+  line-height: 1.2;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   white-space: nowrap;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
@@ -1302,11 +1303,6 @@
     font-size: var(--font-size-sm);
     text-shadow: none;
     margin-top: 8px;
-  }
-
-  .rewatchBtn {
-    min-height: 36px;
-    padding: 0 14px;
   }
 
   /* In mainCol, progressWrap and seasonTabs align seamlessly */

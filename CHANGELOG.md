@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.40.0] — 2026-12-18
+
 ### Ajouté
 - **Relance groupée des tâches mortes (`/admin/tasks`, `POST /api/admin/tasks/batch-retry`)** : ajout d’un bouton *Réessayer la sélection* / *Retry selected* dans la barre d’action multiple lorsque la sélection contient au moins une tâche `dead`, permettant de remettre en file (`pending`) uniquement les tâches mortes sélectionnées (jusqu’à 1 000 identifiants par requête) tout en laissant les tâches `pending` ou `running` intactes et en conservant la sélection si une erreur survient.
 - **Recommandations contextuelles sur la fiche d’un titre (`GET /api/titles/{id}/recommendations`)** : carrousel horizontal « Recommandations similaires » affiché en bas de `TitleDetail` (chargement différé au défilement via `IntersectionObserver` sur tablette et desktop, ou à la demande sur mobile) avec repli automatique TMDB sur `/similar`, filtre *Masquer en collection*, accès direct aux fiches déjà suivies et ajout rapide (*+ À voir* avec annulation sous 5 s, ou *Radarr* / *Sonarr* avec résolution des identifiants externes).
@@ -15,6 +17,7 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 ### Modifié
 - **Index relationnel des crédits (`title_credits`, migration `059_title_credits`)** : remplacement des lectures JSON sur `titles.credits` par une table relationnelle indexée (`idx_title_credits_norm_role`, `idx_title_credits_title`), maintenue dans les transactions d’écriture (`TitleWriter` : `Create`, `Update`, `UpdateCreditsCatchUp`, `Merge`, suppression en cascade `ON DELETE CASCADE`) et initialisée une seule fois au démarrage (`BackfillTitleCredits`). La recherche de personnalités (`GET /api/people`), le filtrage par personne et rôle (`GET /api/titles`), le radar filmographique (`ListByPersonNames`) et les classements *Top Cast & Crew* de `/stats` interrogent directement cet index sans désérialisation JSON ni `json_each`, tout en conservant intactes la colonne `titles.credits` et la génération de Trackarr Wrapped.
 - **Organisation modulaire du code** : répartition de la synchronisation Jellyfin (`jellyfin_client.go`, `jellyfin_ratings.go`, `jellyfin_unwatched.go`, `jellyfin_catchup.go`), séparation des requêtes de statistiques (`stats_overview.go`, `stats_credits.go`, `stats_wrapped.go`) et extraction de quatre sous-composants dans `frontend/src/components/` (`TitleDetailHero.tsx`, `TitleDetailRatingsCard.tsx`, `TitleDetailBento.tsx`, `TitleDetailCastCrew.tsx`) sans changement fonctionnel.
+- **Déplacement du bouton `+ Rewatch` dans *Watch History*** : retrait du bouton `+ Rewatch` de la hero cover de `TitleDetailHero` pour le placer dans l'en-tête du tiroir *Watch History* (`TitleHistory`), aligné avec le bouton de fermeture `✕` (`28px`).
 
 ### Corrigé
 - **Compteur de validations en attente (`GET /api/admin/counts`)** : inclusion des titres `unconfirmed` en plus de `pending_review` dans `pending_validations`, alignant le badge d’administration sur `TitleRepository.ReviewCount` (`GET /api/titles/review-count`).

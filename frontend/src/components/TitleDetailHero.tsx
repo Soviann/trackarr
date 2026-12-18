@@ -68,7 +68,6 @@ export interface TitleDetailHeroProps {
   title: Title
   name: string
   prowlarrConfigured: boolean
-  onOpenRewatch: () => void
   onOpenTrailer: () => void
   onCheckProwlarr: () => void
 }
@@ -77,7 +76,6 @@ export function TitleDetailHero({
   title,
   name,
   prowlarrConfigured,
-  onOpenRewatch,
   onOpenTrailer,
   onCheckProwlarr,
 }: TitleDetailHeroProps) {
@@ -122,15 +120,6 @@ export function TitleDetailHero({
               </span>
             )}
           </div>
-          {title.status === 'completed' && (
-            <button
-              type="button"
-              className={s.rewatchBtn}
-              onClick={onOpenRewatch}
-            >
-              {t('details.rewatchAction')}
-            </button>
-          )}
           {title.trailer_key && (
             <button
               type="button"

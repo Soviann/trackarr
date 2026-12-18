@@ -813,7 +813,6 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             title={title}
             name={name}
             prowlarrConfigured={Boolean(settings?.prowlarr_configured)}
-            onOpenRewatch={() => setShowRewatch(true)}
             onOpenTrailer={() => {
               setTrailerIframeLoaded(false)
               setShowTrailer(true)
@@ -894,6 +893,11 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         >
           <TitleHistory
             titleId={title.id}
+            canRewatch={title.status === 'completed'}
+            onOpenRewatch={() => {
+              setShowHistory(false)
+              setShowRewatch(true)
+            }}
             onClose={() => setShowHistory(false)}
             onMutate={(updatedTitle) => {
               if (updatedTitle && updatedTitle.id) {

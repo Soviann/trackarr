@@ -22,6 +22,8 @@ export interface TitleHistoryProps {
   titleId: number
   onClose: () => void
   onMutate?: (updatedTitle?: Title) => void
+  canRewatch?: boolean
+  onOpenRewatch?: () => void
 }
 
 interface SeasonGroup {
@@ -117,7 +119,7 @@ function formatEventTargetLabel(ep: EpisodeHistory, movieLabel: string): string 
   return movieLabel
 }
 
-export function TitleHistory({ titleId, onClose, onMutate }: TitleHistoryProps) {
+export function TitleHistory({ titleId, onClose, onMutate, canRewatch, onOpenRewatch }: TitleHistoryProps) {
   const { t, locale } = useTranslation()
   const { data, loading, error, mutate } = useApi<EpisodeHistory[]>(`/titles/${titleId}/history`)
   const { showUndo } = useUndo()
@@ -383,14 +385,25 @@ export function TitleHistory({ titleId, onClose, onMutate }: TitleHistoryProps) 
           </svg>
           {t('details.watchHistory')}
         </span>
-        <button
-          type="button"
-          className={s.closeBtn}
-          onClick={onClose}
-          aria-label={t('common.close')}
-        >
-          ✕
-        </button>
+        <div className={s.headerActions}>
+          {canRewatch && onOpenRewatch && (
+            <button
+              type="button"
+              className={s.rewatchBtn}
+              onClick={onOpenRewatch}
+            >
+              {t('details.rewatchAction')}
+            </button>
+          )}
+          <button
+            type="button"
+            className={s.closeBtn}
+            onClick={onClose}
+            aria-label={t('common.close')}
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       <div className={s.content}>

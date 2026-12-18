@@ -51,6 +51,36 @@
   color: var(--ink);
 }
 
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rewatchBtn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev2));
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.rewatchBtn:hover {
+  background: color-mix(in srgb, var(--accent) 28%, var(--bg-elev2));
+  border-color: var(--accent);
+  color: #fff;
+}
+
 .content {
   overflow-y: auto;
   padding-bottom: var(--space-xl);
@@ -324,12 +354,6 @@
 }
 
 @media (max-width: 767px), (pointer: coarse) {
-  .closeBtn {
-    width: 44px;
-    height: 44px;
-    font-size: 14px;
-  }
-
   .iconBtn {
     width: 44px;
     height: 44px;
