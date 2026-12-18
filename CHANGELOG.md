@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Recommandations contextuelles sur la fiche d’un titre (`GET /api/titles/{id}/recommendations`)** : carrousel horizontal « Recommandations similaires » affiché en bas de `TitleDetail` (chargement différé au défilement via `IntersectionObserver` sur tablette et desktop, ou à la demande sur mobile) avec repli automatique TMDB sur `/similar`, filtre *Masquer en collection*, accès direct aux fiches déjà suivies et ajout rapide (*+ À voir* avec annulation sous 5 s, ou *Radarr* / *Sonarr* avec résolution des identifiants externes).
+- **Tendances hebdomadaires sur la page d’ajout (`/add`, `GET /api/discover/trending`)** : lorsque la recherche est vide, affichage des tendances de la semaine filtrables par onglets (*Tous*, *Films*, *Séries*, *Animés*) avec masquage des titres déjà suivis, liens directs vers la collection, ajout en un clic (*+ À voir* / *+ En cours*) avec annulation, maintien de la détection d’URL et repli vers l’accueil manuel si TMDB est indisponible.
+- **Limitation de débit & cache amont TMDB** : raccordement de `Pipeline` et du client TMDB au limiteur partagé `APILimiter` (conservé lors des rechargements à chaud) et mise en cache mémoire dédiée (`6 h` pour les recommandations, `1 h` pour les tendances) sans tag `titles`, tout en réconciliant à chaque requête l’état local (`in_library`, statut, note personnelle, identifiants `*arr`) sur `(type, tmdb_id)`.
+
 ## [v1.39.1] — 2026-12-18
 
 ### Corrigé

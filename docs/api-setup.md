@@ -22,7 +22,7 @@ All API keys can be set either via environment variables (`.env` / `.env.local` 
 
 ## 1. The Movie Database (TMDB) API
 
-TMDB provides primary metadata, synopsis, cast & crew, release dates, and high-resolution posters for movies and series.
+TMDB provides primary metadata, synopsis, cast & crew, release dates, high-resolution posters, similar title recommendations, and weekly trending discovery for movies and series.
 
 ### Steps to get your API Key:
 1. Create a free account on [The Movie Database (themoviedb.org)](https://www.themoviedb.org/signup).
