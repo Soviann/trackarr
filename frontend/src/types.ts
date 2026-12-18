@@ -656,6 +656,8 @@ export interface WrappedTitleItem {
   accent_hex?: string | null
   my_rating?: number | null
   watch_count: number
+  distinct_episodes?: number
+  rewatch_count?: number
   release_date?: string | null
   genres?: string[] | null
 }
@@ -682,6 +684,18 @@ export interface WrappedAIPersona {
   badges?: string[]
 }
 
+export interface WrappedHabits {
+  night_owl_pct: number
+  peak_day_of_week?: string
+  peak_month?: string
+  longest_binge_eps?: number
+  longest_binge_title?: string
+  longest_binge_cover_url?: string | null
+  longest_binge_accent_hex?: string | null
+  longest_binge_date?: string
+  best_streak_days?: number
+}
+
 export interface WrappedResponse {
   year: number
   available_years: number[]
@@ -690,6 +704,7 @@ export interface WrappedResponse {
   top_favorites: WrappedCategoryTop
   top_releases: WrappedCategoryTop
   rewatch_champion?: WrappedRewatch | null
+  habits?: WrappedHabits | null
   top_genres: { genre: string; count: number }[]
   top_actors: PersonStat[]
   top_directors: PersonStat[]

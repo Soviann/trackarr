@@ -20,21 +20,63 @@
   background-position: center;
   filter: blur(48px) brightness(0.28) saturate(1.4);
   transform: scale(1.15);
-  transition: background-image 0.6s ease-in-out;
+  transition: background-image 0.6s ease-in-out, filter 0.45s ease, transform 0.45s ease, opacity 0.45s ease;
   pointer-events: none;
+}
+
+.backdropHero {
+  background-position: center 20%;
+  filter: blur(0px) brightness(0.55) saturate(1.15);
+  transform: scale(1.02);
 }
 
 .gradientOverlay {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 30%, rgba(139, 92, 246, 0.15), transparent 70%),
-              linear-gradient(to bottom, rgba(13, 15, 20, 0.6) 0%, rgba(13, 15, 20, 0.95) 100%);
+  background: radial-gradient(circle at 50% 28%, var(--slide-glow, rgba(139, 92, 246, 0.18)), transparent 70%),
+              linear-gradient(to bottom, rgba(13, 15, 20, 0.55) 0%, rgba(13, 15, 20, 0.94) 100%);
+  transition: background 0.5s ease-in-out;
   pointer-events: none;
+}
+
+.gradientOverlayHero {
+  background: radial-gradient(circle at 50% 25%, var(--slide-glow, rgba(139, 92, 246, 0.16)), transparent 65%),
+              linear-gradient(to bottom, rgba(13, 15, 20, 0.58) 0%, rgba(13, 15, 20, 0.25) 35%, rgba(13, 15, 20, 0.82) 72%, rgba(13, 15, 20, 0.96) 100%);
+}
+
+.themeMovies {
+  --slide-glow: rgba(245, 158, 11, 0.28);
+  --slide-accent: linear-gradient(135deg, #f59e0b, #ec4899);
+}
+
+.themeSeries {
+  --slide-glow: rgba(6, 182, 212, 0.26);
+  --slide-accent: linear-gradient(135deg, #06b6d4, #6366f1);
+}
+
+.themeAnime {
+  --slide-glow: rgba(168, 85, 247, 0.30);
+  --slide-accent: linear-gradient(135deg, #a855f7, #f43f5e);
+}
+
+.themeRewatch {
+  --slide-glow: rgba(236, 72, 153, 0.28);
+  --slide-accent: linear-gradient(135deg, #ec4899, #8b5cf6);
+}
+
+.themeBinge {
+  --slide-glow: rgba(249, 115, 22, 0.30);
+  --slide-accent: linear-gradient(135deg, #f97316, #ef4444);
+}
+
+.themeHabits {
+  --slide-glow: rgba(56, 189, 248, 0.26);
+  --slide-accent: linear-gradient(135deg, #38bdf8, #818cf8);
 }
 
 .topBar {
   position: relative;
-  z-index: 10;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -157,23 +199,63 @@
 
 .tapZoneLeft,
 .tapZoneRight {
-  position: absolute;
+  position: fixed;
   top: 0;
   bottom: 0;
-  width: 25%;
-  z-index: 15;
+  width: 50%;
+  z-index: 12;
   cursor: pointer;
   background: transparent;
   border: none;
   padding: 0;
+  display: flex;
+  align-items: center;
 }
 
 .tapZoneLeft {
   left: 0;
+  justify-content: flex-start;
+  padding-left: 20px;
 }
 
 .tapZoneRight {
   right: 0;
+  justify-content: flex-end;
+  padding-right: 20px;
+}
+
+.navChevron {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  font-size: 1.5rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease;
+  backdrop-filter: blur(8px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tapZoneLeft:hover .navChevron,
+  .tapZoneRight:hover .navChevron,
+  .tapZoneLeft:focus-visible .navChevron,
+  .tapZoneRight:focus-visible .navChevron {
+    opacity: 0.9;
+  }
+
+  .tapZoneLeft:hover .navChevron {
+    transform: translateX(-2px);
+  }
+
+  .tapZoneRight:hover .navChevron {
+    transform: translateX(2px);
+  }
 }
 
 .slideContent {
@@ -233,101 +315,180 @@
   margin: 0;
 }
 
-/* Slide 1: Overview Grid */
-.overviewGrid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+/* Slide 1: Editorial Overview */
+.overviewEditorial {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   width: 100%;
-  margin-top: 10px;
+  flex: 1;
+  min-height: 0;
+  gap: 28px;
 }
 
-.overviewHeroCard {
-  grid-column: 1 / -1;
-  background: linear-gradient(135deg, rgba(236, 72, 153, 0.2), rgba(139, 92, 246, 0.2));
-  border: 1px solid rgba(236, 72, 153, 0.4);
-  padding: 20px;
-  border-radius: 16px;
-  backdrop-filter: blur(12px);
+.overviewHeroBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 .overviewHeroValue {
-  font-size: 2.4rem;
+  font-size: clamp(3rem, 12vw, 4.8rem);
   font-weight: 900;
-  color: #f43f5e;
-  letter-spacing: -0.02em;
+  line-height: 0.98;
+  color: #ffffff;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
 }
 
 .overviewHeroEquivalent {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: rgba(244, 63, 94, 0.18);
-  border: 1px solid rgba(244, 63, 94, 0.35);
-  color: #fecdd3;
-  font-size: 0.75rem;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 9999px;
-  margin: 6px auto;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.88rem;
+  font-weight: 500;
+  margin-top: 2px;
 }
 
 .overviewHeroLabel {
-  font-size: 0.85rem;
+  font-size: 0.78rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.8);
-  margin-top: 4px;
-}
-
-.overviewMiniCard {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 16px;
-  border-radius: 14px;
-  backdrop-filter: blur(8px);
-}
-
-.overviewMiniValue {
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: #fff;
-}
-
-.overviewMiniLabel {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.1em;
   color: rgba(255, 255, 255, 0.6);
   margin-top: 4px;
 }
 
-/* Category Tabs & Cards (Slides 2 & 3) */
-.categoryTabs {
+.overviewStatStrip {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  width: 100%;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding-top: 22px;
+  gap: 20px 16px;
+}
+
+.overviewStatCell {
   display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
-  background: rgba(255, 255, 255, 0.08);
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
-.categoryTab {
-  background: transparent;
-  border: none;
-  color: rgba(255, 255, 255, 0.7);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.categoryTabActive {
-  background: rgba(255, 255, 255, 0.2);
+.overviewMiniValue {
+  font-size: 1.85rem;
+  font-weight: 800;
   color: #fff;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.overviewMiniLabel {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+/* Category Ranking Slides (Spotify Wrapped style) */
+.categoryKicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--slide-accent, linear-gradient(135deg, #f59e0b, #ec4899));
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  margin-bottom: 10px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.spotlightCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.04));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 18px;
+  padding: 18px 16px 16px;
+  margin-bottom: 12px;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  animation: spotlightPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  box-sizing: border-box;
+}
+
+@keyframes spotlightPop {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.spotlightRank {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  font-size: 0.9rem;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.spotlightPoster {
+  width: 128px;
+  height: 186px;
+  object-fit: cover;
+  border-radius: 12px;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.spotlightInfo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.spotlightName {
+  font-size: 1.25rem;
+  font-weight: 900;
+  color: #fff;
+  line-height: 1.2;
+}
+
+.spotlightMeta {
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.78);
+  font-weight: 600;
+}
+
+.spotlightRating {
+  margin-top: 4px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+  font-size: 0.85rem;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 9999px;
 }
 
 .titlesList {
@@ -349,6 +510,7 @@
   backdrop-filter: blur(10px);
   position: relative;
   overflow: hidden;
+  animation: slideFadeIn 0.35s ease-out both;
 }
 
 .rankBadge {
@@ -466,43 +628,48 @@
   backdrop-filter: blur(8px);
 }
 
-/* Slide 5: Talents & Genres */
+/* Slide 5: Talents & Genres (Hairline Editorial Lists) */
 .castGrid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  gap: 24px 20px;
   width: 100%;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .castSection {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  padding: 14px;
   text-align: left;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding-top: 12px;
 }
 
 .castSectionTitle {
-  font-size: 0.85rem;
+  font-size: 0.76rem;
   font-weight: 700;
-  color: #a855f7;
+  color: rgba(255, 255, 255, 0.65);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
   margin-bottom: 10px;
 }
 
 .castList {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
 .castItem {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  font-size: 0.85rem;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.9rem;
+}
+
+.castItem:last-child {
+  border-bottom: none;
 }
 
 .castName {
@@ -514,17 +681,16 @@
 }
 
 .castCount {
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .genresSection {
   grid-column: 1 / -1;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  padding: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding-top: 12px;
   text-align: left;
 }
 
@@ -591,13 +757,13 @@
 
 .personaQuote {
   font-style: italic;
-  font-size: 0.85rem;
-  color: rgba(255, 255, 255, 0.85);
-  border-left: 3px solid #f472b6;
-  padding-left: 10px;
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.88);
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+  padding-left: 12px;
   margin: 0;
   text-align: left;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .personaSummary {
@@ -760,4 +926,444 @@
   margin-top: 8px;
   width: 100%;
   max-width: 300px;
+}
+
+/* Favorites Hero-Focused Layout (Frameless over Hero Cover) */
+.favoritesHeroWrap {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  gap: 24px;
+}
+
+.favoritesHeroFocus {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  width: 100%;
+  max-width: 520px;
+  animation: spotlightPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.favoritesHeroRankRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.favoritesHeroRank {
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 9999px;
+}
+
+.favoritesHeroTitle {
+  font-size: clamp(2rem, 7vw, 3rem);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: #fff;
+  text-shadow: 0 8px 28px rgba(0, 0, 0, 0.8);
+  margin: 0;
+  text-wrap: balance;
+}
+
+.favoritesHeroMeta {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.runnerUpStrip {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+  padding-top: 8px;
+}
+
+.runnerUpRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: left;
+  animation: slideFadeIn 0.35s ease-out both;
+}
+
+.runnerUpRow:last-child {
+  border-bottom: none;
+}
+
+.runnerUpRank {
+  font-size: 0.74rem;
+  font-weight: 900;
+  min-width: 28px;
+  height: 24px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.runnerUpThumb {
+  width: 36px;
+  height: 54px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+}
+
+.runnerUpInfo {
+  min-width: 0;
+  flex: 1;
+}
+
+.runnerUpName {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.runnerUpMeta {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.72);
+  margin-top: 2px;
+}
+
+.ratingInline {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #fbbf24;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* Best Releases 3-Category Editorial Poster Podium */
+.podiumGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+  margin-top: 16px;
+  align-items: start;
+}
+
+.podiumCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  text-align: left;
+  animation: spotlightPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.podiumPosterWrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.6);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.podiumPoster {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.podiumRatingBadge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: rgba(13, 15, 20, 0.82);
+  backdrop-filter: blur(8px);
+  color: #fbbf24;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.podiumInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.podiumCategory {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.podiumTitle {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.2;
+}
+
+.podiumMeta {
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+/* Biggest Binge Slide (Unboxed Hero) */
+.bingeHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: auto;
+  margin-bottom: auto;
+  width: 100%;
+}
+
+.bingeNumberWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.bingeBigNumber {
+  font-size: clamp(4rem, 15vw, 5.8rem);
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+
+.bingeUnit {
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.bingePoster {
+  width: 138px;
+  height: 204px;
+  border-radius: 8px;
+  object-fit: cover;
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.65);
+}
+
+.bingeTitle {
+  font-size: 1.5rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+}
+
+.bingeDate {
+  font-size: 0.86rem;
+  color: rgba(255, 255, 255, 0.72);
+  font-weight: 600;
+}
+
+/* Viewing Rhythm / Habits Slide (Editorial Gauge + Hairline Strip) */
+.habitsWrap {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 28px;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.rhythmHeroCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  animation: spotlightPop 0.4s ease-out both;
+}
+
+.rhythmPct {
+  font-size: clamp(3.4rem, 12vw, 4.8rem);
+  font-weight: 900;
+  color: #fff;
+  line-height: 0.98;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.rhythmBadge {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #bae6fd;
+  margin-top: 2px;
+}
+
+.rhythmDesc {
+  font-size: 0.88rem;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.rhythmMeter {
+  width: 100%;
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-top: 16px;
+}
+
+.rhythmFill {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transform-origin: left center;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.habitsMiniGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding-top: 22px;
+}
+
+.habitCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.habitValue {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #fff;
+  text-transform: capitalize;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.habitLabel {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+/* Genre Bars (Cast & Genres Slide) */
+.genreBars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.genreBarRow {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr auto;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.85rem;
+}
+
+.genreBarName {
+  color: #fff;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.genreBarTrack {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.genreBarFill {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #a855f7, #ec4899);
+  transform-origin: left center;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.genreBarCount {
+  color: rgba(255, 255, 255, 0.68);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 24px;
+  text-align: right;
+}
+
+@media (max-width: 520px) {
+  .podiumGrid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .podiumCard {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .podiumCard:last-child {
+    border-bottom: none;
+  }
+
+  .podiumPosterWrap {
+    width: 68px;
+    flex-shrink: 0;
+  }
+
+  .podiumRatingBadge {
+    top: 4px;
+    right: 4px;
+    font-size: 0.68rem;
+    padding: 2px 6px;
+  }
+
+  .habitsMiniGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .habitValue {
+    font-size: 1rem;
+  }
 }
