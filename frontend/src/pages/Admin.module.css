@@ -287,11 +287,11 @@
 .progressBarTrack {
   width: 100%;
   height: 8px;
-  background: var(--bg-card);
+  background: var(--bg-elev);
   border-radius: 9999px;
   overflow: hidden;
   position: relative;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
 }
 
 .progressBarFill {
@@ -301,7 +301,6 @@
   border-radius: 9999px;
   transform-origin: left;
   transition: transform 0.3s ease;
-  will-change: transform;
 }
 
 .progressMeta {
@@ -315,7 +314,7 @@
 
 .progressCurrentTitle {
   font-weight: 500;
-  color: var(--ink-muted);
+  color: var(--ink-mute);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -375,7 +374,7 @@
 .refreshBtnSecondary {
   padding: 8px 14px;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--ink-mute);
   font-weight: 500;
   font-size: 13px;
   border: 1px solid var(--border-strong);
@@ -571,14 +570,14 @@
   background: transparent;
   border: 1px solid var(--border);
   border-radius: var(--radius-button);
-  color: var(--danger, #e5534b);
+  color: var(--status-crit);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .autoBackupDeleteBtn:hover {
-  border-color: var(--danger, #e5534b);
+  border-color: var(--status-crit);
 }
 
 .importDivider {

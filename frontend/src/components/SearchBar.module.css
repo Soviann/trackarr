@@ -43,6 +43,7 @@
 }
 
 .clearBtn {
+  position: relative;
   cursor: pointer;
   flex-shrink: 0;
   background: transparent;
@@ -57,6 +58,14 @@
   transition: color 0.15s ease;
   padding: 0;
   -webkit-tap-highlight-color: transparent;
+}
+
+.clearBtn::after {
+  content: '';
+  position: absolute;
+  inset: -11px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .clearBtn:hover {

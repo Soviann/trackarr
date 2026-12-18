@@ -41,12 +41,12 @@
 }
 
 .swipeBackdropUnmark {
-  background: color-mix(in srgb, var(--danger, #ef4444) 22%, var(--bg-elev));
-  color: var(--danger, #ef4444);
+  background: color-mix(in srgb, var(--status-crit) 22%, var(--bg-elev));
+  color: var(--status-crit);
 }
 
 .swipeBackdropUnmarkActive {
-  background: var(--danger, #ef4444);
+  background: var(--status-crit);
   color: #fff;
 }
 
@@ -60,10 +60,10 @@
   background: var(--bg-elev);
   border-radius: 8px;
   border: 1px solid var(--bg-elev2);
-  will-change: transform;
 }
 
 .rowDragging {
+  will-change: transform;
   transition: none !important;
 }
 

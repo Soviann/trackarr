@@ -335,7 +335,7 @@
   padding-bottom: var(--space-sm);
   font-family: var(--font-sans);
   font-weight: 600;
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-md);
   letter-spacing: 0.02em;
   color: var(--accent);
 }
@@ -530,7 +530,6 @@
   grid-column: span 2;
   background: var(--bg-elev);
   border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--accent);
   border-radius: var(--radius-card);
   padding: 16px 20px;
   display: flex;

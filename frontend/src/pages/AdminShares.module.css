@@ -20,7 +20,7 @@
 .countBadge {
   font-size: 11px;
   font-weight: 600;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   padding: 3px 9px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
@@ -85,7 +85,7 @@
 }
 
 .prefixChip {
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 6px;
@@ -123,12 +123,12 @@
 }
 
 .revokeBtn {
-  color: var(--danger, #f87171);
+  color: var(--status-crit);
 }
 
 .revokeBtn:hover {
-  border-color: var(--danger, #f87171);
-  color: var(--danger, #f87171);
+  border-color: var(--status-crit);
+  color: var(--status-crit);
 }
 
 .emptyCard {

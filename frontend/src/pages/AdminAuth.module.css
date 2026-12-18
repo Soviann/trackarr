@@ -210,7 +210,7 @@
 
 .keysTable td {
   padding: 10px;
-  border-bottom: 1px solid var(--border-mute);
+  border-bottom: 1px solid var(--border);
   color: var(--ink);
   vertical-align: middle;
 }

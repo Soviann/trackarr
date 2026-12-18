@@ -127,7 +127,7 @@
 }
 
 .secondaryBtn:hover {
-  background: var(--bg-hover);
+  background: var(--surface-hover);
 }
 
 .divider {

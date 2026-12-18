@@ -38,7 +38,7 @@
 
 .section {
   background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-card);
   padding: var(--space-md);
   margin-bottom: var(--space-md);
@@ -62,7 +62,7 @@
 
 .appStatusCard {
   background: var(--bg-elev);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-button);
   padding: var(--space-sm) var(--space-md);
 }
@@ -154,7 +154,7 @@
 
 .queueCard {
   background: var(--bg-elev);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-button);
   padding: var(--space-sm) var(--space-md);
 }
@@ -247,7 +247,7 @@
 
 .metricCard {
   background: var(--bg-elev);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-button);
   padding: var(--space-sm) var(--space-md);
   display: flex;
@@ -274,7 +274,7 @@
 
 .listRow {
   background: var(--bg-elev);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-button);
   padding: var(--space-sm) var(--space-md);
 }

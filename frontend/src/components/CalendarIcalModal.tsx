@@ -3,6 +3,7 @@ import { apiFetch } from '../api'
 import type { CalendarTokenResponse } from '../types'
 import { useTranslation } from '../i18n'
 import { ErrorBanner } from './ErrorBanner'
+import { BottomSheet } from './BottomSheet'
 import s from './CalendarIcalModal.module.css'
 
 interface Props {
@@ -34,24 +35,6 @@ export function CalendarIcalModal({ isOpen, onClose }: Props) {
         setLoading(false)
       })
   }, [isOpen, t])
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose()
-      }
-    }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', handleKeyDown)
-      return () => {
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('keydown', handleKeyDown)
-        }
-      }
-    }
-  }, [isOpen, onClose])
-
-  if (!isOpen) return null
 
   const handleCopy = async () => {
     if (!tokenData?.http_url) return
@@ -91,8 +74,8 @@ export function CalendarIcalModal({ isOpen, onClose }: Props) {
     : '#'
 
   return (
-    <div className={s.overlay} onClick={onClose}>
-      <div className={s.modal} onClick={(e) => e.stopPropagation()}>
+    <BottomSheet open={isOpen} onClose={onClose} ariaLabel={t('calendar.icalModalTitle')}>
+      <div className={s.modal}>
         {/* Header */}
         <div className={s.header}>
           <div className={s.headerTitle}>
@@ -183,6 +166,6 @@ export function CalendarIcalModal({ isOpen, onClose }: Props) {
           </div>
         )}
       </div>
-    </div>
+    </BottomSheet>
   )
 }

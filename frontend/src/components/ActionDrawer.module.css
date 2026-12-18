@@ -1,5 +1,5 @@
 .container {
-  --drawer-handle-height: 38px;
+  --drawer-handle-height: 44px;
   position: fixed;
   bottom: calc(52px + env(safe-area-inset-bottom, 0px) + var(--live-playback-height, 0px));
   left: 0;
@@ -12,8 +12,7 @@
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
   border-radius: var(--radius-drawer) var(--radius-drawer) 0 0;
-  transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1), bottom 0.2s ease;
-  will-change: transform, bottom;
+  transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1);
   overscroll-behavior-y: contain;
 }
 
@@ -171,7 +170,7 @@
 }
 
 .moreBtn {
-  height: 40px;
+  height: 44px;
   background: transparent;
   color: var(--ink-dim);
   border: 1px solid var(--border);

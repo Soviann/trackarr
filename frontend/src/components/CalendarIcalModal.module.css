@@ -1,38 +1,7 @@
-.overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  padding: var(--space-md);
-}
-
 .modal {
-  background: var(--bg-elev);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-card);
   width: 100%;
-  max-width: 540px;
-  max-height: 90vh;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
-  animation: slideUp 0.2s ease-out;
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .header {
@@ -54,6 +23,7 @@
 }
 
 .closeBtn {
+  position: relative;
   width: 28px;
   height: 28px;
   background: var(--bg);
@@ -66,6 +36,14 @@
   cursor: pointer;
   padding: 0;
   transition: all 0.15s ease;
+}
+
+.closeBtn::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .closeBtn:hover {

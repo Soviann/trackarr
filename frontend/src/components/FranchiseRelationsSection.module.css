@@ -550,7 +550,7 @@
 
 .actionBtnAdd:hover:not(:disabled) {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-fg);
 }
 
 .actionBtnAdd:disabled {
@@ -575,7 +575,7 @@
 
 .actionBtnArr:hover:not(:disabled) {
   background: #0284c7;
-  color: #ffffff;
+  color: var(--bg);
 }
 
 .actionBtnArr:disabled {

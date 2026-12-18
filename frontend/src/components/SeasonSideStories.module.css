@@ -195,7 +195,7 @@
 
 .statusUnwatched:hover {
   color: var(--ink);
-  background: var(--card-bg);
+  background: var(--bg-elev2);
 }
 
 .actionLink {
@@ -204,7 +204,7 @@
   padding: 5px 10px;
   border-radius: 6px;
   background: var(--surface);
-  color: var(--text-main);
+  color: var(--ink);
   border: 1px solid var(--border);
   text-decoration: none;
   display: inline-flex;
@@ -215,7 +215,7 @@
 }
 
 .actionLink:hover {
-  background: var(--card-bg);
+  background: var(--bg-elev2);
   color: var(--ink);
 }
 
@@ -234,7 +234,7 @@
   padding: 5px 10px;
   border-radius: 6px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-fg);
   border: 1px solid transparent;
   display: inline-flex;
   align-items: center;

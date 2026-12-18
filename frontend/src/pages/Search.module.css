@@ -322,7 +322,7 @@
 }
 
 .mergeError {
-  color: var(--color-error, #e05252);
+  color: var(--status-crit);
   font-size: 13px;
   margin-bottom: var(--space-sm);
 }

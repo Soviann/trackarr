@@ -13,7 +13,7 @@
 .dialog {
   width: 100%;
   max-width: 600px;
-  background: var(--bg-elev1, #16181f);
+  background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);

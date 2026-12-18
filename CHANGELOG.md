@@ -6,6 +6,18 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.41.1] — 2026-12-18
+
+### Modifié
+- **Contraste et cohérence des thèmes (`LivePlaybackDrawer`, `FranchiseRelationsSection`, `SeasonSideStories`, `TitleDetail`, `PosterCard`, `SeasonAniListStrip`)** : Utilisation de `var(--accent-fg)` / `var(--bg)` sur les boutons d'action accentués et de statut (suppression du blanc forcé peu lisible sur Vault, Cyber et Emerald, ainsi que des `!important` sur `.successBtn`), remplacement des gris figés de `SeasonAniListStrip` par les tokens de thème et passage des badges `.sortCaption` de `8px` à `10px`.
+- **Ergonomie mobile à une main (`CalendarIcalModal`, `ActionDrawer`, `SearchBar`, `TitleHistory`, `AdminHeader`)** : Migration de `CalendarIcalModal` vers le tiroir `BottomSheet` (glisser-déposer vers le bas, bouton retour Android et modale centrée sur desktop ≥ 768 px), zones tactiles invisibles `44×44px` sur les boutons de fermeture/retour/effacement et poignée/boutons d'`ActionDrawer` portés à `44px`.
+- **Affichage épuré sur `/stats` (`Stats.module.css`)** : Suppression de la bordure latérale épaisse (`border-left: 3px solid var(--accent)`) sur la carte de résumé.
+- **Animations plus fluides (`AdminNotifications`, `AdminSettings`, `ActionDrawer`, `EpisodeRow`, `Admin`)** : Passage des interrupteurs de `left` à `transform: translateX(...)`, retrait de `bottom` de la transition d'`ActionDrawer` et restriction de `will-change` aux seuls états en cours de glissement.
+- **Contexte produit (`PRODUCT.md`)** : Ajout de `PRODUCT.md` documentant le positionnement PWA mono-utilisateur, la priorité mobile à une main et les contraintes multi-thèmes.
+
+### Corrigé
+- **Variables CSS non définies** : Remplacement de 15+ variables orphelines (`--danger`, `--color-error`, `--text-main`, `--text-secondary`, `--muted`, `--mono`, `--font-size-base`, `--border-focus`, `--border-mute`, `--border-subtle`, `--bg-elev1`, `--bg-hover`, `--bg-card`, `--ink-muted`, `--ink-secondary`, `--radius-full`, `--radius-input`, `--radius-md`) par leurs équivalents dans `tokens.css` (17 fichiers mis à jour).
+
 ## [v1.41.0] — 2026-12-18
 
 ### Ajouté

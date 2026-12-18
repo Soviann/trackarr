@@ -32,7 +32,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--muted, #94a3b8);
+  color: var(--ink-mute);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -41,7 +41,7 @@
 .bingeEstimate {
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-secondary, #cbd5e1);
+  color: var(--ink-dim);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -88,7 +88,7 @@
 
 .episodeName {
   font-size: 13px;
-  color: var(--text-secondary, #94a3b8);
+  color: var(--ink-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -172,5 +172,5 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: var(--text-secondary, #cbd5e1);
+  color: var(--ink-dim);
 }

@@ -32,7 +32,7 @@
 .entryName {
   flex: 1;
   font-size: 11px;
-  color: #ccc;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -51,7 +51,7 @@
 .unmappedText {
   flex: 1;
   font-size: 11px;
-  color: #888;
+  color: var(--ink-dim);
 }
 
 .score {
@@ -63,7 +63,7 @@
 .editButton {
   background: transparent;
   border: none;
-  color: #888;
+  color: var(--ink-dim);
   font-size: 14px;
   padding: 0;
   cursor: pointer;
@@ -73,7 +73,7 @@
 }
 
 .editButton:hover {
-  color: #ccc;
+  color: var(--ink);
 }
 
 .linkButton,
@@ -112,7 +112,7 @@
 .partTag {
   font-size: 9px;
   font-weight: 700;
-  color: #666;
+  color: var(--ink-mute);
   letter-spacing: 0.3px;
   flex-shrink: 0;
 }

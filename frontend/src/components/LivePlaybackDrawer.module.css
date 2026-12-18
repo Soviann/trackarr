@@ -88,10 +88,10 @@
   justify-content: center;
   gap: 8px;
   padding: 12px 16px;
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-sm);
   border: none;
   background: var(--accent, #3b82f6);
-  color: #fff;
+  color: var(--accent-fg);
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
@@ -108,13 +108,13 @@
 }
 
 .successBtn {
-  background: #22c55e !important;
-  color: #fff !important;
+  background: var(--status-ok);
+  color: var(--bg);
 }
 
 .dismissBtn {
   padding: 12px 16px;
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: transparent;
   color: var(--ink-dim);

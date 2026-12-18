@@ -344,7 +344,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
         <div id="command-palette-list" role="listbox" className={s.list}>
           {actionError && (
-            <div style={{ padding: '6px 12px', color: 'var(--danger, #e5534b)', fontSize: '12px' }}>
+            <div style={{ padding: '6px 12px', color: 'var(--status-crit)', fontSize: '12px' }}>
               ⚠️ {actionError}
             </div>
           )}

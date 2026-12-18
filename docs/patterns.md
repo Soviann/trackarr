@@ -344,7 +344,7 @@
 | `WatchProviderBadges` | `components/WatchProviderBadges.tsx` | Streaming provider badges (Netflix, Prime Video, Disney+, Apple TV+, Max, Canal+, Crunchyroll, Paramount+, ADN) |
 | `CalendarMonthGrid` | `components/CalendarMonthGrid.tsx` | 7-column monthly interactive grid with today indicator & selected day release cards |
 | `CalendarWeekTimeline` | `components/CalendarWeekTimeline.tsx` | 7-day weekly timeline view with rich release cards |
-| `CalendarIcalModal` | `components/CalendarIcalModal.tsx` | iCal subscription modal with 1-click URL copy, Apple/Google links, and token rotation |
+| `CalendarIcalModal` | `components/CalendarIcalModal.tsx` | iCal subscription modal built on `BottomSheet` (1-click URL copy, Apple/Google links, and token rotation) |
 | `PersonFilmographyDrawer` | `components/PersonFilmographyDrawer.tsx` | Slide-up modal sheet listing role-filtered filmography and library titles for a given cast/crew member (`actor`, `director`, `writer`, `composer`) with role icon/label and link to `/person/:name?role=...` |
 | `PrimeBadge` | `components/PrimeBadge.tsx` | Amazon Prime Video source badge |
 | `ConfirmationDrawer` | `components/ConfirmationDrawer.tsx` | Slide-up confirmation modal with affirmative/cancel actions (safeguards mass confirm in MatchReview, season merges in AdminSeasonAudit, disconnect in AdminAniList, re-adding deleted series in TitleDetail) |

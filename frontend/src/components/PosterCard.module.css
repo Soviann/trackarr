@@ -69,7 +69,7 @@
 }
 
 .sortCaption {
-  font-size: 8px;
+  font-size: 10px;
   color: var(--accent);
   margin-top: 1px;
 }
@@ -80,7 +80,7 @@
   top: 6px;
   right: 6px;
   background: rgba(16, 185, 129, 0.9);
-  color: #ffffff;
+  color: var(--bg);
   font-size: 9px;
   font-weight: 700;
   font-family: var(--font-mono, monospace);

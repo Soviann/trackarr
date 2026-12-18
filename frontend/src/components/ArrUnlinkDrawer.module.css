@@ -14,7 +14,7 @@
 
 .description {
   font-size: 15px;
-  color: var(--ink-secondary);
+  color: var(--ink-dim);
   margin-bottom: var(--space-xl);
   line-height: 1.5;
   text-align: center;
@@ -49,16 +49,16 @@
 .unlinkBtn {
   background: var(--bg-surface);
   color: var(--ink);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
 }
 
 .unlinkBtn:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: var(--surface-hover);
 }
 
 .cancelBtn {
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--ink-mute);
 }
 
 .cancelBtn:hover:not(:disabled) {

@@ -78,7 +78,7 @@
 }
 
 .selectionBtn:hover {
-  border-color: var(--border-focus);
+  border-color: var(--accent);
 }
 
 .loading, .empty {

@@ -849,7 +849,7 @@
   padding: 4px 10px;
   border-radius: 6px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
   border: none;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -1241,7 +1241,7 @@
   }
 
   .desktopActionBtn:hover:not(:disabled) {
-    background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+    background: var(--surface-hover);
     border-color: var(--border-strong, #475569);
     color: #fff;
   }
@@ -1275,13 +1275,13 @@
   }
 
   .desktopActionBtnDanger {
-    background: color-mix(in srgb, var(--danger, #ef4444) 12%, transparent);
-    color: var(--danger, #ef4444);
-    border-color: color-mix(in srgb, var(--danger, #ef4444) 30%, transparent);
+    background: color-mix(in srgb, var(--status-crit) 12%, transparent);
+    color: var(--status-crit);
+    border-color: color-mix(in srgb, var(--status-crit) 30%, transparent);
   }
 
   .desktopActionBtnDanger:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--danger, #ef4444) 22%, transparent);
+    background: color-mix(in srgb, var(--status-crit) 22%, transparent);
   }
 
   .mobileOnlyArrRow {

@@ -22,7 +22,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--muted, #94a3b8);
+  color: var(--ink-mute);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -30,7 +30,7 @@
 
 .status {
   font-size: 11px;
-  color: var(--text-secondary, #94a3b8);
+  color: var(--ink-dim);
   transition: opacity 0.2s ease;
 }
 
