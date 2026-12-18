@@ -6,16 +6,18 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.41.0] — 2026-12-18
+
 ### Ajouté
-- **Trackarr Wrapped — refonte rythmée façon Spotify Wrapped (`Wrapped.tsx`, `Wrapped.module.css`, `stats_wrapped.go`)** :
-  - Diapositives *Coups de Cœur* plein écran par catégorie non vide (`Films`, `Séries TV`, `Anime`) avec couverture hero nette en arrière-plan, teinte dynamique dérivée de `accent_hex`, carte `#1` centrée et pastilles compactes `#2`/`#3`.
-  - Regroupement de *Meilleures Sorties* en une seule diapositive podium à 3 colonnes (`#1` Film, `#1` Série, `#1` Anime) pour supprimer la répétition.
+- **Trackarr Wrapped — refonte éditoriale façon Spotify Wrapped (`Wrapped.tsx`, `Wrapped.module.css`, `stats_wrapped.go`)** :
+  - Diapositives *Coups de Cœur* plein écran par catégorie non vide (`Films`, `Séries TV`, `Anime`) avec couverture hero nette en arrière-plan, teinte dynamique dérivée de `accent_hex`, titre `#1` flottant et bande `#2`/`#3` épurée.
+  - Regroupement de *Meilleures Sorties* en une seule diapositive podium à 3 colonnes triée par note décroissante (affiches éditoriales sans bordure, note en coin et teinte issue du meilleur titre).
   - Exposition des métriques d'habitudes (`WrappedHabits`) déjà calculées pour Gemini : nouvelles diapositives **Plus Gros Binge** (compteur animé, affiche et date) et **Votre Rythme** (jauge Oiseau de nuit / Spectateur de jour, jour favori, mois record et meilleure série).
-  - Animations de compteurs (`useCountUp`, respectant `prefers-reduced-motion`), barres de genres proportionnelles et chevrons de navigation gauche/droite au survol desktop.
+  - Animations de compteurs (`useCountUp`, respectant `prefers-reduced-motion`), barres de genres proportionnelles animées par `transform: scaleX`, typographie éditoriale sans cartes imbriquées (`tabular-nums`, filets fins) et chevrons de navigation gauche/droite au survol desktop.
 - **Trackarr Wrapped — séparation épisodes uniques / revisionnages (`WrappedTitleItem`, `stats_wrapped.go`)** : Ajout de `distinct_episodes` et `rewatch_count` (`round(watch_count / distinct_episodes) - 1` si `> 1`) pour les séries et anime, avec toutes les requêtes Wrapped strictement limitées aux `watch_events` de l'année ciblée.
 
 ### Corrigé
-- **Trackarr Wrapped — navigation latérale & typage (`Wrapped.tsx`, `internal/model/stats.go`)** : Correction des zones de clic gauche/droite désormais actives sur toute la hauteur/largeur du viewport (mobile et desktop, sans bloquer le scroll), garde `null` sur `getCoverUrl(champion.cover_url)` et alignement `gofmt` de `WrappedTitleItem`.
+- **Trackarr Wrapped — navigation latérale & typage (`Wrapped.tsx`, `internal/model/stats.go`)** : Correction des zones de clic gauche/droite désormais actives sur toute la hauteur/largeur du viewport (mobile et desktop, sans bloquer le scroll), suppression de la bordure latérale épaisse sur la citation persona, garde `null` sur `getCoverUrl(champion.cover_url)` et alignement `gofmt` de `WrappedTitleItem`.
 
 ## [v1.40.2] — 2026-12-18
 
