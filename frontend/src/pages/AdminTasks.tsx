@@ -5,6 +5,7 @@ import { apiFetch } from '../api'
 import { useTranslation } from '../i18n'
 import { AdminHeader } from '../components/AdminHeader'
 import { ConfirmationDrawer } from '../components/ConfirmationDrawer'
+import { ErrorBanner } from '../components/ErrorBanner'
 import { formatRelativeTime } from '../utils'
 import s from './AdminTasks.module.css'
 
@@ -45,12 +46,14 @@ export function AdminTasks({ path }: { path?: string }) {
   const [allTasks, setAllTasks] = useState<Task[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [isSelectMode, setIsSelectMode] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     setPage(1)
     setAllTasks([])
     setSelectedIds(new Set())
     setIsSelectMode(false)
+    setActionError(null)
   }, [filter])
 
   const limit = 50
@@ -109,6 +112,7 @@ export function AdminTasks({ path }: { path?: string }) {
   const handleBatchDelete = async () => {
     if (selectedIds.size === 0) return
     setActing(-1)
+    setActionError(null)
     try {
       await apiFetch(`/admin/tasks/batch-delete`, {
         method: 'POST',
@@ -116,6 +120,24 @@ export function AdminTasks({ path }: { path?: string }) {
       })
       setSelectedIds(new Set())
       mutate()
+    } finally {
+      setActing(null)
+    }
+  }
+
+  const handleBatchRetry = async () => {
+    if (selectedDeadIds.length === 0) return
+    setActing(-1)
+    setActionError(null)
+    try {
+      await apiFetch('/admin/tasks/batch-retry', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedDeadIds }),
+      })
+      setSelectedIds(new Set())
+      mutate()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t('common.error'))
     } finally {
       setActing(null)
     }
@@ -138,6 +160,13 @@ export function AdminTasks({ path }: { path?: string }) {
   const filteredTasks = allTasks
   const total = data?.total ?? 0
   const hasMore = allTasks.length < total
+  const selectedDeadIds = Array.from(
+    new Set(
+      allTasks
+        .filter(task => selectedIds.has(task.id) && task.status === 'dead')
+        .map(task => task.id)
+    )
+  )
 
   const toggleSelection = (id: number) => {
     setSelectedIds(prev => {
@@ -159,6 +188,7 @@ export function AdminTasks({ path }: { path?: string }) {
   const handleSelectToggle = () => {
     if (isSelectMode) {
       setSelectedIds(new Set())
+      setActionError(null)
     }
     setIsSelectMode(!isSelectMode)
   }
@@ -226,6 +256,10 @@ export function AdminTasks({ path }: { path?: string }) {
             {t('adminTasks.filterErrored')}
           </button>
         </div>
+
+        {actionError && (
+          <ErrorBanner message={actionError} onDismiss={() => setActionError(null)} />
+        )}
 
         {loading && <div className={s.loading}>{t('common.loading')}</div>}
 
@@ -335,14 +369,26 @@ export function AdminTasks({ path }: { path?: string }) {
           <span className={s.actionText}>
             {t('adminTasks.selectedCount', { count: String(selectedIds.size) })}
           </span>
-          <button 
-            type="button"
-            className={s.batchDeleteBtn}
-            onClick={() => openDeleteModal('batch')}
-            disabled={acting === -1}
-          >
-            {t('common.delete')}
-          </button>
+          <div className={s.actionButtons}>
+            {selectedDeadIds.length > 0 && (
+              <button
+                type="button"
+                className={s.batchRetryBtn}
+                onClick={handleBatchRetry}
+                disabled={acting !== null}
+              >
+                {t('adminTasks.retrySelected')}
+              </button>
+            )}
+            <button 
+              type="button"
+              className={s.batchDeleteBtn}
+              onClick={() => openDeleteModal('batch')}
+              disabled={acting !== null}
+            >
+              {t('common.delete')}
+            </button>
+          </div>
         </div>
       )}
 

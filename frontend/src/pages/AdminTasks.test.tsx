@@ -162,6 +162,161 @@ describe('AdminTasks Page', () => {
     await waitFor(() => {
       expect(screen.getByText('Delete 1 tasks?')).not.toBeNull()
     })
+
+    expect(screen.queryByRole('button', { name: 'Retry selected' })).toBeNull()
+  })
+
+  it('shows Retry selected only when dead tasks are selected and posts only dead IDs without confirmation', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 1,
+          task_type: 'enrichment',
+          payload: JSON.stringify({ title_id: 10, title_name: 'Attack on Titan' }),
+          status: 'dead',
+          attempts: 5,
+          max_attempts: 5,
+          day: 1,
+          last_error: 'TMDB timeout',
+          run_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 2,
+          task_type: 'refresh',
+          payload: JSON.stringify({ title_id: 20, title_name: 'Frieren' }),
+          status: 'pending',
+          attempts: 1,
+          max_attempts: 3,
+          day: 1,
+          last_error: null,
+          run_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 3,
+          task_type: 'cover_fetch',
+          payload: JSON.stringify({ title_id: 30, title_name: 'Dune' }),
+          status: 'dead',
+          attempts: 5,
+          max_attempts: 5,
+          day: 2,
+          last_error: 'HTTP 502',
+          run_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+        },
+      ],
+      total: 3,
+    })
+
+    render(<AdminTasks />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Attack on Titan')).not.toBeNull()
+      expect(screen.getByText('Frieren')).not.toBeNull()
+      expect(screen.getByText('Dune')).not.toBeNull()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+
+    // Select pending task first -> Retry selected remains hidden
+    const pendingCard = screen.getByText('Frieren').closest('.taskCard')
+    expect(pendingCard).not.toBeNull()
+    if (pendingCard) fireEvent.click(pendingCard)
+
+    await waitFor(() => {
+      expect(screen.getByText('1 selected')).not.toBeNull()
+    })
+    expect(screen.queryByRole('button', { name: 'Retry selected' })).toBeNull()
+
+    // Select first dead task -> Retry selected appears
+    const firstDeadCard = screen.getByText('Attack on Titan').closest('.taskCard')
+    expect(firstDeadCard).not.toBeNull()
+    if (firstDeadCard) fireEvent.click(firstDeadCard)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Retry selected' })).not.toBeNull()
+    })
+
+    // Deselect first dead task -> Retry selected disappears again
+    if (firstDeadCard) fireEvent.click(firstDeadCard)
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Retry selected' })).toBeNull()
+    })
+
+    // Re-select both dead tasks while pending task remains selected
+    const secondDeadCard = screen.getByText('Dune').closest('.taskCard')
+    expect(secondDeadCard).not.toBeNull()
+    if (firstDeadCard) fireEvent.click(firstDeadCard)
+    if (secondDeadCard) fireEvent.click(secondDeadCard)
+
+    await waitFor(() => {
+      expect(screen.getByText('3 selected')).not.toBeNull()
+      expect(screen.getByRole('button', { name: 'Retry selected' })).not.toBeNull()
+    })
+
+    // Execute batch retry -> sends only dead IDs [1, 3], clears selection, refreshes list
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ tasks: [], total: 0 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry selected' }))
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/tasks/batch-retry', {
+        method: 'POST',
+        body: JSON.stringify({ ids: [1, 3] }),
+      })
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByText('3 selected')).toBeNull()
+      expect(apiFetch).toHaveBeenCalledTimes(3)
+    })
+  })
+
+  it('preserves selection and displays ErrorBanner when batch retry fails', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 9,
+          task_type: 'enrichment',
+          payload: JSON.stringify({ title_id: 9, title_name: 'Monster' }),
+          status: 'dead',
+          attempts: 5,
+          max_attempts: 5,
+          day: 1,
+          last_error: 'Timeout',
+          run_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+        },
+      ],
+      total: 1,
+    })
+
+    render(<AdminTasks />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Monster')).not.toBeNull()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+    const deadCard = screen.getByText('Monster').closest('.taskCard')
+    expect(deadCard).not.toBeNull()
+    if (deadCard) fireEvent.click(deadCard)
+
+    const retrySelectedBtn = await screen.findByRole('button', { name: 'Retry selected' })
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Batch retry failed'))
+
+    fireEvent.click(retrySelectedBtn)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Batch retry failed')
+    })
+
+    expect(screen.getByText('1 selected')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry selected' })).not.toBeNull()
+    expect(apiFetch).toHaveBeenCalledTimes(2)
   })
 
   it('opens confirmation modal and deletes a single task', async () => {
