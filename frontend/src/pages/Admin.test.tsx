@@ -91,4 +91,90 @@ describe('Admin Dashboard Page', () => {
     expect(screen.getByText('Import Backup Archive')).not.toBeNull()
     expect(screen.getByText('Drag & drop backup file or click to browse')).not.toBeNull()
   })
+
+  it('shows amber warning badge and accent on AniList card when anilist_token_invalid is true', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/admin/counts') {
+        return {
+          pending_validations: 0,
+          dead_tasks: 0,
+          anilist_token_invalid: true,
+        }
+      }
+      if (path === '/admin/auth-settings') {
+        return {
+          auth_mode: 'password',
+          has_password: true,
+          has_google: false,
+        }
+      }
+      if (path === '/admin/system-settings') {
+        return {
+          tmdb_configured: true,
+          tvdb_configured: false,
+          radarr_configured: false,
+          sonarr_configured: false,
+          anilist_configured: true,
+          vapid_configured: false,
+        }
+      }
+      return {}
+    })
+
+    render(<Admin />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Token expired')).not.toBeNull()
+    })
+
+    const badge = screen.getByText('Token expired')
+    expect(badge.className).toContain('warning')
+    const anilistCard = badge.closest('button') as HTMLButtonElement
+    expect(anilistCard).not.toBeNull()
+    expect(anilistCard.style.getPropertyValue('--card-color')).toBe('var(--status-warn)')
+    expect(screen.queryByText('Synced')).toBeNull()
+  })
+
+  it('shows normal synced badge on AniList card when anilist_token_invalid is false', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/admin/counts') {
+        return {
+          pending_validations: 0,
+          dead_tasks: 0,
+          anilist_token_invalid: false,
+        }
+      }
+      if (path === '/admin/auth-settings') {
+        return {
+          auth_mode: 'password',
+          has_password: true,
+          has_google: false,
+        }
+      }
+      if (path === '/admin/system-settings') {
+        return {
+          tmdb_configured: true,
+          tvdb_configured: false,
+          radarr_configured: false,
+          sonarr_configured: false,
+          anilist_configured: true,
+          vapid_configured: false,
+        }
+      }
+      return {}
+    })
+
+    render(<Admin />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Synced')).not.toBeNull()
+    })
+
+    const badge = screen.getByText('Synced')
+    expect(badge.className).toContain('active')
+    expect(badge.className).not.toContain('warning')
+    const anilistCard = badge.closest('button') as HTMLButtonElement
+    expect(anilistCard.style.getPropertyValue('--card-color')).toBe('var(--brand-anilist)')
+    expect(screen.queryByText('Token expired')).toBeNull()
+  })
 })

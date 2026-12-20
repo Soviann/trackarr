@@ -207,6 +207,63 @@ export interface AniListSearchResult {
   poster_url: string | null
 }
 
+export interface AniListMissingSeasonItem {
+  title_id: number
+  title_name: string
+  year: number
+  season_id: number
+  season_number: number
+}
+
+export interface AniListMissingMovieItem {
+  title_id: number
+  title_name: string
+  year: number
+}
+
+export interface AniListCoverage {
+  mapped_anime_count: number
+  missing_seasons_count: number
+  missing_movies_count: number
+  missing_seasons: AniListMissingSeasonItem[]
+  missing_movies: AniListMissingMovieItem[]
+}
+
+export interface AniListPushAllSummary {
+  seasons_queued: number
+  seasons_skipped: number
+  movies_queued: number
+  movies_skipped: number
+  total_queued: number
+  total_skipped: number
+}
+
+export interface AniListInboundPreviewItem {
+  anilist_id: number
+  title_id?: number
+  name: string
+  type: TitleType
+  year?: number
+  action: 'create' | 'update'
+  episodes_count?: number
+  rating_to_add?: number
+  status_change?: string
+}
+
+export interface AniListInboundSummary {
+  dry_run: boolean
+  fetched: number
+  movies_created: number
+  movies_updated: number
+  movies_skipped: number
+  series_created: number
+  episodes_marked: number
+  episodes_skipped: number
+  ratings_added: number
+  errors: number
+  preview_items: AniListInboundPreviewItem[]
+}
+
 export interface Season {
   id: number
   title_id: number

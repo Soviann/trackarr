@@ -13,6 +13,7 @@ import s from './Admin.module.css'
 interface AdminCounts {
   pending_validations: number
   dead_tasks: number
+  anilist_token_invalid?: boolean
 }
 
 interface AuthSettings {
@@ -494,7 +495,9 @@ export function Admin({ path }: { path?: string }) {
             type="button"
             className={s.card}
             onClick={() => route(routeTo.adminAniList())}
-            style={{ '--card-color': 'var(--brand-anilist)' } as Record<string, string>}
+            style={{
+              '--card-color': counts?.anilist_token_invalid ? 'var(--status-warn)' : 'var(--brand-anilist)',
+            } as Record<string, string>}
           >
             <div className={s.cardIconWrap}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -505,9 +508,15 @@ export function Admin({ path }: { path?: string }) {
             <div className={s.cardContent}>
               <div className={s.cardTop}>
                 <span className={s.cardLabel}>{t('admin.anilist')}</span>
-                <span className={`${s.badgeStatus} ${sysSettings?.anilist_configured ? s.active : ''}`}>
-                  {sysSettings?.anilist_configured ? t('admin.synced') : t('common.optional')}
-                </span>
+                {counts?.anilist_token_invalid ? (
+                  <span className={`${s.badgeStatus} ${s.warning}`}>
+                    {t('admin.anilistTokenExpired')}
+                  </span>
+                ) : (
+                  <span className={`${s.badgeStatus} ${sysSettings?.anilist_configured ? s.active : ''}`}>
+                    {sysSettings?.anilist_configured ? t('admin.synced') : t('common.optional')}
+                  </span>
+                )}
               </div>
               <span className={s.cardDesc}>{t('admin.anilistDesc')}</span>
             </div>
