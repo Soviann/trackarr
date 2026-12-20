@@ -78,8 +78,9 @@
 | `Season` | `GetByID`, `ListByTitleID` | `GetOrCreate`, `UpdateRating`, `UpdateTotalEpisodes`, `Upsert` |
 | `Episode` | `GetBySeasonID`, `GetByID`, `GetByIDAndTitleID`, `ListRewatchableByTitleID`, `ListRewatchableBySeasonID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle`, `MarkRewatchedBatch`, `SyncWatchState`, `ClearDownloadedForTitle` |
 | `WatchEvent` | `CountByTitleID`, `ListByTitle`, `GetByIDAndTitleID`, `SummarizeByEpisodeID`, `SummarizeByTitleID` | `Create`, `BatchCreate`, `UpdateCreatedAt`, `Delete` |
-| `Task` | `GetByID`, `ListPending`, `ListDead`, `ListPaginated`, `CountByStatus` | `Enqueue`, `EnqueueWithDelay`, `FetchDue`, `Complete`, `Fail`, `RetryDead`, `RetryDeadBatch` (500-ID chunked dead-only reset), `ResetRunning`, `Delete`, `DeleteBatch`, `PurgeCompletedTasks` |
+| `Task` | `GetByID`, `ListPending`, `ListDead`, `ListPaginated`, `CountByStatus` | `Enqueue`, `EnqueueResult` (reports inserted/woken vs active dedup skip), `EnqueueWithDelay`, `FetchDue`, `Complete`, `Fail`, `RetryDead`, `RetryDeadBatch` (500-ID chunked dead-only reset), `ResetRunning`, `Delete`, `DeleteBatch`, `PurgeCompletedTasks` |
 | `SeasonExternalID` | `Get`, `ListParts`, `ListPartsForTitle` | `Add`, `Stamp`, `StampIfEmpty`, `Delete`, `DeletePart`, `Reorder`, `UpdatePartMeta` (Multi-part season support) |
+| `AniListCoverage` | `GetAniListCoverage` (exact counts + capped lists), `ListAniListPushableSeasons`, `ListAniListPushableMovies`, `FindSeasonByAniListID` | N/A (read-only) |
 | `Genre` | `ListWithCounts` | `ReplaceForTitle` |
 | `Setting` | `Get` | `Set`, `Delete` |
 | `MatchEvent` | `ListRecent` (includes cover URL join) | `Create` |
@@ -104,7 +105,8 @@
 | `PlexService` | `internal/service/plex.go` | Plex webhook ingestion (`media.scrobble`, `media.rate`, `media.play`, `media.resume`, `media.stop`) | `docs/integrations.md` |
 | `ArrService` | `internal/service/arr.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, and Radarr/Sonarr deletion & exclusion cleanup | `docs/dev/arr-integration.md` |
 | `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, push alerts | `docs/integrations.md` |
-| `AniListPushService` | `internal/service/anilist_push.go` | AniList GraphQL state push (per season part / movie) | `docs/dev/anilist-sync.md` |
+| `AniListPushService` | `internal/service/anilist_push.go` | AniList GraphQL state push (per season part / movie) and shared post-commit `flagAniListTokenInvalid` expiry alert (`EventAniListTokenExpired`) | `docs/dev/anilist-sync.md` |
+| `AniListSyncService` | `internal/service/anilist_sync.go` | AniList mapping coverage, deduplicated bulk outbound push (`PushAllToAniList`), and manual idempotent inbound list sync (`SyncInboundFromAniList`, dry-run by default) | `docs/dev/anilist-sync.md` |
 | `BackfillService` | `internal/service/backfill.go` | Episode metadata backfilling (opens isolated writeDB tx) | `docs/dev/database-model.md` |
 | `BackupService` | `internal/service/backup.go` | 1-Click JSON/CSV/Trakt exports and transactional archive import with dry-run | `docs/maintenance.md` |
 | `CoverService` | `internal/service/cover.go` | Cover downloading and accent color extraction (`colorextract/`) | `docs/patterns.md` |
@@ -204,7 +206,10 @@
 | GET | `/api/anilist/auth` | `anilistAuth.Authorize` | Generate AniList OAuth authorize URL |
 | POST | `/api/anilist/token` | `anilistAuth.SaveToken` | Save AniList OAuth access token |
 | DELETE | `/api/anilist/token` | `anilistAuth.Disconnect` | Disconnect AniList integration |
-| `GET` | `/api/admin/counts` | `admin.Counts` | Dead tasks and pending validations (`pending_review + unconfirmed`, aligned with `TitleRepository.ReviewCount`) for admin navbar badge |
+| `GET` | `/api/admin/counts` | `admin.Counts` | Dead tasks, pending validations (`pending_review + unconfirmed`, aligned with `TitleRepository.ReviewCount`), and `anilist_token_invalid` flag for admin hub badges |
+| GET | `/api/admin/anilist/coverage` | `adminAniList.Coverage` | AniList mapping counts and unmapped anime seasons/movies (`JWTAuth`, capped at 200 items) |
+| POST | `/api/admin/anilist/push-all` | `adminAniList.PushAll` | Enqueue deduplicated `anilist_push_season`/`anilist_push_movie` tasks for mapped anime (`JWTAuth`, `400` unconfigured, `409` invalid token) |
+| POST | `/api/admin/anilist/sync-inbound` | `adminAniList.SyncInbound` | Manual inbound AniList list sync (`JWTAuth`, defaults `dry_run: true`, `400` bad JSON/unconfigured, `409` invalid token, sanitized `502` upstream error) |
 | `GET` | `/api/admin/diagnostics` | `admin.Diagnostics` | SQLite/WAL, covers, backups, cache stats, scheduler job history & recent client errors |
 | `GET` | `/api/admin/shares` | `share.ListAdminShares` | List all active public share links with title metadata |
 | `DELETE` | `/api/admin/shares/{id}` | `share.RevokeAdminShare` | Revoke an active public share link by ID |
@@ -388,7 +393,7 @@
 | `/login` | `Login` | `pages/Login.tsx` | Local password login, Google OAuth authentication, or trusted-proxy/403 notice |
 | `/setup` | `Setup` | `pages/Setup.tsx` | Initial administrative setup and emergency recovery key generation (redirects home in trusted-proxy mode) |
 | `/match-review` | `MatchReview` | `pages/MatchReview.tsx` | Review queue for unconfirmed and low-confidence title matches with swipe-to-reveal *Confirm*, *Fix Match*, and *Ignore* (`POST /api/titles/{id}/ignore`) actions (no full-swipe auto-trigger) |
-| `/admin` | `Admin` | `pages/Admin.tsx` | Admin Hub with responsive 2-column navigation grid (1040px) and live status badges |
+| `/admin` | `Admin` | `pages/Admin.tsx` | Admin Hub with responsive 2-column navigation grid (1040px) and live status badges (including amber AniList expired token warning) |
 | `/admin/settings` | `AdminSettings` | `pages/AdminSettings.tsx` | System settings (840px): Appearance & Localization (stylized theme, interface/metadata language dropdowns, and preference switches including `saga_chronological_next_up`, `auto_open_imdb_on_rate`, `ical_group_same_day`), Streaming Platforms (stylized multi-select dropdown), and Metadata & AI keys at bottom |
 | `/admin/auth` | `AdminAuth` | `pages/AdminAuth.tsx` | Authentication & Security (840px): Access mode (hybrid/local/Google OAuth), local credentials, emergency recovery key, trusted-proxy status notice, API Keys management, and sticky AdminHeader |
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
@@ -398,7 +403,7 @@
 | `/s/:token` | `PublicShare` | `pages/PublicShare.tsx` | Standalone unauthenticated single-title share view (no app nav, OpenGraph meta tags via `SPAHandlerWithShare`) |
 | `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |
 | `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched media sync (movies & series), manual watched-media catchup with mandatory dry-run preview `BottomSheet`, *Ignored Jellyfin Titles* exclusions management (`GET`/`DELETE /api/admin/jellyfin/exclusions`), and setup guides |
-| `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, live token refresh, disconnect confirmation modal, and sticky AdminHeader |
+| `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, expired warning banner, mapping coverage card with `/title/:id` links, manual bulk resync, inbound import/catch-up with mandatory dry-run `BottomSheet`, disconnect confirmation modal, and sticky AdminHeader |
 | `/admin/season-audit` | `AdminSeasonAudit` | `pages/AdminSeasonAudit.tsx` | Generalized duplicate & season audit: movie/series & match-status badges, responsive visual diff connectors (1200px), direct duplicate merge vs split-season modal drawer, and sticky AdminHeader |
 | `/admin/validate` | `Validate` | `pages/Validate.tsx` | Match validation & rematching workspace: interactive status picker, live TMDB search (`Movie`/`TV` toggle), search drawer, and merge utilities |
 | `/admin/help` | `Help` | `pages/Help.tsx` | In-app user guides, FAQs, and setup instructions accordion |

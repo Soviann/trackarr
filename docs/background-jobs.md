@@ -108,11 +108,11 @@ stateDiagram-v2
 
 | Task Type (`task_type`) | Payload Structure | Description & Triggers |
 |---|---|---|
-| `enrichment` | `EnrichmentPayload`<br>(`title_id`, `title_name`, `year`, `title_type`, `is_anime`, `imdb_id`, `tmdb_id`, `tvdb_id`, `anilist_id`, `locked_ids`, `preserve_match`) | Runs the full 5-step matching pipeline for a new title (Plex/Jellyfin scrobble or `ItemAdded` webhook, Jellyfin unwatched media sync or manual watched catchup, manual add, URL import), stamping `credits_refreshed_at` when credits are extracted. Respects user-locked external IDs. |
+| `enrichment` | `EnrichmentPayload`<br>(`title_id`, `title_name`, `year`, `title_type`, `is_anime`, `imdb_id`, `tmdb_id`, `tvdb_id`, `anilist_id`, `locked_ids`, `preserve_match`) | Runs the full 5-step matching pipeline for a new title (Plex/Jellyfin scrobble or `ItemAdded` webhook, Jellyfin unwatched media sync or manual watched catchup, inbound AniList import `anilist_sync`, manual add, URL import), stamping `credits_refreshed_at` when credits are extracted. Respects user-locked external IDs. |
 | `refresh` | `RefreshPayload`<br>(`title_id`) | Retries a single-title metadata refresh after a network timeout or rate limit during the daily pass. |
 | `cover_fetch` | `CoverFetchPayload`<br>(`title_id`, `tmdb_id`, `anilist_id`, `title_type`) | Downloads high-resolution poster artwork to disk and triggers dominant accent color extraction (`colorextract/`). |
-| `anilist_push_season` | `AniListPushSeasonPayload`<br>(`season_id`) | Asynchronously pushes watched episode progress, completion status, and user ratings to AniList GraphQL for anime series seasons. |
-| `anilist_push_movie` | `AniListPushMoviePayload`<br>(`title_id`) | Pushes watch status and user rating for anime movies to AniList GraphQL. |
+| `anilist_push_season` | `AniListPushSeasonPayload`<br>(`season_id`) | Asynchronously pushes watched episode progress, completion status, and user ratings to AniList GraphQL for anime series seasons (`dedup_key = "anilist_push_season:<seasonID>"` when queued by bulk resync). |
+| `anilist_push_movie` | `AniListPushMoviePayload`<br>(`title_id`) | Pushes watch status and user rating for anime movies to AniList GraphQL (`dedup_key = "anilist_push_movie:<titleID>"` when queued by bulk resync). |
 | `radarr_push` | `ArrPushPayload`<br>(`title_id`) | Pushes a movie to the configured Radarr instance download queue with quality profile and root folder settings. |
 | `sonarr_push` | `ArrPushPayload`<br>(`title_id`) | Pushes a television series to the configured Sonarr instance download queue. |
 | `sonarr_delete` | `SonarrDeletePayload`<br>(`title_id`, `sonarr_id`, `tvdb_id`, `delete_files`, `add_import_list_exclusion`) | Asynchronously deletes a series from Sonarr (including disk files, clearing title/episode `downloaded_at`, and adding an import list exclusion) when marked as dropped in EditSheet. |

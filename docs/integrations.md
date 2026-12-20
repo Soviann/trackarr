@@ -127,11 +127,15 @@ When an incoming episode scrobble belongs to a series that does not yet exist in
 
 ## 2. AniList Synchronization
 
-Trackarr maintains continuous, bidirectional synchronization with AniList:
-- **Per-Season Mapping**: Since AniList treats anime seasons as distinct media entries, Trackarr tracks each season under its dedicated AniList ID while presenting the series unified.
-- **Progress Sync**: Marking an episode watched in Trackarr immediately advances episode progress and status on AniList (*CURRENT*, *COMPLETED*).
-- **Ratings Synchronization**: Scores (1–10) are pushed automatically to AniList when an anime season is marked **Completed** or **Dropped** (as required by AniList's API rules).
-- **Multi-Part Seasons**: For anime seasons split into multiple AniList entries (e.g. *Part 1*, *Part 2*), tap the ✎ icon on the Season AniList strip to attach multiple AniList entries; Trackarr automatically balances watched episode counts across parts.
+Trackarr syncs watch progress and ratings with AniList from **Admin ➔ AniList (`/admin/anilist`)**:
+- **Per-Season Mapping**: Since AniList treats anime seasons as separate media entries, Trackarr links each season to its own AniList ID while presenting the series as a single entry in your library.
+- **Progress Sync**: Marking an episode watched in Trackarr advances episode progress and status on AniList (*CURRENT*, *COMPLETED*).
+- **Ratings Synchronization**: Scores (1 to 10) push automatically to AniList when an anime season is marked **Completed** or **Dropped** (as required by AniList's API rules).
+- **Multi-Part Seasons**: For anime seasons split into multiple AniList entries (such as *Part 1* and *Part 2*), tap the edit icon on the Season AniList strip to attach multiple AniList entries. Trackarr distributes watched episode counts across parts.
+- **Token Expiry Alert**: When AniList rejects the stored OAuth token with HTTP `401`, Trackarr flags `anilist_token_invalid`, pauses outbound pushes, displays an amber **Token expired** warning badge on `/admin`, and sends one localized alert (FR or EN, linking to `/admin/anilist`) across your active notification channels. Repeat rejections stay quiet until you reconnect the account.
+- **Mapping Coverage**: `/admin/anilist` reports how many anime are linked to AniList and lists unmapped anime seasons and movies (up to 200 entries per section) with direct links to each `/title/:id` page.
+- **Manual Bulk Resync**: **Resync all to AniList** (`POST /api/admin/anilist/push-all`, browser session required) queues one deduplicated push job per mapped season and anime movie, skips jobs already pending or running, and reports queued and skipped counts.
+- **Manual Inbound Import / Catch-Up**: **Import / Catch up from AniList** (`POST /api/admin/anilist/sync-inbound`, browser session required, strictly manual) fetches your AniList list in dry-run mode first and opens a preview sheet showing up to 50 affected titles before making any changes. Empty requests or omitted `dry_run` fields default to `true`. On confirmation (`{"dry_run": false}`), Trackarr adds missing anime (queuing background enrichment), marks unwatched episodes with `backfill` watch events, fills missing ratings without overwriting existing Trackarr scores, and leaves already-watched episodes, `completed` statuses, and `dropped` titles alone. No outbound AniList pushes are triggered by an inbound import.
 
 ---
 

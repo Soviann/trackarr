@@ -2,12 +2,15 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -310,6 +313,56 @@ func TestPushSeasonState_SkipsWhenTokenFlaggedInvalid(t *testing.T) {
 	assert.Empty(t, fake.calls)
 }
 
+type recordedNotif struct {
+	event string
+	title string
+	body  string
+	url   string
+}
+
+type recordingPushNotifier struct {
+	calls  []recordedNotif
+	err    error
+	onSend func(ctx context.Context)
+}
+
+func (f *recordingPushNotifier) Subscribe(context.Context, string) error { return nil }
+func (f *recordingPushNotifier) Unsubscribe(context.Context) error       { return nil }
+func (f *recordingPushNotifier) HasSubscription() bool                   { return true }
+func (f *recordingPushNotifier) SendNotification(ctx context.Context, title, body, url string) error {
+	if f.onSend != nil {
+		f.onSend(ctx)
+	}
+	f.calls = append(f.calls, recordedNotif{
+		event: notifications.EventFromContext(ctx),
+		title: title,
+		body:  body,
+		url:   url,
+	})
+	return f.err
+}
+
+func TestFormatAniListTokenExpired(t *testing.T) {
+	frTitleNil, frBodyNil := service.FormatAniListTokenExpired(nil)
+	assert.Contains(t, frTitleNil, "AniList")
+	assert.Contains(t, frTitleNil, "expiré")
+	assert.NotEmpty(t, frBodyNil)
+
+	db := testutil.NewTestDB(t)
+	settings := repository.NewSettingRepository(db)
+
+	frTitle, frBody := service.FormatAniListTokenExpired(settings)
+	assert.Equal(t, frTitleNil, frTitle)
+	assert.Equal(t, frBodyNil, frBody)
+
+	for _, lang := range []string{"en", "en-US"} {
+		testutil.SetSetting(t, db, repository.SettingKeyMetadataLanguage, lang)
+		enTitle, enBody := service.FormatAniListTokenExpired(settings)
+		assert.Equal(t, "AniList token expired", enTitle)
+		assert.Contains(t, enBody, "Reconnect")
+	}
+}
+
 func TestPushSeasonState_On401FlagsTokenInvalid(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	titleID := testutil.InsertTitle(t, db, "Show", true)
@@ -325,6 +378,94 @@ func TestPushSeasonState_On401FlagsTokenInvalid(t *testing.T) {
 	require.NoError(t, svc.PushSeasonState(context.Background(), seasonID))
 
 	got, _ := testutil.GetSetting(t, db, "anilist_token_invalid")
+	assert.Equal(t, "true", got)
+}
+
+func TestPushSeasonState_On401AlertsOnceUntilReset(t *testing.T) {
+	const secretToken = "super-secret-anilist-token"
+
+	db := testutil.NewTestDB(t)
+	titleID := testutil.InsertTitle(t, db, "Attack on Titan", true)
+	seasonID := testutil.InsertSeason(t, db, titleID, 4)
+	testutil.SetSeasonEpisodeCount(t, db, seasonID, 24)
+	testutil.MarkEpisodesWatched(t, db, seasonID, 24)
+	// Two parts with known counts so both hit 401 inside the same call; only
+	// the first false -> true transition may dispatch a notification.
+	testutil.InsertSeasonExternalID(t, db, seasonID, "anilist", "100")
+	testutil.InsertSeasonExternalID(t, db, seasonID, "anilist", "200")
+	testutil.SetPartEpisodeCount(t, db, seasonID, "anilist", "100", 12)
+	testutil.SetPartEpisodeCount(t, db, seasonID, "anilist", "200", 12)
+	testutil.SetTitleStatus(t, db, titleID, "watching")
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, secretToken)
+
+	movieID := testutil.InsertMovieTitle(t, db, "Your Name", 21519)
+	testutil.SetTitleStatus(t, db, movieID, "completed")
+
+	var committedBeforeNotify string
+	notifier := &recordingPushNotifier{
+		onSend: func(_ context.Context) {
+			// A bounded query on writeDB succeeds only if the flag write tx has
+			// already committed (MaxOpenConns = 1 would otherwise block).
+			qctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			err := db.QueryRowContext(qctx, `SELECT value FROM settings WHERE key = ?`, repository.SettingKeyAniListTokenInvalid).Scan(&committedBeforeNotify)
+			require.NoError(t, err)
+		},
+	}
+
+	fake := &fakeAniListClient{errToReturn: matching.TokenInvalidError{}}
+	svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+	svc.SetNotifier(notifier)
+
+	// 1. First 401 on part 1 alerts once (FR default); part 2 sees "true" and stays silent.
+	require.NoError(t, svc.PushSeasonState(context.Background(), seasonID))
+	require.Len(t, fake.calls, 2)
+	assert.Equal(t, "true", committedBeforeNotify)
+	require.Len(t, notifier.calls, 1)
+	assert.Equal(t, notifications.EventAniListTokenExpired, notifier.calls[0].event)
+	assert.Equal(t, "/admin/anilist", notifier.calls[0].url)
+	assert.Contains(t, notifier.calls[0].title, "expiré")
+	assert.NotContains(t, notifier.calls[0].title, secretToken)
+	assert.NotContains(t, notifier.calls[0].body, secretToken)
+
+	// 2. Subsequent call while flagged skips both AniList and notifier.
+	require.NoError(t, svc.PushSeasonState(context.Background(), seasonID))
+	assert.Len(t, fake.calls, 2)
+	assert.Len(t, notifier.calls, 1)
+
+	// 3. Clearing the flag (same as AniListAuthHandler.SaveToken) allows a future 401 to alert once again.
+	_, err := db.Exec(`DELETE FROM settings WHERE key = ?`, repository.SettingKeyAniListTokenInvalid)
+	require.NoError(t, err)
+	testutil.SetSetting(t, db, repository.SettingKeyMetadataLanguage, "en")
+
+	require.NoError(t, svc.PushMovieState(context.Background(), movieID))
+	require.Len(t, notifier.calls, 2)
+	assert.Equal(t, notifications.EventAniListTokenExpired, notifier.calls[1].event)
+	assert.Equal(t, "/admin/anilist", notifier.calls[1].url)
+	assert.Equal(t, "AniList token expired", notifier.calls[1].title)
+	assert.NotContains(t, notifier.calls[1].body, secretToken)
+
+	got, err := testutil.GetSetting(t, db, repository.SettingKeyAniListTokenInvalid)
+	require.NoError(t, err)
+	assert.Equal(t, "true", got)
+}
+
+func TestPushMovieState_On401SwallowsNotificationError(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	movieID := testutil.InsertMovieTitle(t, db, "Akira", 47)
+	testutil.SetTitleStatus(t, db, movieID, "completed")
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+	notifier := &recordingPushNotifier{err: errors.New("push gateway down")}
+	fake := &fakeAniListClient{errToReturn: matching.TokenInvalidError{}}
+	svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+	svc.SetNotifier(notifier)
+
+	require.NoError(t, svc.PushMovieState(context.Background(), movieID))
+	assert.Len(t, notifier.calls, 1)
+
+	got, err := testutil.GetSetting(t, db, repository.SettingKeyAniListTokenInvalid)
+	require.NoError(t, err)
 	assert.Equal(t, "true", got)
 }
 

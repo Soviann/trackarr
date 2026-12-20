@@ -7,13 +7,14 @@ import (
 
 // Canonical event names sent in Generic JSON Webhook payloads.
 const (
-	EventNotification    = "notification"
-	EventMediaDownloaded = "media_downloaded"
-	EventSeriesEnded     = "series_ended"
-	EventRatingPrompt    = "rating_prompt"
-	EventDeadTask        = "dead_task"
-	EventWrappedReady    = "wrapped_ready"
-	EventTest            = "test"
+	EventNotification        = "notification"
+	EventMediaDownloaded     = "media_downloaded"
+	EventSeriesEnded         = "series_ended"
+	EventRatingPrompt        = "rating_prompt"
+	EventDeadTask            = "dead_task"
+	EventWrappedReady        = "wrapped_ready"
+	EventAniListTokenExpired = "anilist_token_expired"
+	EventTest                = "test"
 )
 
 // Channel identifiers for routing and per-channel test requests.

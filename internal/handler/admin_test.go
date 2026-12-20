@@ -47,6 +47,12 @@ func setupAdminHandler(t *testing.T) *handler.AdminHandler {
 }
 
 func TestAdminHandler_Counts(t *testing.T) {
+	type countsResp struct {
+		DeadTasks           int  `json:"dead_tasks"`
+		PendingValidations  int  `json:"pending_validations"`
+		AniListTokenInvalid bool `json:"anilist_token_invalid"`
+	}
+
 	t.Run("boundary_empty_database", func(t *testing.T) {
 		h := setupAdminHandler(t)
 
@@ -55,10 +61,11 @@ func TestAdminHandler_Counts(t *testing.T) {
 		require.NoError(t, h.Counts(rr, req))
 
 		assert.Equal(t, http.StatusOK, rr.Code)
-		var body map[string]int
+		var body countsResp
 		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
-		assert.Equal(t, 0, body["dead_tasks"])
-		assert.Equal(t, 0, body["pending_validations"])
+		assert.Equal(t, 0, body.DeadTasks)
+		assert.Equal(t, 0, body.PendingValidations)
+		assert.False(t, body.AniListTokenInvalid)
 	})
 
 	t.Run("nominal_counts_pending_review_plus_unconfirmed_and_dead_tasks", func(t *testing.T) {
@@ -102,14 +109,64 @@ func TestAdminHandler_Counts(t *testing.T) {
 		require.NoError(t, h.Counts(rr, req))
 
 		assert.Equal(t, http.StatusOK, rr.Code)
-		var body map[string]int
+		var body countsResp
 		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
-		assert.Equal(t, 2, body["dead_tasks"])
-		assert.Equal(t, 3, body["pending_validations"])
+		assert.Equal(t, 2, body.DeadTasks)
+		assert.Equal(t, 3, body.PendingValidations)
+		assert.False(t, body.AniListTokenInvalid)
 
 		reviewCount, err := repository.NewTitleRepository(db).ReviewCount(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, reviewCount, body["pending_validations"])
+		assert.Equal(t, reviewCount, body.PendingValidations)
+	})
+
+	t.Run("nominal_anilist_token_invalid_flag", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+
+		testutil.SetSetting(t, db, repository.SettingKeyAniListTokenInvalid, "true")
+		reqTrue := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rrTrue := httptest.NewRecorder()
+		require.NoError(t, h.Counts(rrTrue, reqTrue))
+		var bodyTrue countsResp
+		require.NoError(t, json.NewDecoder(rrTrue.Body).Decode(&bodyTrue))
+		assert.True(t, bodyTrue.AniListTokenInvalid)
+
+		testutil.SetSetting(t, db, repository.SettingKeyAniListTokenInvalid, "false")
+		reqFalse := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rrFalse := httptest.NewRecorder()
+		require.NoError(t, h.Counts(rrFalse, reqFalse))
+		var bodyFalse countsResp
+		require.NoError(t, json.NewDecoder(rrFalse.Body).Decode(&bodyFalse))
+		assert.False(t, bodyFalse.AniListTokenInvalid)
+	})
+
+	t.Run("boundary_nil_settings_repository", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		h := handler.NewAdminHandler(context.Background(), db, repository.NewTaskRepository(db), repository.NewTitleRepository(db), nil, nil, nil)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rr := httptest.NewRecorder()
+		require.NoError(t, h.Counts(rr, req))
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		var body countsResp
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+		assert.False(t, body.AniListTokenInvalid)
+	})
+
+	t.Run("error_settings_read_failure", func(t *testing.T) {
+		h, db := setupAdminHandlerWithDB(t)
+		_, err := db.Exec(`DROP TABLE settings`)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		rr := httptest.NewRecorder()
+		err = h.Counts(rr, req)
+
+		require.Error(t, err)
+		apiErr, ok := err.(*httputil.APIError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusInternalServerError, apiErr.Status)
 	})
 
 	t.Run("error_closed_database", func(t *testing.T) {

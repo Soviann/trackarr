@@ -1,10 +1,13 @@
 package router_test
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1096,10 +1099,15 @@ func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
 		mux.ServeHTTP(rrCounts, reqCounts)
 		require.Equal(t, http.StatusOK, rrCounts.Code)
 
-		var adminCounts map[string]int
+		var adminCounts struct {
+			DeadTasks           int  `json:"dead_tasks"`
+			PendingValidations  int  `json:"pending_validations"`
+			AniListTokenInvalid bool `json:"anilist_token_invalid"`
+		}
 		require.NoError(t, json.NewDecoder(rrCounts.Body).Decode(&adminCounts))
-		assert.Equal(t, 2, adminCounts["dead_tasks"])
-		assert.Equal(t, 2, adminCounts["pending_validations"])
+		assert.Equal(t, 2, adminCounts.DeadTasks)
+		assert.Equal(t, 2, adminCounts.PendingValidations)
+		assert.False(t, adminCounts.AniListTokenInvalid)
 
 		reqReview := httptest.NewRequest(http.MethodGet, "/api/titles/review-count", nil)
 		reqReview.AddCookie(jwtCookie)
@@ -1109,7 +1117,7 @@ func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
 
 		var reviewBody map[string]int
 		require.NoError(t, json.NewDecoder(rrReview.Body).Decode(&reviewBody))
-		assert.Equal(t, reviewBody["count"], adminCounts["pending_validations"])
+		assert.Equal(t, reviewBody["count"], adminCounts.PendingValidations)
 
 		// 2. Boundary & error validation on POST /api/admin/tasks/batch-retry.
 		tooMany := make([]int64, 1001)
@@ -1161,9 +1169,280 @@ func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
 		mux.ServeHTTP(rrCountsAfter, reqCountsAfter)
 		require.Equal(t, http.StatusOK, rrCountsAfter.Code)
 
-		var afterCounts map[string]int
+		var afterCounts struct {
+			DeadTasks           int  `json:"dead_tasks"`
+			PendingValidations  int  `json:"pending_validations"`
+			AniListTokenInvalid bool `json:"anilist_token_invalid"`
+		}
 		require.NoError(t, json.NewDecoder(rrCountsAfter.Body).Decode(&afterCounts))
-		assert.Equal(t, 0, afterCounts["dead_tasks"])
-		assert.Equal(t, 2, afterCounts["pending_validations"])
+		assert.Equal(t, 0, afterCounts.DeadTasks)
+		assert.Equal(t, 2, afterCounts.PendingValidations)
+		assert.False(t, afterCounts.AniListTokenInvalid)
+	})
+}
+
+func TestAdminAniListRoutes_AuthAndBehavior(t *testing.T) {
+	t.Run("rejects unauthenticated, API-key-only, and invalid JWT requests with 401", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		t.Cleanup(func() { database.SetInvalidator(nil) })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+		mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+		apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+		_, rawToken, err := apiKeySvc.CreateKey(ctx, "All Scopes Key", []string{
+			model.ScopeLibraryRead,
+			model.ScopeLibraryWrite,
+			model.ScopeLibraryDelete,
+			model.ScopeArrRead,
+			model.ScopeArrWrite,
+		})
+		require.NoError(t, err)
+
+		endpoints := []struct {
+			method string
+			path   string
+		}{
+			{http.MethodGet, "/api/admin/anilist/coverage"},
+			{http.MethodPost, "/api/admin/anilist/push-all"},
+			{http.MethodPost, "/api/admin/anilist/sync-inbound"},
+		}
+		cases := []struct {
+			name  string
+			setup func(*http.Request)
+		}{
+			{
+				name:  "unauthenticated",
+				setup: func(r *http.Request) {},
+			},
+			{
+				name: "API key in Authorization Bearer header",
+				setup: func(r *http.Request) {
+					r.Header.Set("Authorization", "Bearer "+rawToken)
+				},
+			},
+			{
+				name: "API key in X-Api-Key header",
+				setup: func(r *http.Request) {
+					r.Header.Set("X-Api-Key", rawToken)
+				},
+			},
+			{
+				name: "expired JWT cookie",
+				setup: func(r *http.Request) {
+					expired := signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(-time.Hour))
+					r.AddCookie(&http.Cookie{Name: "token", Value: expired})
+				},
+			},
+			{
+				name: "wrong-secret JWT cookie",
+				setup: func(r *http.Request) {
+					wrong := signRouterTestJWT(t, "wrong-secret-0123456789abcdef0123456789", time.Now().Add(time.Hour))
+					r.AddCookie(&http.Cookie{Name: "token", Value: wrong})
+				},
+			},
+		}
+
+		for _, ep := range endpoints {
+			for _, tc := range cases {
+				t.Run(ep.method+"_"+ep.path+"_"+tc.name, func(t *testing.T) {
+					req := httptest.NewRequest(ep.method, ep.path, nil)
+					tc.setup(req)
+					rr := httptest.NewRecorder()
+					mux.ServeHTTP(rr, req)
+					assert.Equal(t, http.StatusUnauthorized, rr.Code)
+				})
+			}
+		}
+	})
+
+	t.Run("coverage, push-all, sync-inbound, sanitized 502, and 401 expiry end-to-end", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		t.Cleanup(func() { database.SetInvalidator(nil) })
+
+		const secretToken = "sensitive-router-anilist-token"
+		var mode string
+		aniSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch mode {
+			case "500":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("upstream exploded with " + r.Header.Get("Authorization")))
+				return
+			case "401":
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte("unauthorized " + r.Header.Get("Authorization")))
+				return
+			}
+			raw, _ := io.ReadAll(r.Body)
+			var gqlReq struct {
+				Query string `json:"query"`
+			}
+			_ = json.Unmarshal(raw, &gqlReq)
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(gqlReq.Query, "Viewer") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{"Viewer": map[string]any{"id": 99}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"MediaListCollection": map[string]any{
+						"hasNextChunk": false,
+						"lists": []map[string]any{
+							{
+								"isCustomList": false,
+								"entries": []map[string]any{
+									{
+										"mediaId":   145064,
+										"status":    "COMPLETED",
+										"progress":  1,
+										"score":     90,
+										"updatedAt": 1700000000,
+										"media": map[string]any{
+											"id":         145064,
+											"title":      map[string]any{"romaji": "Suzume", "english": "Suzume"},
+											"format":     "MOVIE",
+											"episodes":   1,
+											"seasonYear": 2022,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			})
+		}))
+		defer aniSrv.Close()
+
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, secretToken)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		pipeline := matching.NewPipeline(nil, matching.NewAniListClientWithURL(aniSrv.URL), nil, nil, "")
+		cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+		mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, pipeline, nil)
+		jwtCookie := &http.Cookie{Name: "token", Value: signRouterTestJWT(t, testRouterJWTSecret, time.Now().Add(time.Hour))}
+
+		// 1. Empty coverage returns [] arrays.
+		reqCovEmpty := httptest.NewRequest(http.MethodGet, "/api/admin/anilist/coverage", nil)
+		reqCovEmpty.AddCookie(jwtCookie)
+		rrCovEmpty := httptest.NewRecorder()
+		mux.ServeHTTP(rrCovEmpty, reqCovEmpty)
+		require.Equal(t, http.StatusOK, rrCovEmpty.Code)
+		var covEmpty repository.AniListCoverage
+		require.NoError(t, json.Unmarshal(rrCovEmpty.Body.Bytes(), &covEmpty))
+		assert.Equal(t, 0, covEmpty.MappedAnimeCount)
+		assert.NotNil(t, covEmpty.MissingSeasons)
+		assert.NotNil(t, covEmpty.MissingMovies)
+
+		// 2. sync-inbound with omitted body defaults to dry_run=true.
+		reqDry := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/sync-inbound", nil)
+		reqDry.AddCookie(jwtCookie)
+		rrDry := httptest.NewRecorder()
+		mux.ServeHTTP(rrDry, reqDry)
+		require.Equal(t, http.StatusOK, rrDry.Code)
+		var drySum service.AniListInboundSummary
+		require.NoError(t, json.Unmarshal(rrDry.Body.Bytes(), &drySum))
+		assert.True(t, drySum.DryRun)
+		assert.Equal(t, 1, drySum.MoviesCreated)
+
+		// 3. Invalid JSON returns 400.
+		reqBad := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/sync-inbound", strings.NewReader("{bad"))
+		reqBad.AddCookie(jwtCookie)
+		rrBad := httptest.NewRecorder()
+		mux.ServeHTTP(rrBad, reqBad)
+		assert.Equal(t, http.StatusBadRequest, rrBad.Code)
+
+		// 4. sync-inbound with dry_run=false creates the movie and updates coverage.
+		reqApply := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/sync-inbound", strings.NewReader(`{"dry_run":false}`))
+		reqApply.AddCookie(jwtCookie)
+		rrApply := httptest.NewRecorder()
+		mux.ServeHTTP(rrApply, reqApply)
+		require.Equal(t, http.StatusOK, rrApply.Code)
+		var applySum service.AniListInboundSummary
+		require.NoError(t, json.Unmarshal(rrApply.Body.Bytes(), &applySum))
+		assert.False(t, applySum.DryRun)
+		assert.Equal(t, 1, applySum.MoviesCreated)
+
+		reqCovAfter := httptest.NewRequest(http.MethodGet, "/api/admin/anilist/coverage", nil)
+		reqCovAfter.AddCookie(jwtCookie)
+		rrCovAfter := httptest.NewRecorder()
+		mux.ServeHTTP(rrCovAfter, reqCovAfter)
+		require.Equal(t, http.StatusOK, rrCovAfter.Code)
+		var covAfter repository.AniListCoverage
+		require.NoError(t, json.Unmarshal(rrCovAfter.Body.Bytes(), &covAfter))
+		assert.Equal(t, 1, covAfter.MappedAnimeCount)
+
+		// 5. push-all enqueues 1 movie task, repeat call skips it.
+		reqPush1 := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/push-all", nil)
+		reqPush1.AddCookie(jwtCookie)
+		rrPush1 := httptest.NewRecorder()
+		mux.ServeHTTP(rrPush1, reqPush1)
+		require.Equal(t, http.StatusOK, rrPush1.Code)
+		var push1 service.AniListPushAllSummary
+		require.NoError(t, json.Unmarshal(rrPush1.Body.Bytes(), &push1))
+		assert.Equal(t, 1, push1.MoviesQueued)
+		assert.Equal(t, 1, push1.TotalQueued)
+
+		reqPush2 := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/push-all", nil)
+		reqPush2.AddCookie(jwtCookie)
+		rrPush2 := httptest.NewRecorder()
+		mux.ServeHTTP(rrPush2, reqPush2)
+		require.Equal(t, http.StatusOK, rrPush2.Code)
+		var push2 service.AniListPushAllSummary
+		require.NoError(t, json.Unmarshal(rrPush2.Body.Bytes(), &push2))
+		assert.Equal(t, 0, push2.TotalQueued)
+		assert.Equal(t, 1, push2.MoviesSkipped)
+
+		// 6. Upstream 500 echoing token returns sanitized 502 with zero token leakage in body or logs.
+		var logBuf bytes.Buffer
+		origLogOut := log.Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(origLogOut) })
+
+		mode = "500"
+		req500 := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/sync-inbound", nil)
+		req500.AddCookie(jwtCookie)
+		rr500 := httptest.NewRecorder()
+		mux.ServeHTTP(rr500, req500)
+		assert.Equal(t, http.StatusBadGateway, rr500.Code)
+		assert.Contains(t, rr500.Body.String(), "Failed to sync from AniList")
+		assert.NotContains(t, rr500.Body.String(), secretToken)
+		assert.NotContains(t, rr500.Body.String(), aniSrv.URL)
+		assert.NotContains(t, logBuf.String(), secretToken)
+		assert.NotContains(t, logBuf.String(), aniSrv.URL)
+
+		// 7. Upstream 401 returns 409, exposes anilist_token_invalid via /api/admin/counts, and blocks push-all.
+		mode = "401"
+		req401 := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/sync-inbound", nil)
+		req401.AddCookie(jwtCookie)
+		rr401 := httptest.NewRecorder()
+		mux.ServeHTTP(rr401, req401)
+		assert.Equal(t, http.StatusConflict, rr401.Code)
+		assert.NotContains(t, rr401.Body.String(), secretToken)
+		assert.NotContains(t, logBuf.String(), secretToken)
+
+		reqCounts := httptest.NewRequest(http.MethodGet, "/api/admin/counts", nil)
+		reqCounts.AddCookie(jwtCookie)
+		rrCounts := httptest.NewRecorder()
+		mux.ServeHTTP(rrCounts, reqCounts)
+		require.Equal(t, http.StatusOK, rrCounts.Code)
+		var counts struct {
+			AniListTokenInvalid bool `json:"anilist_token_invalid"`
+		}
+		require.NoError(t, json.Unmarshal(rrCounts.Body.Bytes(), &counts))
+		assert.True(t, counts.AniListTokenInvalid)
+
+		reqPushExpired := httptest.NewRequest(http.MethodPost, "/api/admin/anilist/push-all", nil)
+		reqPushExpired.AddCookie(jwtCookie)
+		rrPushExpired := httptest.NewRecorder()
+		mux.ServeHTTP(rrPushExpired, reqPushExpired)
+		assert.Equal(t, http.StatusConflict, rrPushExpired.Code)
 	})
 }

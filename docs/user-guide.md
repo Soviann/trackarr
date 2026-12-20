@@ -273,9 +273,11 @@ Trackarr bridges media tracking with your download managers:
 
 When AniList OAuth is connected:
 - **Automatic Push**: Episode watch events, status changes, and ratings push to AniList in the background.
-- **Multi-Part & Prequel Trees**: Trackarr automatically maps multi-part seasons (e.g. *Attack on Titan Final Season*) to individual AniList media entries using its internal season parts resolver.
-- **Season AniList Strip & Live Search**: View community scores per season and re-link specific anime entries with the ✎ button or *Link entry*. The season mapping sheet instantly searches AniList in the background using the series title, displaying rich result cards (poster, Romaji/English title, format, year, episode count) that can be linked in a single tap, alongside a *Search on AniList.co ↗* browser shortcut and manual ID fallback.
-- **Disconnection Safeguard**: Disconnecting AniList in *Admin ➔ AniList* prompts a confirmation drawer (`ConfirmationDrawer`) to avoid accidental token revocation.
+- **Multi-Part & Prequel Trees**: Trackarr automatically maps multi-part seasons (such as *Attack on Titan Final Season*) to individual AniList media entries using its internal season parts resolver.
+- **Season AniList Strip & Live Search**: View community scores per season and re-link specific anime entries with the edit button or *Link entry*. The season mapping sheet searches AniList using the series title and displays result cards (poster, Romaji/English title, format, year, episode count) that you can link in one tap, alongside a *Search on AniList.co ↗* browser shortcut and manual ID fallback.
+- **Mapping Coverage & Manual Sync (`/admin/anilist`)**: Review mapped anime counts alongside direct links to anime seasons and movies missing an AniList ID. Use **Resync all to AniList** to queue deduplicated pushes for every mapped anime, or **Import / Catch up from AniList** to preview missing anime, episodes, and ratings in a dry-run sheet before importing. Existing Trackarr ratings and already-watched episodes are kept intact.
+- **Token Expiry Warning**: If AniList rejects your session token, Trackarr shows an amber **Token expired** badge on the AniList card in `/admin`, pauses outbound sync, and sends a single localized notification linking back to `/admin/anilist` to reconnect.
+- **Disconnection Safeguard**: Disconnecting AniList in *Admin ➔ AniList* opens a confirmation drawer (`ConfirmationDrawer`) to avoid accidental token revocation.
 
 ---
 
