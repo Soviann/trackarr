@@ -174,6 +174,7 @@ func Serve(distFS embed.FS) error {
 	// The same matching.AniListClient used for enrichment satisfies the narrow
 	// aniListPushClient interface — no adapter needed.
 	anilistPushSvc := service.NewAniListPushService(writeDB, anilistClient, slog.Default())
+	anilistPushSvc.SetNotifier(notifDispatcher)
 	worker.SetAniListPush(anilistPushSvc)
 
 	arrSvc := service.NewArrService(cfg, settingRepo, titleRepo, writeDB)

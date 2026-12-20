@@ -1096,10 +1096,15 @@ func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
 		mux.ServeHTTP(rrCounts, reqCounts)
 		require.Equal(t, http.StatusOK, rrCounts.Code)
 
-		var adminCounts map[string]int
+		var adminCounts struct {
+			DeadTasks           int  `json:"dead_tasks"`
+			PendingValidations  int  `json:"pending_validations"`
+			AniListTokenInvalid bool `json:"anilist_token_invalid"`
+		}
 		require.NoError(t, json.NewDecoder(rrCounts.Body).Decode(&adminCounts))
-		assert.Equal(t, 2, adminCounts["dead_tasks"])
-		assert.Equal(t, 2, adminCounts["pending_validations"])
+		assert.Equal(t, 2, adminCounts.DeadTasks)
+		assert.Equal(t, 2, adminCounts.PendingValidations)
+		assert.False(t, adminCounts.AniListTokenInvalid)
 
 		reqReview := httptest.NewRequest(http.MethodGet, "/api/titles/review-count", nil)
 		reqReview.AddCookie(jwtCookie)
@@ -1109,7 +1114,7 @@ func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
 
 		var reviewBody map[string]int
 		require.NoError(t, json.NewDecoder(rrReview.Body).Decode(&reviewBody))
-		assert.Equal(t, reviewBody["count"], adminCounts["pending_validations"])
+		assert.Equal(t, reviewBody["count"], adminCounts.PendingValidations)
 
 		// 2. Boundary & error validation on POST /api/admin/tasks/batch-retry.
 		tooMany := make([]int64, 1001)
@@ -1161,9 +1166,14 @@ func TestAdminCountsAndBatchRetryRoutes_AuthAndBehavior(t *testing.T) {
 		mux.ServeHTTP(rrCountsAfter, reqCountsAfter)
 		require.Equal(t, http.StatusOK, rrCountsAfter.Code)
 
-		var afterCounts map[string]int
+		var afterCounts struct {
+			DeadTasks           int  `json:"dead_tasks"`
+			PendingValidations  int  `json:"pending_validations"`
+			AniListTokenInvalid bool `json:"anilist_token_invalid"`
+		}
 		require.NoError(t, json.NewDecoder(rrCountsAfter.Body).Decode(&afterCounts))
-		assert.Equal(t, 0, afterCounts["dead_tasks"])
-		assert.Equal(t, 2, afterCounts["pending_validations"])
+		assert.Equal(t, 0, afterCounts.DeadTasks)
+		assert.Equal(t, 2, afterCounts.PendingValidations)
+		assert.False(t, afterCounts.AniListTokenInvalid)
 	})
 }

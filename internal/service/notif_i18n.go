@@ -88,6 +88,14 @@ func FormatWrappedReady(settings *repository.SettingRepository, year int) (title
 	return "Trackarr Wrapped", fmt.Sprintf("✨ Votre Trackarr Wrapped %d est prêt ! Découvrez votre rétrospective de l'année.", year)
 }
 
+// FormatAniListTokenExpired formats a localized alert when the stored AniList OAuth token is rejected.
+func FormatAniListTokenExpired(settings *repository.SettingRepository) (title, body string) {
+	if ResolveNotifLang(settings) == "en" {
+		return "AniList token expired", "Your AniList session was rejected. Reconnect your account to resume syncing."
+	}
+	return "Jeton AniList expiré", "Votre session AniList a été rejetée. Reconnectez votre compte pour reprendre la synchronisation."
+}
+
 // FormatTestNotification formats a localized test notification for a specific channel.
 func FormatTestNotification(settings *repository.SettingRepository, channel string) (title, body string) {
 	if ResolveNotifLang(settings) == "en" {

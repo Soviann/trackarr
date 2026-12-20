@@ -11,6 +11,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 // aniListPushClient is the subset of matching.AniListClient needed for pushes.
@@ -31,6 +32,7 @@ type aniListPushClient interface {
 type AniListPushService struct {
 	writeDB   *sql.DB
 	client    aniListPushClient
+	notifier  PushNotifier
 	log       *slog.Logger
 	seasons   *repository.SeasonRepository
 	seasonIDs *repository.SeasonExternalIDRepository
@@ -48,6 +50,12 @@ func NewAniListPushService(writeDB *sql.DB, client aniListPushClient, log *slog.
 		titles:    repository.NewTitleRepository(writeDB),
 		settings:  repository.NewSettingRepository(writeDB),
 	}
+}
+
+// SetNotifier wires the notification dispatcher used to alert once on the
+// false -> true transition of anilist_token_invalid.
+func (s *AniListPushService) SetNotifier(n PushNotifier) {
+	s.notifier = n
 }
 
 // PushSeasonState pushes the current state of a season to its mapped AniList
@@ -211,9 +219,34 @@ func (s *AniListPushService) send(ctx context.Context, in matching.SaveMediaList
 }
 
 func (s *AniListPushService) flagTokenInvalid(ctx context.Context) error {
-	return database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
+	return flagAniListTokenInvalid(ctx, s.writeDB, s.settings, s.notifier, s.log)
+}
+
+// flagAniListTokenInvalid marks the AniList token invalid inside a single short
+// transaction and dispatches a localized expiry alert strictly after commit on
+// the false -> true transition. Notification delivery errors are logged and
+// swallowed so callers keep their original invalid-token handling.
+func flagAniListTokenInvalid(ctx context.Context, writeDB *sql.DB, settings *repository.SettingRepository, notifier PushNotifier, log *slog.Logger) error {
+	var shouldNotify bool
+	err := database.WithTxContext(ctx, writeDB, func(tx *sql.Tx) error {
+		prev, err := repository.NewSettingRepository(tx).Get(repository.SettingKeyAniListTokenInvalid)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		shouldNotify = prev != "true"
 		return repository.NewSettingWriter(tx).Set(ctx, repository.SettingKeyAniListTokenInvalid, "true")
 	})
+	if err != nil {
+		return err
+	}
+
+	if shouldNotify && notifier != nil {
+		title, body := FormatAniListTokenExpired(settings)
+		if nerr := notifier.SendNotification(notifications.WithEvent(ctx, notifications.EventAniListTokenExpired), title, body, "/admin/anilist"); nerr != nil && log != nil {
+			log.Warn("failed to send anilist token expired notification", "err", nerr)
+		}
+	}
+	return nil
 }
 
 // DeriveSeasonState maps Trackarr's title status + per-season episode

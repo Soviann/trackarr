@@ -59,7 +59,13 @@ func (h *AdminHandler) SetShutdownWG(wg *sync.WaitGroup) {
 	h.shutdownWG = wg
 }
 
-// Counts returns aggregate counts for the admin hub badges.
+type adminCountsResponse struct {
+	DeadTasks           int  `json:"dead_tasks"`
+	PendingValidations  int  `json:"pending_validations"`
+	AniListTokenInvalid bool `json:"anilist_token_invalid"`
+}
+
+// Counts returns aggregate counts and status flags for the admin hub badges.
 func (h *AdminHandler) Counts(w http.ResponseWriter, r *http.Request) error {
 	deadCount, err := h.tasks.CountDead()
 	if err != nil {
@@ -71,9 +77,19 @@ func (h *AdminHandler) Counts(w http.ResponseWriter, r *http.Request) error {
 		return httputil.InternalError("count pending validations", err)
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]int{
-		"dead_tasks":          deadCount,
-		"pending_validations": statusCounts.PendingReview + statusCounts.Unconfirmed,
+	anilistTokenInvalid := false
+	if h.settings != nil {
+		val, err := h.settings.Get(repository.SettingKeyAniListTokenInvalid)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return httputil.InternalError("get anilist token status", err)
+		}
+		anilistTokenInvalid = val == "true"
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, adminCountsResponse{
+		DeadTasks:           deadCount,
+		PendingValidations:  statusCounts.PendingReview + statusCounts.Unconfirmed,
+		AniListTokenInvalid: anilistTokenInvalid,
 	})
 	return nil
 }
