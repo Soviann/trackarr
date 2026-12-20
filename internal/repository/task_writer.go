@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -26,15 +27,28 @@ func NewTaskWriter(tx *sql.Tx) *TaskWriter {
 // task with the same key already exists, any sleeping task is reset to pending
 // so it runs immediately.
 func (w *TaskWriter) Enqueue(ctx context.Context, taskType model.TaskType, payload string, dedupKey *string) (int64, error) {
+	id, _, err := w.EnqueueResult(ctx, taskType, payload, dedupKey)
+	return id, err
+}
+
+// EnqueueResult adds a new task to the queue and reports whether a row was
+// inserted or a sleeping task was woken to pending. When an active pending or
+// running task already holds dedupKey, enqueued is false and id is 0.
+func (w *TaskWriter) EnqueueResult(ctx context.Context, taskType model.TaskType, payload string, dedupKey *string) (int64, bool, error) {
 	if !model.IsValidTaskType(taskType) {
-		return 0, fmt.Errorf("invalid task type %q", taskType)
+		return 0, false, fmt.Errorf("invalid task type %q", taskType)
 	}
 	if dedupKey != nil {
-		if _, err := w.tx.ExecContext(ctx,
-			`UPDATE task_queue SET status = 'pending', payload = ?, attempts = 0, last_error = NULL, run_at = CURRENT_TIMESTAMP WHERE dedup_key = ? AND status = 'sleeping'`,
+		var wokenID int64
+		err := w.tx.QueryRowContext(ctx,
+			`UPDATE task_queue SET status = 'pending', payload = ?, attempts = 0, last_error = NULL, run_at = CURRENT_TIMESTAMP WHERE dedup_key = ? AND status = 'sleeping' RETURNING id`,
 			payload, *dedupKey,
-		); err != nil {
-			return 0, fmt.Errorf("wake sleeping task: %w", err)
+		).Scan(&wokenID)
+		if err == nil {
+			return wokenID, true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, false, fmt.Errorf("wake sleeping task: %w", err)
 		}
 	}
 	res, err := w.tx.ExecContext(ctx,
@@ -42,10 +56,20 @@ func (w *TaskWriter) Enqueue(ctx context.Context, taskType model.TaskType, paylo
 		taskType, payload, dedupKey,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("enqueue task: %w", err)
+		return 0, false, fmt.Errorf("enqueue task: %w", err)
 	}
-	id, _ := res.LastInsertId()
-	return id, nil
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return 0, false, fmt.Errorf("enqueue task rows affected: %w", err)
+	}
+	if rowsAffected == 0 {
+		return 0, false, nil
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, false, fmt.Errorf("enqueue task last insert id: %w", err)
+	}
+	return id, true, nil
 }
 
 // EnqueueWithDelay adds a task scheduled for a future time.

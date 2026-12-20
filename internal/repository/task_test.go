@@ -440,3 +440,120 @@ func TestTaskWriter_RetryDeadBatch(t *testing.T) {
 		assert.Equal(t, model.TaskStatusDead, stillDead.Status)
 	})
 }
+
+func TestTaskWriter_EnqueueResult(t *testing.T) {
+	enqueueResult := func(t *testing.T, db *sql.DB, taskType model.TaskType, payload string, dedupKey *string) (int64, bool, error) {
+		t.Helper()
+		var id int64
+		var enqueued bool
+		err := database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			var txErr error
+			id, enqueued, txErr = repository.NewTaskWriter(tx).EnqueueResult(context.Background(), taskType, payload, dedupKey)
+			return txErr
+		})
+		return id, enqueued, err
+	}
+
+	t.Run("nominal_insert_dedup_and_dead_requeue", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		repo := repository.NewTaskRepository(db)
+		dedupKey := "anilist_push_season:42"
+
+		// Fresh insert returns id > 0 and enqueued = true.
+		id1, enqueued, err := enqueueResult(t, db, model.TaskTypeAniListPushSeason, `{"season_id":42}`, &dedupKey)
+		require.NoError(t, err)
+		assert.True(t, enqueued)
+		assert.Greater(t, id1, int64(0))
+
+		// Duplicate while pending returns id = 0 and enqueued = false (no stale LastInsertId).
+		idDupPending, enqueued, err := enqueueResult(t, db, model.TaskTypeAniListPushSeason, `{"season_id":42}`, &dedupKey)
+		require.NoError(t, err)
+		assert.False(t, enqueued)
+		assert.Equal(t, int64(0), idDupPending)
+
+		// Duplicate while running returns id = 0 and enqueued = false.
+		_, err = db.Exec(`UPDATE task_queue SET status = 'running' WHERE id = ?`, id1)
+		require.NoError(t, err)
+		idDupRunning, enqueued, err := enqueueResult(t, db, model.TaskTypeAniListPushSeason, `{"season_id":42}`, &dedupKey)
+		require.NoError(t, err)
+		assert.False(t, enqueued)
+		assert.Equal(t, int64(0), idDupRunning)
+
+		// When existing task is sleeping, EnqueueResult wakes it and returns its ID with enqueued = true.
+		_, err = db.Exec(`UPDATE task_queue SET status = 'sleeping', attempts = 3, last_error = 'rate limit' WHERE id = ?`, id1)
+		require.NoError(t, err)
+		wokenID, enqueued, err := enqueueResult(t, db, model.TaskTypeAniListPushSeason, `{"season_id":42,"retry":true}`, &dedupKey)
+		require.NoError(t, err)
+		assert.True(t, enqueued)
+		assert.Equal(t, id1, wokenID)
+
+		task, err := repo.GetByID(id1)
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusPending, task.Status)
+		assert.Equal(t, `{"season_id":42,"retry":true}`, task.Payload)
+		assert.Equal(t, 0, task.Attempts)
+		assert.Nil(t, task.LastError)
+
+		// When existing task is dead, a new task row is inserted with enqueued = true.
+		_, err = db.Exec(`UPDATE task_queue SET status = 'dead' WHERE id = ?`, id1)
+		require.NoError(t, err)
+		id2, enqueued, err := enqueueResult(t, db, model.TaskTypeAniListPushSeason, `{"season_id":42}`, &dedupKey)
+		require.NoError(t, err)
+		assert.True(t, enqueued)
+		assert.Greater(t, id2, id1)
+	})
+
+	t.Run("boundary_nil_dedup_allows_multiple_inserts", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+
+		id1, enqueued1, err := enqueueResult(t, db, model.TaskTypeAniListPushMovie, `{"title_id":7}`, nil)
+		require.NoError(t, err)
+		assert.True(t, enqueued1)
+		assert.Greater(t, id1, int64(0))
+
+		id2, enqueued2, err := enqueueResult(t, db, model.TaskTypeAniListPushMovie, `{"title_id":7}`, nil)
+		require.NoError(t, err)
+		assert.True(t, enqueued2)
+		assert.Greater(t, id2, id1)
+	})
+
+	t.Run("boundary_same_tx_stale_last_insert_id_not_leaked", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		dedupKey := "anilist_push_movie:99"
+
+		var firstID, dupID int64
+		var firstEnqueued, dupEnqueued bool
+		err := database.WithTxContext(context.Background(), db, func(tx *sql.Tx) error {
+			w := repository.NewTaskWriter(tx)
+			var txErr error
+			firstID, firstEnqueued, txErr = w.EnqueueResult(context.Background(), model.TaskTypeAniListPushMovie, `{"title_id":99}`, &dedupKey)
+			if txErr != nil {
+				return txErr
+			}
+			dupID, dupEnqueued, txErr = w.EnqueueResult(context.Background(), model.TaskTypeAniListPushMovie, `{"title_id":99}`, &dedupKey)
+			return txErr
+		})
+		require.NoError(t, err)
+		assert.True(t, firstEnqueued)
+		assert.Greater(t, firstID, int64(0))
+		assert.False(t, dupEnqueued)
+		assert.Equal(t, int64(0), dupID)
+	})
+
+	t.Run("error_invalid_type_and_canceled_context", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+
+		id, enqueued, err := enqueueResult(t, db, model.TaskType("invalid"), `{}`, nil)
+		assert.Error(t, err)
+		assert.False(t, enqueued)
+		assert.Equal(t, int64(0), id)
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err = database.WithTx(db, func(tx *sql.Tx) error {
+			_, _, txErr := repository.NewTaskWriter(tx).EnqueueResult(canceledCtx, model.TaskTypeAniListPushMovie, `{}`, nil)
+			return txErr
+		})
+		assert.Error(t, err)
+	})
+}
