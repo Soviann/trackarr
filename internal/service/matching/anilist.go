@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -39,9 +40,22 @@ type TokenInvalidError struct{}
 func (TokenInvalidError) Error() string { return "anilist: token invalid (401)" }
 
 // queryAuthenticated posts a GraphQL request with a Bearer token and returns
-// TokenInvalidError on 401. It does not decode the response — mutations here
-// only need success/failure signalling.
+// TokenInvalidError on 401. It still decodes GraphQL errors so mutation failures
+// are never swallowed.
 func (c *AniListClient) queryAuthenticated(ctx context.Context, gql string, variables map[string]any, accessToken string) error {
+	return c.queryAuthenticatedJSON(ctx, gql, variables, accessToken, nil)
+}
+
+// queryAuthenticatedJSON posts a GraphQL request with a Bearer token, rejects
+// empty/whitespace tokens before issuing any HTTP request, returns
+// TokenInvalidError on HTTP 401 without logging or wrapping the token, surfaces
+// GraphQL errors, and unmarshals data into dest when dest is non-nil.
+func (c *AniListClient) queryAuthenticatedJSON(ctx context.Context, gql string, variables map[string]any, accessToken string, dest any) error {
+	token := strings.TrimSpace(accessToken)
+	if token == "" {
+		return fmt.Errorf("anilist: access token required")
+	}
+
 	body, err := json.Marshal(graphqlRequest{
 		Query:     gql,
 		Variables: variables,
@@ -56,7 +70,7 @@ func (c *AniListClient) queryAuthenticated(ctx context.Context, gql string, vari
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -67,12 +81,25 @@ func (c *AniListClient) queryAuthenticated(ctx context.Context, gql string, vari
 	if resp.StatusCode == http.StatusUnauthorized {
 		return TokenInvalidError{}
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode != http.StatusOK {
 		respBody, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return fmt.Errorf("AniList: read error response: %w", err)
 		}
 		return newAPIError("AniList", resp, respBody)
+	}
+
+	var gqlResp graphqlResponse
+	if err := json.NewDecoder(resp.Body).Decode(&gqlResp); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	if len(gqlResp.Errors) > 0 {
+		return fmt.Errorf("AniList GraphQL error: %s", gqlResp.Errors[0].Message)
+	}
+
+	if dest != nil {
+		return json.Unmarshal(gqlResp.Data, dest)
 	}
 	return nil
 }
