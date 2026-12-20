@@ -140,6 +140,8 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	webhooks := handler.NewWebhookHandler(jellyfinSvc, plexSvc, arrWebhookSvc, cfg.JellyfinWebhookSecret, cfg.PlexWebhookSecret, cfg.ArrWebhookSecret, cfg.WebhookSecret)
 	push := handler.NewPushHandler(pushSvc)
 	anilistAuth := handler.NewAniListAuthHandler(writeDB, settingRepo, cfg.AniListClientID)
+	anilistSyncSvc := service.NewAniListSyncService(writeDB, readDB, anilistClient, notifDispatcher, nil)
+	adminAniList := handler.NewAdminAniListHandler(anilistSyncSvc)
 	tvdbReady := pipeline != nil && pipeline.TVDB() != nil
 	settings := handler.NewSettingsHandler(settingRepo, eventRepo, tvdbReady, cfg.JellyfinWebhookSecret != "" || cfg.PlexWebhookSecret != "" || cfg.WebhookSecret != "", prowlarrSvc)
 	wrappedRepo := repository.NewWrappedRepository(writeDB)
@@ -304,6 +306,9 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Post("/admin/jellyfin/catchup-watched", httputil.WrapHandler(adminSettings.CatchupJellyfinWatched))
 			r.Get("/admin/jellyfin/exclusions", httputil.WrapHandler(adminSettings.ListJellyfinExclusions))
 			r.Delete("/admin/jellyfin/exclusions/{id}", httputil.WrapHandler(adminSettings.DeleteJellyfinExclusion))
+			r.Get("/admin/anilist/coverage", httputil.WrapHandler(adminAniList.Coverage))
+			r.Post("/admin/anilist/push-all", httputil.WrapHandler(adminAniList.PushAll))
+			r.Post("/admin/anilist/sync-inbound", httputil.WrapHandler(adminAniList.SyncInbound))
 			r.Post("/admin/system-settings/vapid/generate", httputil.WrapHandler(adminSettings.GenerateVAPIDKeys))
 			r.Post("/admin/refresh-all", httputil.WrapHandler(admin.RefreshAll))
 			r.Get("/admin/refresh-all/status", httputil.WrapHandler(admin.GetRefreshAllStatus))
