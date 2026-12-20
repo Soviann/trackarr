@@ -6,6 +6,14 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Alerte d'expiration du jeton AniList (`anilist_token_expired`, `GET /api/admin/counts`, `Admin.tsx`)** : notification localisée (FR/EN, lien vers `/admin/anilist`) envoyée une seule fois lors du passage de `settings.anilist_token_invalid` de faux à vrai après commit SQLite (partagée par `AniListPushService` et `AniListSyncService` sur HTTP `401`), et badge d'avertissement ambre (*Jeton expiré*) sur la carte AniList de `/admin`. Les rejets `401` suivants restent silencieux jusqu'à la reconnexion OAuth.
+- **Couverture AniList, renvoi groupé et import entrant manuel (`GET /api/admin/anilist/coverage`, `POST /api/admin/anilist/push-all`, `POST /api/admin/anilist/sync-inbound`)** :
+  - Carte *Couverture des associations* sur `/admin/anilist` comptant les animes associés ainsi que les saisons et films sans identifiant AniList (jusqu'à 200 entrées cliquables vers `/title/:id`).
+  - Bouton *Tout renvoyer vers AniList* mettant en file une tâche dédupliquée (`anilist_push_season:<id>`, `anilist_push_movie:<id>`) par saison ou film associé et réveillant les tâches en sommeil via `TaskWriter.EnqueueResult`, sans dupliquer les tâches déjà en attente ou en cours.
+  - Bouton *Importer / Rattraper depuis AniList* avec aperçu *dry-run* obligatoire dans un `BottomSheet` (jusqu'à 50 titres ; `dry_run` vaut `true` par défaut côté API) avant tout ajout : crée les animes manquants (`match_source = 'anilist_sync'`, enrichissement `enrichment` avec verrou AniList), marque les épisodes non vus avec des événements `backfill`, ajoute les notes manquantes sans écraser les notes Trackarr existantes, respecte les décalages multi-parties (et ignore les saisons dont une partie précédente n'a pas de nombre d'épisodes connu) et n'envoie aucun push sortant en écho.
+  - Les trois routes sont protégées exclusivement par `JWTAuth` ; un jeton manquant renvoie `400`, un jeton invalide renvoie `409` (avec rafraîchissement immédiat du bandeau sur `/admin/anilist`), et les erreurs amont AniList sont assainies en `502` sans exposer de jeton ni de corps brut.
+
 ## [v1.41.1] — 2026-12-18
 
 ### Modifié

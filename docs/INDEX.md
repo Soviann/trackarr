@@ -32,7 +32,7 @@ Welcome to the official **Trackarr** documentation suite. Explore the dedicated 
 - Real-time scrobbling, rating sync, `ItemAdded` auto-addition, scheduled/manual unwatched media sync (movies & series), and manual watched-media catchup via **Jellyfin** & **Plex** (webhooks, API sync, template, deduplication, and CLI rating sync).
 - Downstream **Radarr & Sonarr** download webhooks (`POST /api/webhook/arr/{secret}`) with emerald availability badges and multi-channel notifications.
 - Multi-channel notification router (**Web Push**, **ntfy**, **Generic JSON Webhook**, **Discord**, **Gotify**, **Telegram**) with FR/EN templates and per-channel tests.
-- **AniList** bidirectional sync (progress, scores, multi-part season chaining).
+- **AniList** bidirectional sync (progress, scores, multi-part season chaining, token expiry alerts, coverage gaps, manual bulk resync, and dry-run inbound catch-up).
 - **Radarr & Sonarr** (*arr) integration, Arr Queue, and Prowlarr releases.
 - Configurable streaming watch providers (Netflix, Prime Video, Disney+, Apple TV+, Max, Canal+, Crunchyroll, Paramount+, ADN).
 
@@ -67,7 +67,7 @@ For developers and contributors looking into the internals:
 - [**Architecture & Patterns**](patterns.md): Backend and frontend conventions, routing inventory, and components catalog.
 - [**Database Model & SQLite WAL**](dev/database-model.md): Database schema, reader/writer separation, and transaction invariants.
 - [**Matching Pipeline & AI Verification**](dev/matching-pipeline.md): 5-step resolution engine and Gemini AI verification.
-- [**AniList Sync & Multi-Parts**](dev/anilist-sync.md): Prequel trees, season mapping, and GraphQL push protocol.
+- [**AniList Sync & Multi-Parts**](dev/anilist-sync.md): Prequel trees, season mapping, token expiry alerts, coverage gaps, bulk resync, and GraphQL push/pull protocol.
 - [**Arr Stack Integration**](dev/arr-integration.md): Radarr/Sonarr proxy architecture, queue management, quality profiles, and deletion workflows.
 - [**Background Jobs & Task Queue**](background-jobs.md): 24h metadata refresh ticker, incremental extended credits catch-up, asynchronous SQLite task queue, retry policies, and graceful shutdown.
 - [**Native Go MCP Server (stdio)**](dev/mcp-server.md): Model Context Protocol (MCP) server for Claude Desktop, Cursor, and Antigravity.
