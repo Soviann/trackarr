@@ -403,6 +403,55 @@ describe('AdminAniList Page', () => {
     })
   })
 
+  it('enables Confirm Import for status-only series updates', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === '/settings') return connectedSettings
+      if (url === '/admin/anilist/coverage') return emptyCoverage
+      if (url === '/admin/anilist/sync-inbound' && opts?.method === 'POST') {
+        return {
+          dry_run: true,
+          fetched: 1,
+          movies_created: 0,
+          movies_updated: 0,
+          movies_skipped: 0,
+          series_created: 0,
+          episodes_marked: 0,
+          episodes_skipped: 12,
+          ratings_added: 0,
+          errors: 0,
+          preview_items: [
+            {
+              anilist_id: 77,
+              title_id: 19,
+              name: 'Mob Psycho 100',
+              type: 'series',
+              action: 'update',
+              status_change: 'watching -> completed',
+            },
+          ],
+        }
+      }
+      return {}
+    })
+
+    render(<AdminAniList />)
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: 'Import / Catch up from AniList' }) as HTMLButtonElement)
+          .disabled
+      ).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import / Catch up from AniList' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Watching → Completed')).toBeTruthy()
+      const confirmBtn = screen.getByRole('button', { name: 'Confirm Import' }) as HTMLButtonElement
+      expect(confirmBtn.disabled).toBe(false)
+    })
+  })
+
   it('refreshes /settings on HTTP 409 so the expired banner renders immediately', async () => {
     let tokenInvalid = false
     vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {

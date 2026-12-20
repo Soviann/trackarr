@@ -897,7 +897,7 @@ func resolveSeriesPartTarget(title *model.Title, seasonID int64, seasonNumber in
 				}
 				return target, false
 			}
-			if p.EpisodeCount == nil || *p.EpisodeCount < 0 {
+			if p.EpisodeCount == nil || *p.EpisodeCount <= 0 {
 				target.UnknownPrev = true
 				return target, true
 			}

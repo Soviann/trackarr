@@ -716,6 +716,36 @@ func TestAniListSyncService_SyncInbound_MultiPartOffset(t *testing.T) {
 		assert.Equal(t, 0, sum.Errors)
 		assert.Equal(t, 0, countTableRows(t, db, "episodes"))
 	})
+
+	t.Run("skips_safely_when_preceding_part_count_is_zero", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "tok")
+
+		titleID := testutil.InsertTitle(t, db, "Zero Count Split Cour", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "103")
+		testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "204")
+		testutil.SetPartEpisodeCount(t, db, s1, repository.ProviderAniList, "103", 0)
+		testutil.SetPartEpisodeCount(t, db, s1, repository.ProviderAniList, "204", 12)
+		require.NoError(t, repository.NewSeasonExternalIDRepository(db).Reorder(context.Background(), s1, repository.ProviderAniList, []string{"103", "204"}))
+
+		eps12 := 12
+		svc := service.NewAniListSyncService(db, db, &fakeAniListSyncClient{
+			entries: []matching.AniListMediaListEntry{
+				{
+					MediaID: 204, Status: "CURRENT", Progress: 4,
+					Media: matching.AniListDetails{ID: 204, Format: "TV", EnglishTitle: "Part 2", Episodes: &eps12},
+				},
+			},
+		}, nil, testutil.NopLogger())
+
+		sum, err := svc.SyncInboundFromAniList(context.Background(), false)
+		require.NoError(t, err)
+		assert.Equal(t, 0, sum.EpisodesMarked)
+		assert.Equal(t, 0, sum.SeriesCreated)
+		assert.Equal(t, 0, sum.Errors)
+		assert.Equal(t, 0, countTableRows(t, db, "episodes"))
+	})
 }
 
 func TestAniListSyncService_SyncInbound_ScoreMappingAndClamping(t *testing.T) {

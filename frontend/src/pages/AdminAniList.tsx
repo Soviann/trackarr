@@ -150,7 +150,8 @@ export function AdminAniList({ path }: { path?: string }): JSX.Element {
         inboundPreview.movies_updated > 0 ||
         inboundPreview.series_created > 0 ||
         inboundPreview.episodes_marked > 0 ||
-        inboundPreview.ratings_added > 0)
+        inboundPreview.ratings_added > 0 ||
+        inboundPreview.preview_items.length > 0)
   )
 
   const allMapped = Boolean(
