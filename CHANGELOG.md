@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.42.0] — 2026-12-21
+
 ### Ajouté
 - **Import universel IMDb CSV et Letterboxd CSV/ZIP (`internal/service/backup_importers.go`, `backup.go`, `Admin.tsx`)** :
   - Prise en charge native des exports **IMDb CSV** (en-têtes `const`, `title type`, `your rating`, `date rated` ; détection avec BOM UTF-8, `confirmed` + enrichissement post-commit pour les ID `tt...` valides, repli en `pending_review` sinon, mise à jour de `last_watched_at` sans créer de faux `watch_events`) et **Letterboxd CSV / ZIP multi-fichiers** (`watched.csv`, `ratings.csv`, `watchlist.csv`, `reviews.csv` fusionnés par URI ou nom + année, conversion des demi-étoiles vers 1–10, notes personnelles tronquées à 10 000 caractères sans jamais écraser les notes existantes, import en `pending_review`).
@@ -20,6 +22,9 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
   - Bouton *Tout renvoyer vers AniList* mettant en file une tâche dédupliquée (`anilist_push_season:<id>`, `anilist_push_movie:<id>`) par saison ou film associé et réveillant les tâches en sommeil via `TaskWriter.EnqueueResult`, sans dupliquer les tâches déjà en attente ou en cours.
   - Bouton *Importer / Rattraper depuis AniList* avec aperçu *dry-run* obligatoire dans un `BottomSheet` (jusqu'à 50 titres ; `dry_run` vaut `true` par défaut côté API) avant tout ajout : crée les animes manquants (`match_source = 'anilist_sync'`, enrichissement `enrichment` avec verrou AniList), marque les épisodes non vus avec des événements `backfill`, ajoute les notes manquantes sans écraser les notes Trackarr existantes, respecte les décalages multi-parties (et ignore les saisons dont une partie précédente n'a pas de nombre d'épisodes connu) et n'envoie aucun push sortant en écho.
   - Les trois routes sont protégées exclusivement par `JWTAuth` ; un jeton manquant renvoie `400`, un jeton invalide renvoie `409` (avec rafraîchissement immédiat du bandeau sur `/admin/anilist`), et les erreurs amont AniList sont assainies en `502` sans exposer de jeton ni de corps brut.
+
+### Sécurité & Infrastructure
+- **Mises à jour de dépendances (Dependabot #121, #122, #124)** : `actions/setup-node` (`7.1.0` → `7.2.0`), `vite` (`8.3.8` → `8.4.4`), `github.com/golang-jwt/jwt/v5` (`5.3.1` → `5.4.0`), `github.com/mark3labs/mcp-go` (`1.6.0` → `1.10.0`), `github.com/mattn/go-sqlite3` (`1.14.53` → `1.14.55`), `golang.org/x/crypto` (`0.59.0` → `0.62.0`), `golang.org/x/image` (`0.48.0` → `0.49.0`) et `golang.org/x/text` (`0.44.0` → `0.45.0`).
 
 ## [v1.41.1] — 2026-12-18
 
