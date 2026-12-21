@@ -72,13 +72,39 @@ func (s *AniListPushService) PushSeasonState(ctx context.Context, seasonID int64
 		return err
 	}
 
-	parts, err := s.seasonIDs.ListParts(ctx, seasonID, repository.ProviderAniList)
+	season, err := s.seasons.GetWithProgress(ctx, seasonID)
 	if err != nil {
 		return err
 	}
+	partsBySeason, err := s.seasonIDs.ListPartsForTitle(ctx, season.TitleID, repository.ProviderAniList)
+	if err != nil {
+		return err
+	}
+	parts := partsBySeason[seasonID]
 	if len(parts) == 0 {
 		s.log.Debug("anilist push skipped: no season mapping", "season_id", seasonID)
 		return nil
+	}
+
+	allSeasons, err := s.seasons.ListWithProgressByTitleID(ctx, season.TitleID)
+	if err != nil {
+		return err
+	}
+	seasonsByExternalID := groupNonSpecialSeasonsByExternalID(allSeasons, partsBySeason)
+
+	hasShared := false
+	for _, p := range parts {
+		if len(seasonsByExternalID[p.ExternalID]) > 1 {
+			hasShared = true
+			break
+		}
+	}
+	if hasShared && len(parts) > 1 {
+		s.log.Warn("anilist push skipped: season mixes shared and multi-part mappings", "season_id", seasonID, "title_id", season.TitleID)
+		return nil
+	}
+	if hasShared {
+		return s.pushSharedSeasonState(ctx, token, season, parts[0], seasonsByExternalID[parts[0].ExternalID])
 	}
 
 	backfilled := false
@@ -107,10 +133,6 @@ func (s *AniListPushService) PushSeasonState(ctx context.Context, seasonID int64
 		}
 	}
 
-	season, err := s.seasons.GetWithProgress(ctx, seasonID)
-	if err != nil {
-		return err
-	}
 	title, err := s.titles.GetByID(season.TitleID)
 	if err != nil {
 		return err
@@ -135,6 +157,112 @@ func (s *AniListPushService) PushSeasonState(ctx context.Context, seasonID int64
 		}
 	}
 	return nil
+}
+
+// groupNonSpecialSeasonsByExternalID maps each AniList external_id to the
+// deduplicated non-S0 seasons linked to it, preserving allSeasons'
+// season_number ASC order.
+func groupNonSpecialSeasonsByExternalID(
+	allSeasons []repository.SeasonWithProgress,
+	partsBySeason map[int64][]model.AniListPart,
+) map[string][]repository.SeasonWithProgress {
+	out := make(map[string][]repository.SeasonWithProgress)
+	for _, ss := range allSeasons {
+		if ss.SeasonNumber <= 0 {
+			continue
+		}
+		seenExt := make(map[string]bool)
+		for _, p := range partsBySeason[ss.ID] {
+			if seenExt[p.ExternalID] {
+				continue
+			}
+			seenExt[p.ExternalID] = true
+			out[p.ExternalID] = append(out[p.ExternalID], ss)
+		}
+	}
+	return out
+}
+
+// pushSharedSeasonState aggregates watched and total episode counts across all
+// non-S0 seasons sharing one AniList media ID and sends a single state update.
+func (s *AniListPushService) pushSharedSeasonState(
+	ctx context.Context,
+	token string,
+	season *repository.SeasonWithProgress,
+	part model.AniListPart,
+	sharedSeasons []repository.SeasonWithProgress,
+) error {
+	mediaID, perr := strconv.ParseInt(part.ExternalID, 10, 64)
+	if perr != nil {
+		s.log.Warn("anilist push skipped: invalid shared external_id", "season_id", season.ID, "external_id", part.ExternalID, "err", perr)
+		return nil
+	}
+
+	if part.EpisodeCount == nil {
+		details, derr := s.client.GetAnimeDetails(ctx, mediaID)
+		if derr != nil {
+			s.log.Warn("anilist push: backfill shared part meta failed", "season_id", season.ID, "external_id", part.ExternalID, "err", derr)
+		} else if details != nil {
+			// Persist metadata across every shared non-S0 season, plus the
+			// triggering season itself if it is not in sharedSeasons (e.g. S0).
+			foundCurrent := false
+			for _, ss := range sharedSeasons {
+				if ss.ID == season.ID {
+					foundCurrent = true
+				}
+				if uerr := s.seasonIDs.UpdatePartMeta(ctx, ss.ID, repository.ProviderAniList, part.ExternalID, details.AverageScore, details.Episodes, details.StartDate); uerr != nil {
+					s.log.Warn("anilist push: persist backfilled shared part meta failed", "season_id", ss.ID, "external_id", part.ExternalID, "err", uerr)
+				}
+			}
+			if !foundCurrent {
+				if uerr := s.seasonIDs.UpdatePartMeta(ctx, season.ID, repository.ProviderAniList, part.ExternalID, details.AverageScore, details.Episodes, details.StartDate); uerr != nil {
+					s.log.Warn("anilist push: persist backfilled shared part meta failed", "season_id", season.ID, "external_id", part.ExternalID, "err", uerr)
+				}
+			}
+			part.EpisodeCount = details.Episodes
+		}
+	}
+
+	totalWatched := 0
+	summedTotal := 0
+	anyUnsynced := false
+	for _, ss := range sharedSeasons {
+		totalWatched += ss.WatchedEpisodes
+		summedTotal += ss.TotalEpisodes
+		if ss.TotalEpisodes == 0 {
+			anyUnsynced = true
+		}
+	}
+
+	effectiveTotal := 0
+	switch {
+	case part.EpisodeCount != nil && *part.EpisodeCount > 0:
+		effectiveTotal = *part.EpisodeCount
+	case !anyUnsynced:
+		effectiveTotal = summedTotal
+	}
+
+	title, err := s.titles.GetByID(season.TitleID)
+	if err != nil {
+		return err
+	}
+
+	status, progress := DeriveSeasonState(string(title.Status), effectiveTotal, totalWatched)
+	if status == "COMPLETED" && effectiveTotal > 0 && progress > effectiveTotal {
+		progress = effectiveTotal
+	}
+
+	var score *int
+	if ShouldPushRating(status) && title.MyRating != nil {
+		score = title.MyRating
+	}
+
+	return s.send(ctx, matching.SaveMediaListEntryInput{
+		MediaID:  mediaID,
+		Status:   status,
+		Progress: progress,
+		Score:    score,
+	}, token, "season_id", season.ID)
 }
 
 // PushMovieState pushes the current state of an anime movie to AniList using
