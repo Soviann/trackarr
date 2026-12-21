@@ -207,6 +207,29 @@ export interface AniListSearchResult {
   poster_url: string | null
 }
 
+export type AniListSpanStoppedReason =
+  | 'matched'
+  | 'incomplete_seasons'
+  | 'already_mapped'
+  | 'end_of_seasons'
+
+export interface AniListSpanPreviewSeason {
+  id: number
+  season_number: number
+  total_episodes: number
+  already_linked: boolean
+}
+
+export interface AniListSpanPreview {
+  should_span: boolean
+  anilist_id?: number
+  anilist_episodes?: number
+  cumulative_episodes?: number
+  exact_match: boolean
+  stopped_reason?: AniListSpanStoppedReason
+  proposed_seasons: AniListSpanPreviewSeason[]
+}
+
 export interface AniListMissingSeasonItem {
   title_id: number
   title_name: string
