@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.43.0] — 2026-12-21
+
 ### Ajouté
 - **Liaison AniList multi-saisons (1→N)** :
   - **Agrégation des pushs (`AniListPushService.PushSeasonState`, `SeasonRepository.ListWithProgressByTitleID`)** : possibilité de lier un même identifiant AniList à plusieurs saisons TMDB/TVDB consécutives sans migration SQL (`season_external_ids`). Les épisodes vus et totaux sont agrégés sur les saisons non-S0 partagées, les pushs sont ignorés avec avertissement si une saison mélange fiche partagée et multi-parties, un total AniList inconnu avec une saison non synchronisée empêche la complétion prématurée, la progression `COMPLETED` est bornée au total effectif et le backfill des métadonnées s'exécute une seule fois pour toutes les lignes liées.
