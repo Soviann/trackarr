@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"slices"
 	"strconv"
 
 	"github.com/Soviann/trackarr/internal/database"
@@ -118,29 +119,46 @@ func (s *BackgroundService) refreshAniListSeasonScores(ctx context.Context, titl
 		return
 	}
 
-	for seasonID, parts := range partsBySeason {
-		for _, part := range parts {
-			if err := ctx.Err(); err != nil {
-				return
+	seasonIDs := make([]int64, 0, len(partsBySeason))
+	for seasonID := range partsBySeason {
+		seasonIDs = append(seasonIDs, seasonID)
+	}
+	slices.Sort(seasonIDs)
+
+	var uniqueExtIDs []string
+	seasonsByExtID := make(map[string][]int64)
+	for _, seasonID := range seasonIDs {
+		for _, part := range partsBySeason[seasonID] {
+			if _, exists := seasonsByExtID[part.ExternalID]; !exists {
+				uniqueExtIDs = append(uniqueExtIDs, part.ExternalID)
 			}
-			anilistID, err := strconv.ParseInt(part.ExternalID, 10, 64)
-			if err != nil {
-				log.Printf("background anilist score: invalid mapping %q for season %d: %v", part.ExternalID, seasonID, err)
-				continue
-			}
-			details, err := s.anilist.GetAnimeDetails(ctx, anilistID)
-			if err != nil {
-				log.Printf("background anilist score: fetch %d: %v", anilistID, err)
-				_ = s.limiter.Wait(ctx)
-				continue
-			}
-			result.Refreshed = true
+			seasonsByExtID[part.ExternalID] = append(seasonsByExtID[part.ExternalID], seasonID)
+		}
+	}
+
+	for _, extID := range uniqueExtIDs {
+		if err := ctx.Err(); err != nil {
+			return
+		}
+		targetSeasons := seasonsByExtID[extID]
+		anilistID, err := strconv.ParseInt(extID, 10, 64)
+		if err != nil {
+			log.Printf("background anilist score: invalid mapping %q for seasons %v: %v", extID, targetSeasons, err)
+			continue
+		}
+		details, err := s.anilist.GetAnimeDetails(ctx, anilistID)
+		_ = s.limiter.Wait(ctx)
+		if err != nil {
+			log.Printf("background anilist score: fetch %d: %v", anilistID, err)
+			continue
+		}
+		result.Refreshed = true
+		for _, seasonID := range targetSeasons {
 			if err := s.seasonExtIDs.UpdatePartMeta(
-				ctx, seasonID, repository.ProviderAniList, part.ExternalID,
+				ctx, seasonID, repository.ProviderAniList, extID,
 				details.AverageScore, details.Episodes, details.StartDate); err != nil {
-				log.Printf("background anilist score: persist season %d part %s: %v", seasonID, part.ExternalID, err)
+				log.Printf("background anilist score: persist season %d part %s: %v", seasonID, extID, err)
 			}
-			_ = s.limiter.Wait(ctx)
 		}
 	}
 }
@@ -188,10 +206,17 @@ func (s *BackgroundService) refreshAniListRelations(ctx context.Context, title *
 
 	var relations []model.TitleRelation
 	seenExternal := make(map[int64]bool)
+	queriedExternalIDs := make(map[int64]bool)
+
+	seasonIDs := make([]int64, 0, len(partsBySeason))
+	for seasonID := range partsBySeason {
+		seasonIDs = append(seasonIDs, seasonID)
+	}
+	slices.Sort(seasonIDs)
 
 	// Collect relations for each season
-	for seasonID, parts := range partsBySeason {
-		for _, part := range parts {
+	for _, seasonID := range seasonIDs {
+		for _, part := range partsBySeason[seasonID] {
 			if err := ctx.Err(); err != nil {
 				return
 			}
@@ -199,11 +224,15 @@ func (s *BackgroundService) refreshAniListRelations(ctx context.Context, title *
 			if err != nil {
 				continue
 			}
+			if queriedExternalIDs[anilistID] {
+				continue
+			}
+			queriedExternalIDs[anilistID] = true
 
 			nodes, err := s.anilist.GetFranchiseRelations(ctx, anilistID)
+			_ = s.limiter.Wait(ctx)
 			if err != nil {
 				log.Printf("background anilist relations: fetch %d: %v", anilistID, err)
-				_ = s.limiter.Wait(ctx)
 				continue
 			}
 			result.Refreshed = true
@@ -242,13 +271,17 @@ func (s *BackgroundService) refreshAniListRelations(ctx context.Context, title *
 					SortOrder:    len(relations) + 1,
 				})
 			}
-			_ = s.limiter.Wait(ctx)
 		}
 	}
 
-	// Also check root title AniListID if present and not yet covered
-	if title.AniListID != nil && !seenExternal[*title.AniListID] {
+	// Also check root title AniListID if present and not yet queried or returned as a relation node
+	if title.AniListID != nil && !queriedExternalIDs[*title.AniListID] && !seenExternal[*title.AniListID] {
+		if err := ctx.Err(); err != nil {
+			return
+		}
+		queriedExternalIDs[*title.AniListID] = true
 		nodes, err := s.anilist.GetFranchiseRelations(ctx, *title.AniListID)
+		_ = s.limiter.Wait(ctx)
 		if err == nil {
 			result.Refreshed = true
 			for _, node := range nodes {
