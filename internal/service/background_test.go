@@ -1965,3 +1965,229 @@ func TestRefreshByID_StampsSeason1AniListID(t *testing.T) {
 	assert.Equal(t, "999999", *got.Seasons[0].AniListID)
 	assert.Len(t, got.Seasons[0].AniListParts, 1)
 }
+
+func newTMDBSlicingMock(t *testing.T, tmdbID int64, totalEpisodes int) *matching.TMDBClient {
+	t.Helper()
+	episodes := make([]map[string]any, totalEpisodes)
+	for i := 0; i < totalEpisodes; i++ {
+		episodes[i] = map[string]any{
+			"episode_number": i + 1,
+			"name":           fmt.Sprintf("Ep %d", i+1),
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(fmt.Sprintf("/tv/%d", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":                tmdbID,
+			"name":              "Multi Season Anime",
+			"status":            "Ended",
+			"number_of_seasons": 1,
+			"seasons":           []map[string]any{{"season_number": 1, "episode_count": totalEpisodes}},
+		})
+	})
+	mux.HandleFunc(fmt.Sprintf("/tv/%d/season/1", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"season_number": 1,
+			"episodes":      episodes,
+		})
+	})
+	mux.HandleFunc(fmt.Sprintf("/tv/%d/translations", tmdbID), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"translations": []any{}})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	client := matching.NewTMDBClient("test-key")
+	client.SetBaseURL(server.URL)
+	return client
+}
+
+func TestBackgroundService_RefreshTMDB_EpisodeSlicingGuard(t *testing.T) {
+	t.Run("shared AniList ID across 3 seasons preserves TMDB per-season counts", func(t *testing.T) {
+		tmdbID := int64(269001)
+		anilistID := int64(269)
+		svc, db, titleRepo, _, episodeRepo := setupBackgroundService(t)
+		svc.SetTMDB(newTMDBSlicingMock(t, tmdbID, 63))
+		svc.SetAPILimiter(service.NewAPILimiter(1000, 100))
+
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			IsAnime:     true,
+			Year:        2004,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tmdbID,
+			AniListID:   &anilistID,
+		}, []model.TitleName{{Name: "Long Runner", Language: "en", IsPrimary: true}})
+
+		s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+		s2 := testutil.GetOrCreateSeason(t, db, titleID, 2)
+		s3 := testutil.GetOrCreateSeason(t, db, titleID, 3)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s1.ID, 20)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s2.ID, 21)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s3.ID, 22)
+		for _, sid := range []int64{s1.ID, s2.ID, s3.ID} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+			testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "269", 366)
+		}
+
+		require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+
+		got, err := titleRepo.GetByID(titleID)
+		require.NoError(t, err)
+		require.Len(t, got.Seasons, 3)
+
+		expected := []struct {
+			seasonID  int64
+			count     int
+			firstName string
+			lastName  string
+		}{
+			{s1.ID, 20, "Ep 1", "Ep 20"},
+			{s2.ID, 21, "Ep 21", "Ep 41"},
+			{s3.ID, 22, "Ep 42", "Ep 63"},
+		}
+		for i, exp := range expected {
+			require.NotNil(t, got.Seasons[i].TotalEpisodes)
+			assert.Equal(t, exp.count, *got.Seasons[i].TotalEpisodes)
+			eps, err := episodeRepo.GetBySeasonID(exp.seasonID)
+			require.NoError(t, err)
+			require.Len(t, eps, exp.count)
+			require.NotNil(t, eps[0].Name)
+			require.NotNil(t, eps[len(eps)-1].Name)
+			assert.Equal(t, exp.firstName, *eps[0].Name)
+			assert.Equal(t, exp.lastName, *eps[len(eps)-1].Name)
+		}
+	})
+
+	t.Run("non-shared AniList ID continues to override epCount", func(t *testing.T) {
+		tmdbID := int64(269002)
+		svc, db, titleRepo, _, episodeRepo := setupBackgroundService(t)
+		svc.SetTMDB(newTMDBSlicingMock(t, tmdbID, 7))
+		svc.SetAPILimiter(service.NewAPILimiter(1000, 100))
+
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			IsAnime:     true,
+			Year:        2020,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tmdbID,
+		}, []model.TitleName{{Name: "Split Series", Language: "en", IsPrimary: true}})
+
+		s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+		s2 := testutil.GetOrCreateSeason(t, db, titleID, 2)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s1.ID, 2)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s2.ID, 5)
+		testutil.InsertSeasonExternalID(t, db, s1.ID, repository.ProviderAniList, "1001")
+		testutil.SetPartEpisodeCount(t, db, s1.ID, repository.ProviderAniList, "1001", 4)
+		testutil.InsertSeasonExternalID(t, db, s2.ID, repository.ProviderAniList, "1002")
+		testutil.SetPartEpisodeCount(t, db, s2.ID, repository.ProviderAniList, "1002", 3)
+
+		require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+
+		got, err := titleRepo.GetByID(titleID)
+		require.NoError(t, err)
+		require.Len(t, got.Seasons, 2)
+		require.NotNil(t, got.Seasons[0].TotalEpisodes)
+		require.NotNil(t, got.Seasons[1].TotalEpisodes)
+		assert.Equal(t, 4, *got.Seasons[0].TotalEpisodes)
+		assert.Equal(t, 3, *got.Seasons[1].TotalEpisodes)
+
+		eps1, err := episodeRepo.GetBySeasonID(s1.ID)
+		require.NoError(t, err)
+		require.Len(t, eps1, 4)
+		assert.Equal(t, "Ep 4", *eps1[3].Name)
+
+		eps2, err := episodeRepo.GetBySeasonID(s2.ID)
+		require.NoError(t, err)
+		require.Len(t, eps2, 3)
+		assert.Equal(t, "Ep 5", *eps2[0].Name)
+		assert.Equal(t, "Ep 7", *eps2[2].Name)
+	})
+
+	t.Run("shared ID with nil TotalEpisodes falls back to remaining episodes", func(t *testing.T) {
+		tmdbID := int64(269003)
+		svc, db, _, _, episodeRepo := setupBackgroundService(t)
+		svc.SetTMDB(newTMDBSlicingMock(t, tmdbID, 5))
+		svc.SetAPILimiter(service.NewAPILimiter(1000, 100))
+
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			IsAnime:     true,
+			Year:        2021,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tmdbID,
+		}, []model.TitleName{{Name: "Partial Total Anime", Language: "en", IsPrimary: true}})
+
+		s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+		s2 := testutil.GetOrCreateSeason(t, db, titleID, 2) // TotalEpisodes left NULL
+		testutil.UpdateSeasonTotalEpisodes(t, db, s1.ID, 3)
+		testutil.InsertSeasonExternalID(t, db, s1.ID, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, s1.ID, repository.ProviderAniList, "269", 366)
+		testutil.InsertSeasonExternalID(t, db, s2.ID, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, s2.ID, repository.ProviderAniList, "269", 366)
+
+		require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+
+		eps1, err := episodeRepo.GetBySeasonID(s1.ID)
+		require.NoError(t, err)
+		require.Len(t, eps1, 3)
+		assert.Equal(t, "Ep 3", *eps1[2].Name)
+
+		eps2, err := episodeRepo.GetBySeasonID(s2.ID)
+		require.NoError(t, err)
+		require.Len(t, eps2, 2)
+		assert.Equal(t, "Ep 4", *eps2[0].Name)
+		assert.Equal(t, "Ep 5", *eps2[1].Name)
+	})
+
+	t.Run("mixed shared and non-shared IDs only guard the shared ID", func(t *testing.T) {
+		tmdbID := int64(269004)
+		svc, db, _, _, episodeRepo := setupBackgroundService(t)
+		svc.SetTMDB(newTMDBSlicingMock(t, tmdbID, 7))
+		svc.SetAPILimiter(service.NewAPILimiter(1000, 100))
+
+		titleID := testutil.CreateTitle(t, db, &model.Title{
+			Type:        model.TitleTypeSeries,
+			IsAnime:     true,
+			Year:        2022,
+			Status:      model.TitleStatusWatching,
+			MatchStatus: model.MatchStatusConfirmed,
+			TMDBID:      &tmdbID,
+		}, []model.TitleName{{Name: "Mixed Mapping Anime", Language: "en", IsPrimary: true}})
+
+		s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+		s2 := testutil.GetOrCreateSeason(t, db, titleID, 2)
+		s3 := testutil.GetOrCreateSeason(t, db, titleID, 3)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s1.ID, 2)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s2.ID, 2)
+		testutil.UpdateSeasonTotalEpisodes(t, db, s3.ID, 1)
+		testutil.InsertSeasonExternalID(t, db, s1.ID, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, s1.ID, repository.ProviderAniList, "269", 366)
+		testutil.InsertSeasonExternalID(t, db, s2.ID, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, s2.ID, repository.ProviderAniList, "269", 366)
+		testutil.InsertSeasonExternalID(t, db, s3.ID, repository.ProviderAniList, "300")
+		testutil.SetPartEpisodeCount(t, db, s3.ID, repository.ProviderAniList, "300", 3)
+
+		require.NoError(t, svc.RefreshByID(context.Background(), titleID))
+
+		eps1, err := episodeRepo.GetBySeasonID(s1.ID)
+		require.NoError(t, err)
+		require.Len(t, eps1, 2)
+		assert.Equal(t, "Ep 1", *eps1[0].Name)
+
+		eps2, err := episodeRepo.GetBySeasonID(s2.ID)
+		require.NoError(t, err)
+		require.Len(t, eps2, 2)
+		assert.Equal(t, "Ep 3", *eps2[0].Name)
+
+		eps3, err := episodeRepo.GetBySeasonID(s3.ID)
+		require.NoError(t, err)
+		require.Len(t, eps3, 3)
+		assert.Equal(t, "Ep 5", *eps3[0].Name)
+		assert.Equal(t, "Ep 7", *eps3[2].Name)
+	})
+}

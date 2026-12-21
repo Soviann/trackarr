@@ -260,6 +260,20 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 
 				// If TMDB Season 1 contains combined episodes for multiple Trackarr seasons (S1, S2, S3...)
 				if tmdbSeason.SeasonNumber == 1 && len(tmdbEpisodes) > 0 && maxPTSeasonNum > 1 {
+					// Count distinct seasons referencing each AniList ID so a shared
+					// 1→N entry cannot override per-season slicing with the combined total.
+					extIDSeasonCount := make(map[string]int)
+					for _, parts := range partsBySeason {
+						seen := make(map[string]struct{}, len(parts))
+						for _, p := range parts {
+							if _, dup := seen[p.ExternalID]; dup {
+								continue
+							}
+							seen[p.ExternalID] = struct{}{}
+							extIDSeasonCount[p.ExternalID]++
+						}
+					}
+
 					cum := 0
 					for _, pts := range ptSeasons {
 						if cum >= len(tmdbEpisodes) {
@@ -269,7 +283,7 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 						if pts.TotalEpisodes != nil {
 							epCount = *pts.TotalEpisodes
 						}
-						if parts, ok := partsBySeason[pts.ID]; ok && len(parts) > 0 && parts[0].EpisodeCount != nil {
+						if parts, ok := partsBySeason[pts.ID]; ok && len(parts) > 0 && parts[0].EpisodeCount != nil && extIDSeasonCount[parts[0].ExternalID] <= 1 {
 							epCount = *parts[0].EpisodeCount
 						}
 						if epCount <= 0 {
