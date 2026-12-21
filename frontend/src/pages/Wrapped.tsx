@@ -503,7 +503,9 @@ export function Wrapped({ year: urlYear }: WrappedProps) {
         {activeSlide?.id === 'habits' && data.habits && (
           <SlideHabits key="habits" habits={data.habits} year={data.year} t={t} />
         )}
-        {activeSlide?.id === 'rewatch' && <SlideRewatch key="rewatch" rewatch={data.rewatch_champion} year={data.year} t={t} />}
+        {activeSlide?.id === 'rewatch' && data.rewatch_champion && (
+          <SlideRewatch key="rewatch" rewatch={data.rewatch_champion} year={data.year} t={t} />
+        )}
         {activeSlide?.id === 'cast-genres' && (
           <SlideCastAndGenres
             key="cast-genres"
@@ -623,7 +625,11 @@ function formatTitleMeta(
     : item.watch_count
   const countLabel = isMovie
     ? (item.watch_count > 1 ? t('wrapped.movieWatches', { count: item.watch_count }) : '')
-    : (episodesCount > 0 ? t('wrapped.seriesEpisodesWatched', { count: episodesCount }) : '')
+    : (episodesCount > 0
+      ? (episodesCount === 1
+        ? t('wrapped.seriesEpisodeSingle')
+        : t('wrapped.seriesEpisodesWatched', { count: episodesCount }))
+      : '')
   const rewatchLabel = !isMovie && item.rewatch_count != null && item.rewatch_count > 0
     ? (item.rewatch_count === 1
       ? t('wrapped.seriesRewatchSingle')
@@ -857,22 +863,10 @@ function SlideRewatch({
   year,
   t,
 }: {
-  rewatch?: WrappedResponse['rewatch_champion']
+  rewatch: NonNullable<WrappedResponse['rewatch_champion']>
   year: number
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
 }) {
-  if (!rewatch) {
-    return (
-      <div className={s.slideContent}>
-        <div className={s.slideHeader}>
-          <h1 className={s.slideTitle}>{t('wrapped.slide4Title')}</h1>
-          <p className={s.slideSubtitle}>{t('wrapped.slide4Subtitle')}</p>
-        </div>
-        <p className={s.emptyDesc}>{t('wrapped.noFavorites')}</p>
-      </div>
-    )
-  }
-
   const cover = getCoverUrl(rewatch.title.cover_url)
   const isMovie = rewatch.is_movie
   const mainBadgeLabel = isMovie
@@ -1022,7 +1016,11 @@ function SlidePersona({
           </div>
         )}
 
-        {persona.quote && <blockquote className={s.personaQuote}>« {persona.quote} »</blockquote>}
+        {persona.quote && (
+          <blockquote className={s.personaQuote}>
+            {t('wrapped.quoteFormat', { quote: persona.quote })}
+          </blockquote>
+        )}
 
         {persona.summary && <p className={s.personaSummary}>{persona.summary}</p>}
 
