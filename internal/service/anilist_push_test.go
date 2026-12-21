@@ -1,8 +1,11 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -32,7 +35,9 @@ type fakeAniListClient struct {
 	errToReturn error
 	// detailsByID is an optional map of AniList ID → details for GetAnimeDetails.
 	// When nil or id is missing, a default fixture is returned.
-	detailsByID map[int64]*matching.AniListDetails
+	detailsByID    map[int64]*matching.AniListDetails
+	detailsErrByID map[int64]error
+	detailsCalls   []int64
 }
 
 func (f *fakeAniListClient) SaveMediaListEntry(_ context.Context, in matching.SaveMediaListEntryInput, _ string) error {
@@ -41,6 +46,12 @@ func (f *fakeAniListClient) SaveMediaListEntry(_ context.Context, in matching.Sa
 }
 
 func (f *fakeAniListClient) GetAnimeDetails(_ context.Context, anilistID int64) (*matching.AniListDetails, error) {
+	f.detailsCalls = append(f.detailsCalls, anilistID)
+	if f.detailsErrByID != nil {
+		if err, ok := f.detailsErrByID[anilistID]; ok {
+			return nil, err
+		}
+	}
 	if f.detailsByID != nil {
 		if d, ok := f.detailsByID[anilistID]; ok {
 			return d, nil
@@ -582,4 +593,516 @@ func TestPushMovieState_SkipsWhenNoAniListID(t *testing.T) {
 	svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
 	require.NoError(t, svc.PushMovieState(context.Background(), titleID))
 	assert.Empty(t, fake.calls)
+}
+
+func TestPushSeasonState_SharedSpan_PartialProgressAggregates(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleID := testutil.InsertTitle(t, db, "Bleach", true)
+	s1 := testutil.InsertSeason(t, db, titleID, 1)
+	s2 := testutil.InsertSeason(t, db, titleID, 2)
+	s3 := testutil.InsertSeason(t, db, titleID, 3)
+	testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+	testutil.SetSeasonEpisodeCount(t, db, s2, 21)
+	testutil.SetSeasonEpisodeCount(t, db, s3, 22)
+	testutil.MarkEpisodesWatched(t, db, s1, 20)
+	testutil.MarkEpisodesWatched(t, db, s2, 5)
+	for _, sid := range []int64{s1, s2, s3} {
+		testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "269", 63)
+	}
+	testutil.SetTitleStatus(t, db, titleID, "watching")
+	testutil.SetTitleRating(t, db, titleID, 9)
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+	fake := &fakeAniListClient{}
+	svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+
+	for _, sid := range []int64{s1, s2, s3} {
+		fake.calls = nil
+		require.NoError(t, svc.PushSeasonState(context.Background(), sid))
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, int64(269), fake.calls[0].MediaID)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 25, fake.calls[0].Progress)
+		assert.Nil(t, fake.calls[0].Score, "rating must not leak to CURRENT shared entry")
+	}
+	assert.Empty(t, fake.detailsCalls)
+}
+
+func TestPushSeasonState_SharedSpan_CompletedClampsProgressAndPushesRating(t *testing.T) {
+	t.Run("completed clamps progress above effectiveTotal", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Long Runner", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 12)
+		testutil.MarkEpisodesWatched(t, db, s1, 12)
+		testutil.MarkEpisodesWatched(t, db, s2, 12)
+		for _, sid := range []int64{s1, s2} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+			testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "269", 20)
+		}
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetTitleRating(t, db, titleID, 8)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, int64(269), fake.calls[0].MediaID)
+		assert.Equal(t, "COMPLETED", fake.calls[0].Status)
+		assert.Equal(t, 20, fake.calls[0].Progress)
+		require.NotNil(t, fake.calls[0].Score)
+		assert.Equal(t, 8, *fake.calls[0].Score)
+	})
+
+	t.Run("dropped partial pushes rating without clamping", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Dropped Span", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 12)
+		testutil.MarkEpisodesWatched(t, db, s1, 7)
+		for _, sid := range []int64{s1, s2} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "270")
+			testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "270", 24)
+		}
+		testutil.SetTitleStatus(t, db, titleID, "dropped")
+		testutil.SetTitleRating(t, db, titleID, 4)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "DROPPED", fake.calls[0].Status)
+		assert.Equal(t, 7, fake.calls[0].Progress)
+		require.NotNil(t, fake.calls[0].Score)
+		assert.Equal(t, 4, *fake.calls[0].Score)
+	})
+
+	t.Run("plan_to_watch with zero watched pushes PLANNING", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Planned Span", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 12)
+		for _, sid := range []int64{s1, s2} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "271")
+			testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "271", 24)
+		}
+		testutil.SetTitleStatus(t, db, titleID, "plan_to_watch")
+		testutil.SetTitleRating(t, db, titleID, 9)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "PLANNING", fake.calls[0].Status)
+		assert.Equal(t, 0, fake.calls[0].Progress)
+		assert.Nil(t, fake.calls[0].Score)
+	})
+}
+
+func TestPushSeasonState_SharedSpan_KnownCountPreventsPrematureCompletion(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleID := testutil.InsertTitle(t, db, "Bleach", true)
+	s1 := testutil.InsertSeason(t, db, titleID, 1)
+	s2 := testutil.InsertSeason(t, db, titleID, 2)
+	testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+	testutil.SetSeasonEpisodeCount(t, db, s2, 21)
+	testutil.MarkEpisodesWatched(t, db, s1, 20)
+	for _, sid := range []int64{s1, s2} {
+		testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "269", 366)
+	}
+	testutil.SetTitleStatus(t, db, titleID, "watching")
+	testutil.SetTitleRating(t, db, titleID, 9)
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+	fake := &fakeAniListClient{}
+	svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+	require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+	require.Len(t, fake.calls, 1)
+	assert.Equal(t, "CURRENT", fake.calls[0].Status)
+	assert.Equal(t, 20, fake.calls[0].Progress)
+	assert.Nil(t, fake.calls[0].Score)
+}
+
+func TestPushSeasonState_SharedSpan_UnknownTotalHandling(t *testing.T) {
+	t.Run("nil AniList count and unsynced shared season avoids premature completion", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Airing Span", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+		// s2 remains unsynced (total_episodes = NULL -> 0).
+		testutil.MarkEpisodesWatched(t, db, s1, 20)
+		testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "269")
+		testutil.InsertSeasonExternalID(t, db, s2, repository.ProviderAniList, "269")
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetTitleRating(t, db, titleID, 9)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{
+			detailsByID: map[int64]*matching.AniListDetails{
+				269: {ID: 269, Episodes: nil},
+			},
+		}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		assert.Equal(t, []int64{269}, fake.detailsCalls)
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 20, fake.calls[0].Progress)
+		assert.Nil(t, fake.calls[0].Score)
+	})
+
+	t.Run("backfill fetch error proceeds with nil count and unsynced guard", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Error Backfill Span", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+		testutil.MarkEpisodesWatched(t, db, s1, 20)
+		testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "269")
+		testutil.InsertSeasonExternalID(t, db, s2, repository.ProviderAniList, "269")
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetTitleRating(t, db, titleID, 9)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{
+			detailsErrByID: map[int64]error{
+				269: errors.New("upstream unavailable"),
+			},
+		}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		assert.Equal(t, []int64{269}, fake.detailsCalls)
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 20, fake.calls[0].Progress)
+		assert.Nil(t, fake.calls[0].Score)
+	})
+
+	t.Run("zero EpisodeCount skips backfill and uses unsynced guard", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Zero Count Span", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+		testutil.MarkEpisodesWatched(t, db, s1, 20)
+		for _, sid := range []int64{s1, s2} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+			testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "269", 0)
+		}
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		assert.Empty(t, fake.detailsCalls)
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 20, fake.calls[0].Progress)
+	})
+
+	t.Run("nil AniList count with all shared seasons synced uses summed total", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Synced Unknown Total", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 14)
+		testutil.MarkEpisodesWatched(t, db, s1, 12)
+		testutil.MarkEpisodesWatched(t, db, s2, 14)
+		testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "269")
+		testutil.InsertSeasonExternalID(t, db, s2, repository.ProviderAniList, "269")
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetTitleRating(t, db, titleID, 9)
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{
+			detailsByID: map[int64]*matching.AniListDetails{
+				269: {ID: 269, Episodes: nil},
+			},
+		}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "COMPLETED", fake.calls[0].Status)
+		assert.Equal(t, 26, fake.calls[0].Progress)
+		require.NotNil(t, fake.calls[0].Score)
+		assert.Equal(t, 9, *fake.calls[0].Score)
+	})
+}
+
+func TestPushSeasonState_SharedSpan_SpecialSeasonExcluded(t *testing.T) {
+	t.Run("S0 plus S1 sharing ID stays on single-season path", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Single Plus Specials", true)
+		s0 := testutil.InsertSeason(t, db, titleID, 0)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		testutil.SetSeasonEpisodeCount(t, db, s0, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+		testutil.MarkEpisodesWatched(t, db, s0, 2)
+		testutil.MarkEpisodesWatched(t, db, s1, 5)
+		for _, sid := range []int64{s0, s1} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "100")
+			testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "100", 12)
+		}
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		fake := &fakeAniListClient{}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 5, fake.calls[0].Progress, "S0 episodes must not be aggregated into S1")
+	})
+
+	t.Run("S0 triggering shared S1+S2 excludes S0 from sum and backfills S0", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Specials Plus Two Seasons", true)
+		s0 := testutil.InsertSeason(t, db, titleID, 0)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		testutil.SetSeasonEpisodeCount(t, db, s0, 5)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 12)
+		testutil.MarkEpisodesWatched(t, db, s0, 5)
+		testutil.MarkEpisodesWatched(t, db, s1, 4)
+		for _, sid := range []int64{s0, s1, s2} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+		}
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		eps24, score82 := 24, 82
+		start := "2004-10-05"
+		fake := &fakeAniListClient{
+			detailsByID: map[int64]*matching.AniListDetails{
+				269: {ID: 269, Episodes: &eps24, AverageScore: &score82, StartDate: &start},
+			},
+		}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s0))
+
+		assert.Equal(t, []int64{269}, fake.detailsCalls)
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 4, fake.calls[0].Progress, "S0 episodes must not be included in aggregated count")
+
+		repo := repository.NewSeasonExternalIDRepository(db)
+		for _, sid := range []int64{s0, s1, s2} {
+			parts, err := repo.ListParts(context.Background(), sid, repository.ProviderAniList)
+			require.NoError(t, err)
+			require.Len(t, parts, 1)
+			require.NotNil(t, parts[0].EpisodeCount)
+			assert.Equal(t, 24, *parts[0].EpisodeCount)
+			require.NotNil(t, parts[0].Score)
+			assert.Equal(t, 82, *parts[0].Score)
+			require.NotNil(t, parts[0].StartDate)
+			assert.Equal(t, "2004-10-05", *parts[0].StartDate)
+		}
+	})
+}
+
+func TestPushSeasonState_SharedSpan_MixedPartsGuard(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleID := testutil.InsertTitle(t, db, "Mixed Show", true)
+	s1 := testutil.InsertSeason(t, db, titleID, 1)
+	s2 := testutil.InsertSeason(t, db, titleID, 2)
+	testutil.SetSeasonEpisodeCount(t, db, s1, 24)
+	testutil.SetSeasonEpisodeCount(t, db, s2, 12)
+	testutil.MarkEpisodesWatched(t, db, s1, 10)
+	testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "269")
+	testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "300")
+	testutil.InsertSeasonExternalID(t, db, s2, repository.ProviderAniList, "269")
+	testutil.SetTitleStatus(t, db, titleID, "watching")
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	fake := &fakeAniListClient{}
+	svc := service.NewAniListPushService(db, fake, logger)
+	require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+	assert.Empty(t, fake.detailsCalls)
+	assert.Empty(t, fake.calls)
+	assert.Contains(t, logBuf.String(), "level=WARN")
+	assert.Contains(t, logBuf.String(), fmt.Sprintf("season_id=%d", s1))
+	assert.Contains(t, logBuf.String(), fmt.Sprintf("title_id=%d", titleID))
+}
+
+func TestPushSeasonState_SharedSpan_BackfillsAllSharedRowsOnce(t *testing.T) {
+	t.Run("persists metadata on all shared rows with single API call", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Bleach", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		s3 := testutil.InsertSeason(t, db, titleID, 3)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 21)
+		testutil.SetSeasonEpisodeCount(t, db, s3, 22)
+		testutil.MarkEpisodesWatched(t, db, s1, 10)
+		testutil.MarkEpisodesWatched(t, db, s2, 5)
+		for _, sid := range []int64{s1, s2, s3} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+		}
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		eps63, score84 := 63, 84
+		start := "2004-10-05"
+		fake := &fakeAniListClient{
+			detailsByID: map[int64]*matching.AniListDetails{
+				269: {ID: 269, Episodes: &eps63, AverageScore: &score84, StartDate: &start},
+			},
+		}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		assert.Equal(t, []int64{269}, fake.detailsCalls)
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, int64(269), fake.calls[0].MediaID)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 15, fake.calls[0].Progress)
+
+		repo := repository.NewSeasonExternalIDRepository(db)
+		for _, sid := range []int64{s1, s2, s3} {
+			parts, err := repo.ListParts(context.Background(), sid, repository.ProviderAniList)
+			require.NoError(t, err)
+			require.Len(t, parts, 1)
+			require.NotNil(t, parts[0].EpisodeCount)
+			assert.Equal(t, 63, *parts[0].EpisodeCount)
+			require.NotNil(t, parts[0].Score)
+			assert.Equal(t, 84, *parts[0].Score)
+			require.NotNil(t, parts[0].StartDate)
+			assert.Equal(t, "2004-10-05", *parts[0].StartDate)
+		}
+	})
+
+	t.Run("per-row persistence error does not abort remaining rows or push", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		titleID := testutil.InsertTitle(t, db, "Bleach Partial Fail", true)
+		s1 := testutil.InsertSeason(t, db, titleID, 1)
+		s2 := testutil.InsertSeason(t, db, titleID, 2)
+		s3 := testutil.InsertSeason(t, db, titleID, 3)
+		testutil.SetSeasonEpisodeCount(t, db, s1, 20)
+		testutil.SetSeasonEpisodeCount(t, db, s2, 21)
+		testutil.SetSeasonEpisodeCount(t, db, s3, 22)
+		testutil.MarkEpisodesWatched(t, db, s1, 10)
+		testutil.MarkEpisodesWatched(t, db, s2, 5)
+		for _, sid := range []int64{s1, s2, s3} {
+			testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+		}
+		testutil.SetTitleStatus(t, db, titleID, "watching")
+		testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+		_, err := db.Exec(fmt.Sprintf(`
+			CREATE TRIGGER fail_s2_meta_update
+			BEFORE UPDATE ON season_external_ids
+			WHEN NEW.season_id = %d
+			BEGIN
+				SELECT RAISE(ABORT, 'injected update failure');
+			END;`, s2))
+		require.NoError(t, err)
+
+		eps63, score84 := 63, 84
+		start := "2004-10-05"
+		fake := &fakeAniListClient{
+			detailsByID: map[int64]*matching.AniListDetails{
+				269: {ID: 269, Episodes: &eps63, AverageScore: &score84, StartDate: &start},
+			},
+		}
+		svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+		require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+		assert.Equal(t, []int64{269}, fake.detailsCalls)
+		require.Len(t, fake.calls, 1)
+		assert.Equal(t, "CURRENT", fake.calls[0].Status)
+		assert.Equal(t, 15, fake.calls[0].Progress)
+
+		repo := repository.NewSeasonExternalIDRepository(db)
+		for _, sid := range []int64{s1, s3} {
+			parts, err := repo.ListParts(context.Background(), sid, repository.ProviderAniList)
+			require.NoError(t, err)
+			require.Len(t, parts, 1)
+			require.NotNil(t, parts[0].EpisodeCount)
+			assert.Equal(t, 63, *parts[0].EpisodeCount)
+		}
+		s2Parts, err := repo.ListParts(context.Background(), s2, repository.ProviderAniList)
+		require.NoError(t, err)
+		require.Len(t, s2Parts, 1)
+		assert.Nil(t, s2Parts[0].EpisodeCount)
+	})
+}
+
+func TestPushSeasonState_SharedSpan_NonNumericExternalIDSkips(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleID := testutil.InsertTitle(t, db, "Invalid ID Span", true)
+	s1 := testutil.InsertSeason(t, db, titleID, 1)
+	s2 := testutil.InsertSeason(t, db, titleID, 2)
+	testutil.InsertSeasonExternalID(t, db, s1, repository.ProviderAniList, "not-a-number")
+	testutil.InsertSeasonExternalID(t, db, s2, repository.ProviderAniList, "not-a-number")
+	testutil.SetTitleStatus(t, db, titleID, "watching")
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	fake := &fakeAniListClient{}
+	svc := service.NewAniListPushService(db, fake, logger)
+	require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+	assert.Empty(t, fake.detailsCalls)
+	assert.Empty(t, fake.calls)
+	assert.Contains(t, logBuf.String(), "level=WARN")
+}
+
+func TestPushSeasonState_SharedSpan_On401FlagsTokenInvalid(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleID := testutil.InsertTitle(t, db, "Expired Span", true)
+	s1 := testutil.InsertSeason(t, db, titleID, 1)
+	s2 := testutil.InsertSeason(t, db, titleID, 2)
+	testutil.SetSeasonEpisodeCount(t, db, s1, 12)
+	testutil.SetSeasonEpisodeCount(t, db, s2, 12)
+	testutil.MarkEpisodesWatched(t, db, s1, 6)
+	for _, sid := range []int64{s1, s2} {
+		testutil.InsertSeasonExternalID(t, db, sid, repository.ProviderAniList, "269")
+		testutil.SetPartEpisodeCount(t, db, sid, repository.ProviderAniList, "269", 24)
+	}
+	testutil.SetTitleStatus(t, db, titleID, "watching")
+	testutil.SetSetting(t, db, repository.SettingKeyAniListToken, "test-token")
+
+	notifier := &recordingPushNotifier{}
+	fake := &fakeAniListClient{errToReturn: matching.TokenInvalidError{}}
+	svc := service.NewAniListPushService(db, fake, testutil.NopLogger())
+	svc.SetNotifier(notifier)
+	require.NoError(t, svc.PushSeasonState(context.Background(), s1))
+
+	require.Len(t, fake.calls, 1)
+	require.Len(t, notifier.calls, 1)
+	assert.Equal(t, notifications.EventAniListTokenExpired, notifier.calls[0].event)
+	got, err := testutil.GetSetting(t, db, repository.SettingKeyAniListTokenInvalid)
+	require.NoError(t, err)
+	assert.Equal(t, "true", got)
 }

@@ -6,6 +6,18 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Liaison AniList multi-saisons (1→N)** :
+  - **Agrégation des pushs (`AniListPushService.PushSeasonState`, `SeasonRepository.ListWithProgressByTitleID`)** : possibilité de lier un même identifiant AniList à plusieurs saisons TMDB/TVDB consécutives sans migration SQL (`season_external_ids`). Les épisodes vus et totaux sont agrégés sur les saisons non-S0 partagées, les pushs sont ignorés avec avertissement si une saison mélange fiche partagée et multi-parties, un total AniList inconnu avec une saison non synchronisée empêche la complétion prématurée, la progression `COMPLETED` est bornée au total effectif et le backfill des métadonnées s'exécute une seule fois pour toutes les lignes liées.
+  - **Aperçu et liaison par lot validée (`GET /api/titles/{titleID}/seasons/{seasonID}/anilist/span-preview`, `POST /api/titles/{titleID}/seasons/{seasonID}/anilist`)** : nouvel endpoint d'aperçu en lecture (`readDB`, limité à 30 req/min, vérification de propriété avant appel AniList, arrêt sur `incomplete_seasons`, `already_mapped`, `matched` ou `end_of_seasons`) et extension du `POST` avec `season_ids[]` optionnel (plafonné à 100, dédupliqué, corps JSON à 4 096 octets, vérification transactionnelle de propriété renvoyant `400` et mise en file d'un unique `anilist_push_season`).
+  - **Confirmation en ligne dans `RematchSheet`** : affichage d'une vue de confirmation à 3 actions (*Lier Sx–Sy*, *Lier Sx uniquement*, *Annuler*) directement dans la `BottomSheet` existante (sans modale imbriquée), repli vers une liaison simple saison en cas d'erreur d'aperçu, annulation via `Échap`/arrière-plan/retour sans fermer la fiche et conservation de l'état avec `ErrorBanner` en cas d'erreur d'enregistrement.
+
+### Modifié
+- **Déduplication des rafraîchissements AniList (`background_anilist.go`)** : `refreshAniListSeasonScores` et `refreshAniListRelations` interrogent l'API AniList et attendent le limiteur de débit une seule fois par `external_id` unique (mise en cache négative des erreurs sur la passe du titre et mise à jour de toutes les saisons liées).
+
+### Corrigé
+- **Protection du découpage TMDB pour les fiches AniList partagées (`background_tmdb.go`)** : `refreshSeriesFromTMDB` n'écrase plus le nombre d'épisodes d'une saison avec le total combiné d'une fiche AniList liée à plusieurs saisons, préservant le découpage par saison.
+
 ## [v1.42.1] — 2026-12-21
 
 ### Corrigé

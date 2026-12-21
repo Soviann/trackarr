@@ -10,8 +10,10 @@
 - State Push Service: `internal/service/anilist_push.go` (`AniListPushService`, shared `flagAniListTokenInvalid`)
 - Sync & Coverage Service: `internal/service/anilist_sync.go` (`AniListSyncService`)
 - Admin HTTP Handler: `internal/handler/admin_anilist.go` (`AdminAniListHandler`, `mw.JWTAuth` routes under `/api/admin/anilist/*`)
+- Season Mapping HTTP Handler: `internal/handler/season_external.go` (`SeasonExternalHandler`: `SpanPreview`, `AddAniListID`, `RemoveAniListID`, `ReorderAniList`)
 - Notifications: `internal/service/notifications/types.go` (`EventAniListTokenExpired`), `internal/service/notif_i18n.go` (`FormatAniListTokenExpired`)
-- Repository: `internal/repository/season_external_ids.go`, `internal/repository/title_relation*.go`, `internal/repository/anilist_coverage.go`, `internal/repository/task_writer.go` (`EnqueueResult`)
+- Repository: `internal/repository/season.go` (`ListWithProgressByTitleID`), `internal/repository/season_external_ids.go`, `internal/repository/title_relation*.go`, `internal/repository/anilist_coverage.go`, `internal/repository/task_writer.go` (`EnqueueResult`)
+- Refresh Workers: `internal/service/background_tmdb.go` (slicing guard), `internal/service/background_anilist.go` (per-`external_id` deduplication)
 - Task Handlers: `internal/service/task_handlers.go` (`TaskTypeAniListPushSeason`, `TaskTypeAniListPushMovie`)
 - Frontend Components & Pages: `frontend/src/pages/Admin.tsx`, `frontend/src/pages/AdminAniList.tsx`, `frontend/src/components/SeasonAniListStrip.tsx`, `frontend/src/components/SeasonSideStories.tsx`, `frontend/src/components/FranchiseRelationsSection.tsx`, `frontend/src/components/RematchSheet.tsx`
 
@@ -45,23 +47,41 @@ Pure function in `internal/service/taskqueue.go`:
 
 ## Multi-Part Seasons Model (`season_external_ids`)
 Database table: `season_external_ids` (Migration 027, PK: `season_id, provider, external_id`):
-- Supports split-cour anime seasons (e.g. *Attack on Titan Final Season Part 1 + Part 2*).
+- Supports split-cour anime seasons (N→1, e.g. *Attack on Titan Final Season Part 1 + Part 2*) and shared multi-season entries (1→N, e.g. one 366-episode AniList ID linked across S1–S16) with no schema migration required.
 - **Columns**: `season_id`, `provider` (always `'anilist'`), `external_id`, `anilist_episode_count`, `anilist_start_date`, `anilist_average_score`, `sort_order`.
 - **Deterministic Ordering**: `ORDER BY (sort_order IS NULL), sort_order, (anilist_start_date IS NULL), anilist_start_date, external_id`.
 
 ## State Derivation & Push Protocol
 `AniListPushService.PushSeasonState(ctx, seasonID)`:
-1. Calls `DerivePartStates(titleStatus, parts, watched, seasonTotal)`:
-   - Walks parts in sort order. Part *i* covers episodes `(cum, cum + anilist_episode_count]`.
-   - The final part absorbs any remaining episodes beyond known counts.
-2. Derives per-part status:
-   - All episodes in range watched → `COMPLETED`.
-   - Dropped + unfinished in range → `DROPPED`.
-   - Partial in range → `CURRENT`.
-   - 0 episodes watched + title is planning → `PLANNING`.
-3. Pushes state to AniList GraphQL API:
-   - Score is pushed **only** if status is `COMPLETED` or `DROPPED` (`ShouldPushRating`).
-   - If AniList returns HTTP 401: `flagAniListTokenInvalid` atomically sets `settings.anilist_token_invalid = 'true'` inside a short `WithTxContext` transaction and suppresses subsequent pushes until re-authenticated.
+1. Calls `tokenOrSkip`, then loads `season` (`GetWithProgress`), title-wide AniList mappings (`ListPartsForTitle`), and title-wide season progress (`SeasonRepository.ListWithProgressByTitleID`, ordered `season_number ASC`). Returns `nil` when `seasonID` has no AniList parts.
+2. Groups deduplicated **non-S0** (`season_number > 0`) seasons per `external_id` (`groupNonSpecialSeasonsByExternalID`), excluding Season 0 specials from aggregation.
+3. **Mixed-part guard**: if a season has `len(parts) > 1` and any part is shared across `>= 2` non-S0 seasons, logs a warning (`season_id`, `title_id`) and returns `nil` without pushing.
+4. **Shared 1→N path (`pushSharedSeasonState`)** — when `len(parts) == 1` and `len(seasonsByExternalID[parts[0].ExternalID]) >= 2`:
+   - Parses `mediaID` as `int64` (warns and returns `nil` on parse error).
+   - If `part.EpisodeCount == nil`, calls `GetAnimeDetails` **once** and persists `UpdatePartMeta` across every shared non-S0 season (plus the triggering `seasonID` itself if absent, e.g. S0), logging and continuing on per-row persistence errors.
+   - Sums `WatchedEpisodes` and `TotalEpisodes` across non-S0 shared seasons only, tracking `anyUnsynced := ss.TotalEpisodes == 0`.
+   - Computes `effectiveTotal`: `*part.EpisodeCount` if `> 0`, else `summedTotal` if `!anyUnsynced`, else `0` (unknown — prevents premature `COMPLETED` when any shared season is unsynced).
+   - Calls `DeriveSeasonState(title.Status, effectiveTotal, totalWatched)`, clamps `progress` to `effectiveTotal` when `status == "COMPLETED" && effectiveTotal > 0 && progress > effectiveTotal`, pushes `title.MyRating` only when `ShouldPushRating(status) && title.MyRating != nil`, and sends one `SaveMediaListEntry` (preserving HTTP `401` `flagAniListTokenInvalid` behavior).
+5. **Single-season / N→1 split-cour path** — when no part is shared across `>= 2` non-S0 seasons (including S0 + S1 sharing an ID):
+   - Backfills missing part counts for `seasonID` (reloading `ListParts` after backfill to preserve start-date ordering), loads `WatchedEpisodeNumbers`, and calls `DerivePartStates(titleStatus, parts, watched, seasonTotal)`.
+   - Walks parts in sort order. Part *i* covers episodes `(cum, cum + anilist_episode_count]`. The final part absorbs any remaining episodes beyond known counts.
+   - Derives per-part status: all episodes in range watched → `COMPLETED`; dropped + unfinished in range → `DROPPED`; partial in range → `CURRENT`; 0 episodes watched + title is planning → `PLANNING`.
+   - Pushes score **only** if status is `COMPLETED` or `DROPPED` (`ShouldPushRating`).
+6. On HTTP `401`, `flagAniListTokenInvalid` atomically sets `settings.anilist_token_invalid = 'true'` inside a short `WithTxContext` transaction and suppresses subsequent pushes until re-authenticated.
+
+## 1→N Multi-Season Span Support
+- **TMDB Episode Slicing Guard (`internal/service/background_tmdb.go`)**: Inside `refreshSeriesFromTMDB`'s Season 1 anime slicing block (`tmdbSeason.SeasonNumber == 1 && len(tmdbEpisodes) > 0 && maxPTSeasonNum > 1`), counts distinct `seasonID`s per `external_id` across `partsBySeason` and skips overriding `epCount` with `*parts[0].EpisodeCount` whenever `count > 1`, preserving TMDB's per-season slicing.
+- **Refresh Deduplication (`internal/service/background_anilist.go`)**:
+  - `refreshAniListSeasonScores` sorts `seasonIDs`, groups them by `external_id`, skips non-numeric mappings without waiting on `s.limiter`, calls `GetAnimeDetails` and `s.limiter.Wait` **once** per unique `external_id`, negative-caches fetch errors within the title run, and persists `UpdatePartMeta` on every season in the group (logging per-row errors without aborting remaining rows).
+  - `refreshAniListRelations` sorts `seasonIDs` and tracks `queriedExternalIDs` separately from `seenExternal` (relation nodes), checking `!queriedExternalIDs` in both the per-season loop and the root `title.AniListID` fallback (alongside `!seenExternal`), marking IDs queried before error handling so failures are negative-cached within the run, and waiting on `s.limiter` once per actual HTTP call.
+- **Span Preview (`GET /api/titles/{titleID}/seasons/{seasonID}/anilist/span-preview?anilist_id={id}`)**: Registered under `ScopeLibraryRead` with `mw.RateLimit(ctx, 30, time.Minute)` in `internal/router/router.go`, wired with `SetReadDB(readDB)` and `SetAniListClient(anilistClient)` (falling back to `writeDB` only when `readDB == nil` in standalone tests).
+  - Guards `nil` client (`400`), parses `titleID > 0`, numeric `seasonID`, and `anilist_id > 0` (`400`).
+  - Returns `200 { "should_span": false, "exact_match": false, "proposed_seasons": [] }` immediately for `seasonID <= 0` without touching DB or AniList.
+  - Verifies `seasonID` belongs to `titleID` via `ListWithProgressByTitleID` before calling AniList (`400` on foreign/unknown season), then early-exits without calling AniList when `targetSeason.SeasonNumber <= 0`, `targetSeason.TotalEpisodes <= 0`, or fewer than 2 non-S0 seasons have `season_number >= targetSeason.SeasonNumber`.
+  - Returns `500` on upstream `GetAnimeDetails` error and an empty non-spanning response when `details.Episodes` is nil, `<= 0`, or `<= targetSeason.TotalEpisodes`.
+  - Walks consecutive non-S0 seasons `>= targetSeason.SeasonNumber`: stops before `TotalEpisodes <= 0` (`stopped_reason: "incomplete_seasons"`), stops before a non-target season mapped to any different AniList ID (`"already_mapped"`), flags same-ID seasons with `already_linked: true` (still accumulating episodes), and stops when `cumulative >= targetEps` (`"matched"`) or at the last season (`"end_of_seasons"`). Sets `should_span: true` only when at least one additional unlinked season is proposed, and `exact_match: cumulative == targetEps`.
+- **Validated Batch Link (`POST /api/titles/{titleID}/seasons/{seasonID}/anilist`)**: Requires `titleID > 0`, uses a `4096`-byte JSON limit, rejects non-numeric or `<= 0` `anilist_id` (normalizing via `strconv.FormatInt`), accepts optional `season_ids[]` (forbidden when `seasonID <= 0`, max `100` raw entries, elements `> 0`, deduplicated preserving order and excluding primary `seasonID`), validates ownership of both primary and extra seasons inside one `WithTxContext` transaction (unwrapping `*httputil.APIError` outside `WithTxContext` so rejections return `400` with zero rows written), stamps all rows via `SeasonExternalIDWriter.Add`, and calls `EnsureAnimeAndAniListIDBySeason` and `EnqueueAniListSeasonPush` once for the primary `seasonID` (no `dedup_key` change on `task_queue`).
+- **Inline 3-Action Confirmation (`frontend/src/components/RematchSheet.tsx`)**: Skips `span-preview` when `seasonID <= 0`, target season is S0 or unsynced (`total_episodes <= 0`), `res.episodes` is null/`<= season.total_episodes`, or no later non-S0 season exists. When `should_span === true && proposed_seasons.length >= 2`, displays an inline confirmation view inside `RematchSheet`'s single `BottomSheet` (no nested modal) showing the proposed range (`S{first}–S{last}`), cumulative vs. AniList episode count, already-linked labels, localized `stopped_reason`/`exact_match` note, and 3 buttons: **Link S{first}–S{last}** (`POST` with `season_ids`), **Link S{season} only** (`POST` without `season_ids`), and **Cancel**. Falls back to single-season `POST` on preview error or `should_span: false`, intercepts `BottomSheet` `onClose` (backdrop, `Escape`, `popstate`) via `useLayoutEffect`-synced refs to cancel confirmation without closing `RematchSheet`, keeps `pendingSpan` open with `ErrorBanner` on `POST` error, and resets `pendingSpan`/`spanError` when `open` becomes `false` or `seasonID` changes.
 
 ## Token Expiry Alert & Admin Status Badge
 `flagAniListTokenInvalid(ctx, writeDB, settings, notifier, log)` in `internal/service/anilist_push.go` is shared by `AniListPushService` and `AniListSyncService` (on HTTP `401` during `GetViewerMediaList`):

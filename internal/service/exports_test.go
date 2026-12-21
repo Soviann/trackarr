@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/Soviann/trackarr/internal/model"
@@ -54,4 +55,16 @@ type SeasonActionForTest struct {
 func DecideSeasonActionForTest(chain *matching.SeasonChain, result *matching.MatchResult, parentByIDs, parentByRoot *model.Title) SeasonActionForTest {
 	a := decideSeasonAction(chain, result, parentByIDs, parentByRoot)
 	return SeasonActionForTest{Kind: int(a.Kind), ParentID: a.ParentID, Offset: a.Offset}
+}
+
+// RefreshAniListSeasonScoresForTest exposes refreshAniListSeasonScores to the
+// external test package so per-title deduplication can be unit-tested directly.
+func RefreshAniListSeasonScoresForTest(s *BackgroundService, ctx context.Context, title *repository.TitleLite, result *RefreshResult) {
+	s.refreshAniListSeasonScores(ctx, title, result)
+}
+
+// RefreshAniListRelationsForTest exposes refreshAniListRelations to the
+// external test package so per-title deduplication can be unit-tested directly.
+func RefreshAniListRelationsForTest(s *BackgroundService, ctx context.Context, title *repository.TitleLite, result *RefreshResult) {
+	s.refreshAniListRelations(ctx, title, result)
 }

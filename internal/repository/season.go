@@ -56,6 +56,38 @@ func (r *SeasonRepository) GetWithProgress(ctx context.Context, id int64) (*Seas
 	return &s, nil
 }
 
+// ListWithProgressByTitleID returns all seasons for a title ordered by
+// season_number ascending, augmented with their total + watched episode counts.
+// TotalEpisodes falls back to the actual episodes row count when
+// seasons.total_episodes is NULL, matching GetWithProgress.
+func (r *SeasonRepository) ListWithProgressByTitleID(ctx context.Context, titleID int64) ([]SeasonWithProgress, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT
+			s.id, s.title_id, s.season_number,
+			COALESCE(s.total_episodes, (SELECT COUNT(*) FROM episodes WHERE season_id = s.id)) AS total_episodes,
+			COALESCE((SELECT COUNT(*) FROM episodes WHERE season_id = s.id AND watched = 1), 0) AS watched_episodes
+		FROM seasons s
+		WHERE s.title_id = ?
+		ORDER BY s.season_number ASC`, titleID)
+	if err != nil {
+		return nil, fmt.Errorf("list seasons with progress: %w", err)
+	}
+	defer rows.Close()
+
+	out := []SeasonWithProgress{}
+	for rows.Next() {
+		var s SeasonWithProgress
+		if err := rows.Scan(&s.ID, &s.TitleID, &s.SeasonNumber, &s.TotalEpisodes, &s.WatchedEpisodes); err != nil {
+			return nil, fmt.Errorf("scan season with progress: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate seasons with progress: %w", err)
+	}
+	return out, nil
+}
+
 // WatchedEpisodeNumbers returns the ascending episode numbers watched in a
 // season. Used by the per-part AniList push to split progress across parts.
 func (r *SeasonRepository) WatchedEpisodeNumbers(ctx context.Context, seasonID int64) ([]int, error) {

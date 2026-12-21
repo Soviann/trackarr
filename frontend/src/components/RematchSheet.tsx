@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'preact/hooks'
-import type { AniListSearchResult, Title } from '../types'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { AniListSearchResult, AniListSpanPreview, Title } from '../types'
 import { apiFetch } from '../api'
 import { getName } from '../utils'
 import { BottomSheet } from './BottomSheet'
 import { ArrUnlinkDrawer } from './ArrUnlinkDrawer'
+import { ErrorBanner } from './ErrorBanner'
 import { useTranslation } from '../i18n'
 import s from './RematchSheet.module.css'
 
@@ -52,6 +53,16 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
   const [showManualSeason, setShowManualSeason] = useState(false)
   const [showArrUnlink, setShowArrUnlink] = useState(false)
   const [pendingRematch, setPendingRematch] = useState<{ type: 'tmdb'; result: TMDBResult } | { type: 'manual' } | null>(null)
+  const [pendingSpan, setPendingSpan] = useState<{ result: AniListSearchResult; preview: AniListSpanPreview } | null>(null)
+  const [spanError, setSpanError] = useState('')
+  const pendingSpanRef = useRef(pendingSpan)
+  const seasonIDRef = useRef(seasonID)
+  const onCloseRef = useRef(onClose)
+  useLayoutEffect(() => {
+    pendingSpanRef.current = pendingSpan
+    seasonIDRef.current = seasonID
+    onCloseRef.current = onClose
+  })
 
   const isRadarr = title.type === 'movie'
   const appLabel = isRadarr ? 'Radarr' : 'Sonarr'
@@ -68,11 +79,17 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
   // Resynchronize season state whenever the season changes or sheet opens.
   useEffect(() => {
     setSeasonAniListID('')
+    setPendingSpan(null)
+    setSpanError('')
   }, [seasonID])
 
   // Prefill fields and perform initial search each time the sheet opens
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setPendingSpan(null)
+      setSpanError('')
+      return
+    }
     if (seasonID != null) {
       const initialQuery = getName(title)
       setAnilistQuery(initialQuery)
@@ -113,7 +130,34 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
   const handleSelectAniListResult = async (res: AniListSearchResult) => {
     if (seasonID == null) return
     setSaving(true)
+    setSpanError('')
     try {
+      const canPreviewSpan =
+        seasonID > 0 &&
+        season != null &&
+        season.season_number > 0 &&
+        season.total_episodes != null &&
+        season.total_episodes > 0 &&
+        res.episodes != null &&
+        res.episodes > season.total_episodes &&
+        (title.seasons ?? []).some(
+          (sn) => sn.season_number > 0 && sn.season_number > season.season_number,
+        )
+
+      if (canPreviewSpan) {
+        try {
+          const preview = await apiFetch<AniListSpanPreview>(
+            `/titles/${title.id}/seasons/${seasonID}/anilist/span-preview?anilist_id=${res.id}`,
+          )
+          if (preview?.should_span === true && preview.proposed_seasons.length >= 2) {
+            setPendingSpan({ result: res, preview })
+            return
+          }
+        } catch (err) {
+          console.warn('Failed to preview AniList span, falling back to single season:', err)
+        }
+      }
+
       await apiFetch(`/titles/${title.id}/seasons/${seasonID}/anilist`, {
         method: 'POST',
         body: JSON.stringify({ anilist_id: String(res.id) }),
@@ -124,6 +168,66 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
       console.error('Failed to link AniList anime:', err)
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleCancelSpan = () => {
+    setPendingSpan(null)
+    setSpanError('')
+  }
+
+  const handleSheetClose = () => {
+    if (seasonIDRef.current != null && pendingSpanRef.current != null) {
+      handleCancelSpan()
+      return
+    }
+    onCloseRef.current()
+  }
+
+  const handleConfirmSpan = async (linkAll: boolean) => {
+    if (seasonID == null || pendingSpan == null) return
+    setSaving(true)
+    setSpanError('')
+    try {
+      const body: { anilist_id: string; season_ids?: number[] } = {
+        anilist_id: String(pendingSpan.result.id),
+      }
+      if (linkAll) {
+        body.season_ids = pendingSpan.preview.proposed_seasons.map((p) => p.id)
+      }
+      await apiFetch(`/titles/${title.id}/seasons/${seasonID}/anilist`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      setPendingSpan(null)
+      setSpanError('')
+      onDone()
+      onClose()
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : t('rematch.spanLinkError')
+      setSpanError(message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const getSpanReasonMessage = (preview: AniListSpanPreview, first: number, last: number): string => {
+    const cumulative = preview.cumulative_episodes ?? 0
+    const total = preview.anilist_episodes ?? 0
+    if (preview.exact_match && (preview.stopped_reason === 'matched' || preview.stopped_reason === 'end_of_seasons')) {
+      return t('rematch.spanReasonExact', { cumulative, total, first, last })
+    }
+    switch (preview.stopped_reason) {
+      case 'matched':
+        return t('rematch.spanReasonMatched', { total, cumulative, first, last })
+      case 'incomplete_seasons':
+        return t('rematch.spanReasonIncomplete', { cumulative, total })
+      case 'already_mapped':
+        return t('rematch.spanReasonAlreadyMapped', { cumulative, total })
+      case 'end_of_seasons':
+        return t('rematch.spanReasonEndOfSeasons', { cumulative, total })
+      default:
+        return ''
     }
   }
 
@@ -285,9 +389,94 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
 
   return (
     <>
-      <BottomSheet open={open} onClose={onClose} ariaLabel={seasonID != null ? t('rematch.linkAnilistSeason') : t('rematch.rematchTitle')}>
+      <BottomSheet open={open} onClose={handleSheetClose} ariaLabel={seasonID != null ? t('rematch.linkAnilistSeason') : t('rematch.rematchTitle')}>
       <div className={s.content}>
         {seasonID != null ? (
+          pendingSpan != null ? (() => {
+            const { result, preview } = pendingSpan
+            const proposed = preview.proposed_seasons
+            const firstSeasonNum = proposed[0]?.season_number ?? season?.season_number ?? 1
+            const lastSeasonNum = proposed[proposed.length - 1]?.season_number ?? firstSeasonNum
+            const targetSeasonNum = season?.season_number ?? firstSeasonNum
+            const totalEpisodes = preview.anilist_episodes ?? result.episodes ?? 0
+            const cumulativeEpisodes = preview.cumulative_episodes ?? 0
+            const alreadyLinked = proposed.filter((p) => p.already_linked)
+            const reasonMessage = getSpanReasonMessage(preview, firstSeasonNum, lastSeasonNum)
+            return (
+              <div className={s.spanConfirm}>
+                <h3 className={s.spanHeading}>{t('rematch.spanConfirmTitle')}</h3>
+                <div className={s.spanSummaryCard}>
+                  <div className={s.spanSelectedTitle}>
+                    <span>{result.title}</span>
+                    <span className={s.resultID}>#{result.id}</span>
+                  </div>
+                  <div className={s.spanTotals}>
+                    {t('rematch.spanConfirmSummary', {
+                      first: firstSeasonNum,
+                      last: lastSeasonNum,
+                      cumulative: cumulativeEpisodes,
+                      total: totalEpisodes,
+                    })}
+                  </div>
+                  <div className={s.spanSeasonList}>
+                    {proposed.map((p) => (
+                      <span
+                        key={p.id}
+                        className={`${s.spanSeasonPill} ${p.already_linked ? s.spanSeasonPillLinked : ''}`}
+                      >
+                        {`S${p.season_number} · ${t('rematch.episodesCount', { count: p.total_episodes })}`}
+                        {p.already_linked && (
+                          <span className={s.spanLinkedTag}>({t('rematch.spanSeasonAlreadyLinked')})</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  {alreadyLinked.length > 0 && (
+                    <p className={s.spanAlreadyLinkedNote}>
+                      {t('rematch.spanAlreadyLinked', {
+                        count: alreadyLinked.length,
+                        seasons: alreadyLinked.map((p) => `S${p.season_number}`).join(', '),
+                      })}
+                    </p>
+                  )}
+                  {reasonMessage && <p className={s.spanReason}>{reasonMessage}</p>}
+                </div>
+
+                <ErrorBanner message={spanError} onDismiss={() => setSpanError('')} />
+
+                <div className={s.spanActions}>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmSpan(true)}
+                    disabled={saving}
+                    className={s.saveButton}
+                  >
+                    <span className={s.saveButtonLabel}>
+                      {saving
+                        ? t('common.saving')
+                        : t('rematch.spanLinkAll', { first: firstSeasonNum, last: lastSeasonNum })}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmSpan(false)}
+                    disabled={saving}
+                    className={s.spanSecondaryButton}
+                  >
+                    {t('rematch.spanLinkSingle', { season: targetSeasonNum })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelSpan}
+                    disabled={saving}
+                    className={s.spanCancelButton}
+                  >
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              </div>
+            )
+          })() : (
           <>
             <div className={s.status}>{t('rematch.anilistForSeason', { season: season?.season_number ?? (seasonID === 0 ? 1 : '?') })}</div>
 
@@ -420,6 +609,7 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
               </div>
             )}
           </>
+          )
         ) : ( /* title-mode unchanged */
           /* Title-mode: existing TMDB search + manual IDs UI */
           <>

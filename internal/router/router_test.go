@@ -1446,3 +1446,129 @@ func TestAdminAniListRoutes_AuthAndBehavior(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, rrPushExpired.Code)
 	})
 }
+
+func TestAniListSpanPreviewAndBatchLinkRoutes_AuthScopeAndRateLimit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	t.Cleanup(func() { database.SetInvalidator(nil) })
+
+	titleID := testutil.InsertTitle(t, db, "Bleach", true)
+	s1 := testutil.UpsertSeason(t, db, titleID, 1, 20).ID
+	s2 := testutil.UpsertSeason(t, db, titleID, 2, 21).ID
+	otherTitleID := testutil.InsertTitle(t, db, "Other", true)
+	otherS1 := testutil.UpsertSeason(t, db, otherTitleID, 1, 12).ID
+
+	aniSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"Media": map[string]any{
+					"id":       269,
+					"episodes": 41,
+					"title":    map[string]any{"romaji": "BLEACH", "english": "Bleach"},
+				},
+			},
+		})
+	}))
+	defer aniSrv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	pipeline := matching.NewPipeline(nil, matching.NewAniListClientWithURL(aniSrv.URL), nil, nil, "")
+	cfg := &config.Config{JWTSecret: testRouterJWTSecret}
+	mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, pipeline, nil)
+
+	apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+	_, readToken, err := apiKeySvc.CreateKey(ctx, "Read Key", []string{model.ScopeLibraryRead})
+	require.NoError(t, err)
+	_, writeToken, err := apiKeySvc.CreateKey(ctx, "Write Key", []string{model.ScopeLibraryWrite})
+	require.NoError(t, err)
+	_, arrReadToken, err := apiKeySvc.CreateKey(ctx, "Arr Read Key", []string{model.ScopeArrRead})
+	require.NoError(t, err)
+
+	previewPath := fmt.Sprintf("/api/titles/%d/seasons/%d/anilist/span-preview?anilist_id=269", titleID, s1)
+	linkPath := fmt.Sprintf("/api/titles/%d/seasons/%d/anilist", titleID, s1)
+
+	// 1. Unauthenticated -> 401
+	reqUnauth := httptest.NewRequest(http.MethodGet, previewPath, nil)
+	rrUnauth := httptest.NewRecorder()
+	mux.ServeHTTP(rrUnauth, reqUnauth)
+	assert.Equal(t, http.StatusUnauthorized, rrUnauth.Code)
+
+	// 2. Wrong scopes -> 403
+	for _, tok := range []string{arrReadToken, writeToken} {
+		req := httptest.NewRequest(http.MethodGet, previewPath, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusForbidden, rr.Code)
+	}
+
+	// 3. ScopeLibraryRead -> 200 with wired AniListClient and readDB
+	reqPreview := httptest.NewRequest(http.MethodGet, previewPath, nil)
+	reqPreview.Header.Set("Authorization", "Bearer "+readToken)
+	rrPreview := httptest.NewRecorder()
+	mux.ServeHTTP(rrPreview, reqPreview)
+	require.Equal(t, http.StatusOK, rrPreview.Code)
+	var preview struct {
+		ShouldSpan         bool   `json:"should_span"`
+		ExactMatch         bool   `json:"exact_match"`
+		CumulativeEpisodes int    `json:"cumulative_episodes"`
+		StoppedReason      string `json:"stopped_reason"`
+		ProposedSeasons    []struct {
+			ID int64 `json:"id"`
+		} `json:"proposed_seasons"`
+	}
+	require.NoError(t, json.Unmarshal(rrPreview.Body.Bytes(), &preview))
+	assert.True(t, preview.ShouldSpan)
+	assert.True(t, preview.ExactMatch)
+	assert.Equal(t, 41, preview.CumulativeEpisodes)
+	assert.Equal(t, "matched", preview.StoppedReason)
+	require.Len(t, preview.ProposedSeasons, 2)
+	assert.Equal(t, s1, preview.ProposedSeasons[0].ID)
+	assert.Equal(t, s2, preview.ProposedSeasons[1].ID)
+
+	// 4. POST .../anilist rejects read-only token (403), rejects foreign season (400), accepts batch link (204)
+	reqLinkRead := httptest.NewRequest(http.MethodPost, linkPath, strings.NewReader(`{"anilist_id":"269"}`))
+	reqLinkRead.Header.Set("Authorization", "Bearer "+readToken)
+	rrLinkRead := httptest.NewRecorder()
+	mux.ServeHTTP(rrLinkRead, reqLinkRead)
+	assert.Equal(t, http.StatusForbidden, rrLinkRead.Code)
+
+	foreignBody := fmt.Sprintf(`{"anilist_id":"269","season_ids":[%d]}`, otherS1)
+	reqLinkForeign := httptest.NewRequest(http.MethodPost, linkPath, strings.NewReader(foreignBody))
+	reqLinkForeign.Header.Set("Authorization", "Bearer "+writeToken)
+	rrLinkForeign := httptest.NewRecorder()
+	mux.ServeHTTP(rrLinkForeign, reqLinkForeign)
+	assert.Equal(t, http.StatusBadRequest, rrLinkForeign.Code)
+
+	linkBody := fmt.Sprintf(`{"anilist_id":"269","season_ids":[%d,%d]}`, s1, s2)
+	reqLink := httptest.NewRequest(http.MethodPost, linkPath, strings.NewReader(linkBody))
+	reqLink.Header.Set("Authorization", "Bearer "+writeToken)
+	rrLink := httptest.NewRecorder()
+	mux.ServeHTTP(rrLink, reqLink)
+	assert.Equal(t, http.StatusNoContent, rrLink.Code)
+
+	partsBySeason, err := repository.NewSeasonExternalIDRepository(db).ListPartsForTitle(ctx, titleID, repository.ProviderAniList)
+	require.NoError(t, err)
+	assert.Len(t, partsBySeason[s1], 1)
+	assert.Len(t, partsBySeason[s2], 1)
+
+	// 5. Rate limit on span-preview (30/min): isolated router instance returns 429 on 31st request.
+	rlMux := router.New(ctx, cfg, db, db, embed.FS{}, nil, pipeline, nil)
+	rlPath := fmt.Sprintf("/api/titles/%d/seasons/0/anilist/span-preview?anilist_id=269", titleID)
+	for i := range 30 {
+		req := httptest.NewRequest(http.MethodGet, rlPath, nil)
+		req.RemoteAddr = "198.51.100.42:12345"
+		req.Header.Set("Authorization", "Bearer "+readToken)
+		rr := httptest.NewRecorder()
+		rlMux.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, "request %d should pass rate limit", i+1)
+	}
+	req31 := httptest.NewRequest(http.MethodGet, rlPath, nil)
+	req31.RemoteAddr = "198.51.100.42:12345"
+	req31.Header.Set("Authorization", "Bearer "+readToken)
+	rr31 := httptest.NewRecorder()
+	rlMux.ServeHTTP(rr31, req31)
+	assert.Equal(t, http.StatusTooManyRequests, rr31.Code)
+}
