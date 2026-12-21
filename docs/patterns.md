@@ -75,7 +75,7 @@
 | `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering via `title_credits`), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListByTMDBIDs` (500-ID chunked lookup with light relation hydration), `ListByPersonNames` (500-name chunked `title_credits.name_norm` lookup without pagination cap), `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` (each mutating credit path maintains `title_credits` via `syncCreditsTx`; startup `BackfillTitleCredits`) |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
-| `Season` | `GetByID`, `ListByTitleID` | `GetOrCreate`, `UpdateRating`, `UpdateTotalEpisodes`, `Upsert` |
+| `Season` | `GetByID`, `GetWithProgress`, `ListWithProgressByTitleID`, `WatchedEpisodeNumbers` | `GetOrCreate`, `UpdateRating`, `UpdateTotalEpisodes`, `Upsert` |
 | `Episode` | `GetBySeasonID`, `GetByID`, `GetByIDAndTitleID`, `ListRewatchableByTitleID`, `ListRewatchableBySeasonID` | `GetOrCreate`, `ToggleWatched`, `BatchMarkWatched`, `UpdateMetadata`, `UpsertBatch`, `MarkWatched`, `MarkAllWatchedForTitle`, `MarkRewatchedBatch`, `SyncWatchState`, `ClearDownloadedForTitle` |
 | `WatchEvent` | `CountByTitleID`, `ListByTitle`, `GetByIDAndTitleID`, `SummarizeByEpisodeID`, `SummarizeByTitleID` | `Create`, `BatchCreate`, `UpdateCreatedAt`, `Delete` |
 | `Task` | `GetByID`, `ListPending`, `ListDead`, `ListPaginated`, `CountByStatus` | `Enqueue`, `EnqueueResult` (reports inserted/woken vs active dedup skip), `EnqueueWithDelay`, `FetchDue`, `Complete`, `Fail`, `RetryDead`, `RetryDeadBatch` (500-ID chunked dead-only reset), `ResetRunning`, `Delete`, `DeleteBatch`, `PurgeCompletedTasks` |
@@ -187,7 +187,8 @@
 | POST | `/api/releases/add` | `releasesHandler.Add` | Direct 1-click title creation from release |
 | PATCH | `/api/titles/{titleID}/episodes/{episodeID}` | `episodes.ToggleWatched` | Mark episode watched / unwatched |
 | POST | `/api/titles/{titleID}/episodes/batch-watch` | `episodes.BatchMarkWatched` | Bulk mark episodes watched or unwatched (`watched: false`) |
-| POST | `/api/titles/{titleID}/seasons/{seasonID}/anilist` | `seasonExternal.AddAniListID` | Attach AniList part to season (provisions Season 1 on demand if seasonID <= 0) |
+| GET | `/api/titles/{titleID}/seasons/{seasonID}/anilist/span-preview` | `seasonExternal.SpanPreview` | Preview 1→N multi-season AniList span candidates (`ScopeLibraryRead`, `30/min` rate limit, `readDB`) |
+| POST | `/api/titles/{titleID}/seasons/{seasonID}/anilist` | `seasonExternal.AddAniListID` | Attach AniList ID to season (or batch `season_ids[]`, max 100, deduplicated, 4096B body, ownership check, single push; provisions S1 if `seasonID <= 0`) |
 | DELETE | `/api/titles/{titleID}/seasons/{seasonID}/anilist/{externalID}` | `seasonExternal.RemoveAniListID` | Detach AniList part |
 | PUT | `/api/titles/{titleID}/seasons/{seasonID}/anilist/order` | `seasonExternal.ReorderAniList` | Reorder AniList parts |
 | POST | `/api/push/subscribe` | `push.Subscribe` | Register Web Push subscription |
@@ -337,7 +338,7 @@
 | `TitleDetailBento` | `components/TitleDetailBento.tsx` | Studio Bento season rail, batch season watch toggle, spoiler-shield toggle, episode listing, `SeasonAniListStrip`, and `SeasonSideStories` (imports `TitleDetail.module.css`) |
 | `TitleDetailCastCrew` | `components/TitleDetailCastCrew.tsx` | Credit JSON parsing, localized key crew/actor grouping, `/person/:name?role=...` navigation, and 10-actor expand toggle (imports `TitleDetail.module.css`) |
 | `RewatchSheet` | `components/RewatchSheet.tsx` | Slide-up BottomSheet modal for recording manual rewatches on `completed` titles (date picker for movies; full-series, season, or single-episode scope + date picker for series/anime) |
-| `RematchSheet`| `components/RematchSheet.tsx` | TMDB search & manual ID fixer for titles or season AniList parts |
+| `RematchSheet`| `components/RematchSheet.tsx` | TMDB search & manual ID fixer for titles or season AniList parts (with inline 3-action 1→N multi-season span confirmation inside its single `BottomSheet`) |
 | `AniListSheet`| `components/AniListSheet.tsx` | Slide-up modal sheet for editing AniList multi-part season associations |
 | `MatchReviewCard` | `components/MatchReviewCard.tsx` | Review card with external ID chips, confirm, and fix actions |
 | `RatingPrompt`| `components/RatingPrompt.tsx` | 10-star rating popup with AniList / IMDb shortcuts |
