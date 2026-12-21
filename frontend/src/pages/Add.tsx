@@ -9,6 +9,7 @@ import { routeTo } from '../routes'
 import { getLocale, translate, useTranslation, type TranslationKey } from '../i18n'
 import { useUndo } from '../context/UndoContext'
 import { useSearchStore, useTitleStore } from '../store'
+import { BatchImportSheet } from '../components/BatchImportSheet'
 import { CoverImage } from '../components/CoverImage'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { ExternalLinks } from '../components/ExternalLinks'
@@ -132,6 +133,7 @@ export function Add({ path: _ }: { path?: string }) {
   const [results, setResults] = useState<SearchItem[]>([])
   const [loading, setLoading] = useState(false)
   const [hideInLibrary, setHideInLibrary] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(false)
 
   const [trendingType, setTrendingType] = useState<TrendingMediaType>('all')
   const [trendingItems, setTrendingItems] = useState<TMDBDiscoveryItem[]>([])
@@ -450,41 +452,58 @@ export function Add({ path: _ }: { path?: string }) {
     <div className={s.page}>
       {/* Top Search Bar */}
       <div className={s.searchBar}>
-        <div className={s.inputWrapper}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ink-dim)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            ref={inputRef}
-            type="text"
-            name="add-title"
-            id="add-title"
-            autocomplete="off"
-            value={query}
-            onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-            onKeyDown={handleKeyDown}
-            placeholder={t('add.placeholder')}
-            className={s.input}
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => { setQuery(''); setResults([]) }}
-              className={s.clearBtn}
-              aria-label={t('search.clear')}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-          )}
-          {urlType && (
-            <button onClick={handleSubmit} className={s.goBtn}>
-              {t('add.go')}
-            </button>
-          )}
+        <div className={s.searchBarRow}>
+          <div className={s.inputWrapper}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ink-dim)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              ref={inputRef}
+              type="text"
+              name="add-title"
+              id="add-title"
+              autocomplete="off"
+              value={query}
+              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+              onKeyDown={handleKeyDown}
+              placeholder={t('add.placeholder')}
+              className={s.input}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => { setQuery(''); setResults([]) }}
+                className={s.clearBtn}
+                aria-label={t('search.clear')}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            )}
+            {urlType && (
+              <button onClick={handleSubmit} className={s.goBtn}>
+                {t('add.go')}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className={s.batchBtn}
+            onClick={() => setBatchOpen(true)}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <line x1="3" y1="6" x2="3.01" y2="6" />
+              <line x1="3" y1="12" x2="3.01" y2="12" />
+              <line x1="3" y1="18" x2="3.01" y2="18" />
+            </svg>
+            <span>{t('batchImport.openButton')}</span>
+          </button>
         </div>
       </div>
 
@@ -870,6 +889,8 @@ export function Add({ path: _ }: { path?: string }) {
           </div>
         </div>
       )}
+
+      <BatchImportSheet open={batchOpen} onClose={() => setBatchOpen(false)} />
     </div>
   )
 }
