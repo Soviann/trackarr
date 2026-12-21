@@ -339,6 +339,8 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Use(mw.UnifiedAuth(jwtSecret, apiKeySvc, proxyCfg))
 
 			seasonExternal := handler.NewSeasonExternalHandler(writeDB)
+			seasonExternal.SetReadDB(readDB)
+			seasonExternal.SetAniListClient(anilistClient)
 
 			// Library Read
 			r.Group(func(r chi.Router) {
@@ -357,6 +359,9 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 				r.Get("/titles/{id}/recommendations", httputil.WrapHandler(discover.GetRecommendations))
 				r.Get("/titles/{id}/history", httputil.WrapHandler(history.Get))
 				r.Get("/titles/{id}/share", httputil.WrapHandler(shareHandler.GetTitleShare))
+
+				spanPreviewRateLimit := mw.RateLimit(ctx, 30, time.Minute)
+				r.With(spanPreviewRateLimit).Get("/titles/{titleID}/seasons/{seasonID}/anilist/span-preview", httputil.WrapHandler(seasonExternal.SpanPreview))
 
 				r.Get("/tmdb/search", httputil.WrapHandler(tmdbSearch.Search))
 				r.Get("/discover/trending", httputil.WrapHandler(discover.GetTrending))
