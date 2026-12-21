@@ -42,8 +42,12 @@ From the **Admin Dashboard** (`/admin` → *Backup & Data Management*):
   - `Spreadsheet CSV` (`/api/admin/export/csv`): Spreadsheet export compatible with Excel, Google Sheets, and Numbers.
   - `Trakt.tv Sync` (`/api/admin/export/trakt`): Structured JSON sync format compatible with Trakt.tv and Simkl.
 - **Universal Drag & Drop Import**:
-  - Supports `.zip`, `.gz`, `.json.gz`, `.json`, and `.csv` backup files.
-  - Features an instant safe **Dry-Run Preview** before committing writes, detailing total items found, new titles to create, existing items to skip, and errors.
+  - Accepts `.zip`, `.gz`, `.json.gz`, `.json`, and `.csv` files from Trackarr, Simkl, Trakt, IMDb, and Letterboxd.
+  - Opens a mandatory **Dry-Run Preview** (`BottomSheet`) before writing anything. The preview shows the detected format label (`BackupSummaryResult.format`: `Trackarr JSON v2`, `Simkl`, `Trackarr CSV`, `IMDb CSV`, `Letterboxd CSV`, or `Letterboxd ZIP`) along with total, to-create, skipped, and error counts.
+  - **CSV Normalization**: Strips an optional leading UTF-8 BOM and matches column headers case-insensitively with `TrimLeadingSpace` and `LazyQuotes`.
+  - **IMDb CSV**: Detected when headers include `const`, `title type`, `your rating`, and `date rated`. Rows with a valid `tt...` IMDb ID import as `confirmed` (`match_source = "imdb_csv"`) and queue a background metadata enrichment task after commit (`PreserveMatch: true`); missing or malformed IDs fall back to `pending_review` without enrichment. Valid `Your Rating` (`1..10`) or `Date Rated` (`YYYY-MM-DD` or RFC3339) values mark the title `completed` and advance `last_watched_at` without fabricating `watch_events`; unrated and undated rows import as `plan_to_watch`. Unrecognized title types or empty titles (after falling back to `Original Title`) increment the error count. Existing titles matched by IMDb ID or name/type/year are skipped unchanged.
+  - **Letterboxd CSV & ZIP**: Detected by the `letterboxd uri` header. Multi-file ZIP exports merge `watched.csv`, `ratings.csv`, `watchlist.csv`, and `reviews.csv` (case-insensitive filenames, nested folders supported) and ignore other files such as `diary.csv`. Entries merge by Letterboxd URI (or `name|year` fallback), with `watched`, `ratings`, or `reviews` overriding `watchlist` to `completed`. Half-star ratings convert to Trackarr's 1–10 scale via `round(rating * 2)`, clamped to `[1, 10]` (empty, non-positive, `NaN`, `Inf`, and non-numeric values are ignored). Review text is capped at 10,000 runes and saved to `personal_notes` on new titles; on existing matched titles, a review only fills `personal_notes` when the local note is `NULL` or whitespace-only and never overwrites an existing note (matched titles still count under `skipped`). All Letterboxd rows import as movies with `match_status = pending_review`, `match_source = "letterboxd"`, and `arr_ignored = true`, deduplicated by name and year without queueing enrichment.
+  - **ZIP Safety Limits**: Extraction stays in memory and ignores directories, dotfiles, and `__MACOSX/` segments. Archives are capped at `1000` entries, `50 MB` per entry, and `100 MB` aggregate extracted size. `SimklBackup.json` still takes priority over Letterboxd CSVs, which in turn take priority over generic `.json` and `.csv` entries.
 
 ### Online SQLite WAL Backup (CLI):
 SQLite in WAL mode supports online backups without shutting down Trackarr:
@@ -89,7 +93,7 @@ docker exec -t trackarr trackarr backfill-accents --force
 # Verify Binary Version & Build Metadata
 docker exec -t trackarr trackarr version
 
-# Historical Backup Import (Simkl)
+# Historical Backup Import (Simkl CLI; web UI also supports IMDb and Letterboxd)
 docker exec -t trackarr trackarr import --dry-run /path/to/backup.zip
 
 # Outbound Jellyfin Rating Sync (with dry run)

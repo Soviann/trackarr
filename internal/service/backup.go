@@ -8,9 +8,11 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -40,6 +42,7 @@ type BackupSummaryResult struct {
 	Skipped int    `json:"skipped"`
 	Errors  int    `json:"errors"`
 	Total   int    `json:"total"`
+	Format  string `json:"format,omitempty"`
 	Message string `json:"message,omitempty"`
 }
 
@@ -47,6 +50,7 @@ type BackupService struct {
 	db        *sql.DB
 	titleRepo *repository.TitleRepository
 	importer  *SimklImporter
+	tasks     *repository.TaskRepository
 }
 
 func NewBackupService(
@@ -69,6 +73,7 @@ func NewBackupService(
 		db:        db,
 		titleRepo: titleRepo,
 		importer:  importer,
+		tasks:     taskRepo,
 	}
 }
 
@@ -412,12 +417,16 @@ func (s *BackupService) Import(r io.Reader, filename string, dryRun bool) (*Back
 	isGzip := ext == ".gz" || isGzipHeader(data)
 
 	if isZip {
-		extractedData, extractedName, err := extractFromZipBytes(data)
+		extracted, err := extractZipWithLimits(data, maxBackupEntrySize, maxBackupArchiveSize, maxBackupArchiveEntries)
 		if err != nil {
 			return nil, fmt.Errorf("extract zip archive: %w", err)
 		}
-		data = extractedData
-		ext = strings.ToLower(filepath.Ext(extractedName))
+		if len(extracted.letterboxdFiles) > 0 {
+			return s.importLetterboxdZIP(context.Background(), extracted.letterboxdFiles, dryRun)
+		}
+		data = extracted.data
+		filename = extracted.filename
+		ext = strings.ToLower(filepath.Ext(extracted.filename))
 	} else if isGzip {
 		gr, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {
@@ -434,17 +443,42 @@ func (s *BackupService) Import(r io.Reader, filename string, dryRun bool) (*Back
 		}
 	}
 
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, utf8BOM))
+
 	// Native lossless Trackarr JSON import (v1 or v2)
 	if ext == ".json" || ext == "" {
 		var trackarr TrackarrBackup
-		if err := json.Unmarshal(data, &trackarr); err == nil && trackarr.Version != "" && len(trackarr.Titles) > 0 {
+		if err := json.Unmarshal(data, &trackarr); err == nil && trackarr.Version != "" && (len(trackarr.Titles) > 0 || (trackarr.Titles != nil && trackarr.ExportedAt != "")) {
 			return s.importTrackarrV2(context.Background(), &trackarr, dryRun)
 		}
 	}
 
-	backup, err := s.parseToSimklBackup(data, ext)
-	if err != nil {
-		return nil, fmt.Errorf("parse backup data: %w", err)
+	var (
+		backup *SimklBackup
+		format string
+	)
+	if ext == ".csv" || (bytes.Contains(data, []byte(",")) && !bytes.HasPrefix(trimmed, []byte("{")) && !bytes.HasPrefix(trimmed, []byte("["))) {
+		rows, headers, parseErr := parseCSVRecords(data)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parse backup data: %w", parseErr)
+		}
+		switch {
+		case hasIMDbHeaders(headers):
+			return s.importIMDbCSV(context.Background(), rows, headers, dryRun)
+		case hasLetterboxdHeaders(headers):
+			return s.importLetterboxdCSV(context.Background(), rows, headers, filename, dryRun)
+		default:
+			backup, err = parseCSVRowsToSimklBackup(rows, headers)
+			if err != nil {
+				return nil, fmt.Errorf("parse backup data: %w", err)
+			}
+			format = backupFormatTrackarrCSV
+		}
+	} else {
+		backup, format, err = s.parseToSimklBackup(data, ext)
+		if err != nil {
+			return nil, fmt.Errorf("parse backup data: %w", err)
+		}
 	}
 
 	totalItems := len(backup.Movies) + len(backup.Shows) + len(backup.Anime)
@@ -455,6 +489,7 @@ func (s *BackupService) Import(r io.Reader, filename string, dryRun bool) (*Back
 			Skipped: 0,
 			Errors:  0,
 			Total:   0,
+			Format:  format,
 			Message: "No titles found in uploaded file",
 		}, nil
 	}
@@ -464,99 +499,236 @@ func (s *BackupService) Import(r io.Reader, filename string, dryRun bool) (*Back
 		return nil, fmt.Errorf("execute import: %w", err)
 	}
 
-	msg := fmt.Sprintf("%d titles ready to import, %d already in library", res.Created, res.Skipped)
-	if !dryRun {
-		msg = fmt.Sprintf("Successfully imported %d titles (%d skipped)", res.Created, res.Skipped)
-	}
-
 	return &BackupSummaryResult{
 		DryRun:  dryRun,
 		Created: res.Created,
 		Skipped: res.Skipped,
 		Errors:  res.Errors,
 		Total:   totalItems,
-		Message: msg,
+		Format:  format,
+		Message: formatImportMessage(dryRun, res.Created, res.Skipped),
 	}, nil
 }
 
-func (s *BackupService) parseToSimklBackup(data []byte, ext string) (*SimklBackup, error) {
+func (s *BackupService) parseToSimklBackup(data []byte, ext string) (*SimklBackup, string, error) {
 	// 1. Try CSV
-	if ext == ".csv" || (bytes.Contains(data, []byte(",")) && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("["))) {
-		return parseCSVToBackup(data)
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, utf8BOM))
+	if ext == ".csv" || (bytes.Contains(data, []byte(",")) && !bytes.HasPrefix(trimmed, []byte("{")) && !bytes.HasPrefix(trimmed, []byte("["))) {
+		backup, err := parseCSVToBackup(data)
+		if err != nil {
+			return nil, "", err
+		}
+		return backup, backupFormatTrackarrCSV, nil
 	}
 
 	// 2. Try Trackarr JSON format (has "titles" array)
 	var trackarr TrackarrBackup
 	if err := json.Unmarshal(data, &trackarr); err == nil && len(trackarr.Titles) > 0 {
-		return convertTrackarrToSimklBackup(trackarr.Titles), nil
+		return convertTrackarrToSimklBackup(trackarr.Titles), backupFormatTrackarrV2, nil
 	}
 
 	// 3. Try Simkl/Trakt JSON format (has "movies", "shows", or "anime")
 	var simkl SimklBackup
 	if err := json.Unmarshal(data, &simkl); err == nil && (len(simkl.Movies) > 0 || len(simkl.Shows) > 0 || len(simkl.Anime) > 0) {
-		return &simkl, nil
+		return &simkl, backupFormatSimkl, nil
 	}
 
 	// 4. Try raw array of titles JSON
 	var rawTitles []model.Title
 	if err := json.Unmarshal(data, &rawTitles); err == nil && len(rawTitles) > 0 {
-		return convertTrackarrToSimklBackup(rawTitles), nil
+		return convertTrackarrToSimklBackup(rawTitles), backupFormatTrackarrV2, nil
 	}
 
-	return nil, fmt.Errorf("unrecognized file format: expected JSON, CSV, or ZIP archive")
+	return nil, "", fmt.Errorf("unrecognized file format: expected JSON, CSV, or ZIP archive")
 }
 
-func extractFromZipBytes(data []byte) ([]byte, string, error) {
+const (
+	maxBackupEntrySize      = 50 << 20  // 50 MB per archive entry
+	maxBackupArchiveSize    = 100 << 20 // 100 MB aggregate extracted size per archive
+	maxBackupArchiveEntries = 1000      // max inspected entries per archive
+)
+
+var errZipLimitExceeded = errors.New("zip entry exceeds read limit")
+
+type zipExtractResult struct {
+	data            []byte
+	filename        string
+	letterboxdFiles []namedCSVFile
+}
+
+type zipBudget struct {
+	entryLimit   int64
+	archiveLimit int64
+	totalRead    int64
+}
+
+func (b *zipBudget) read(f *zip.File) ([]byte, string, error) {
+	remaining := b.archiveLimit - b.totalRead
+	if remaining < 0 {
+		return nil, "", fmt.Errorf("zip archive exceeds maximum allowed extracted size (%s)", formatByteLimit(b.archiveLimit))
+	}
+	readLimit := b.entryLimit
+	isArchiveCap := false
+	if remaining < readLimit {
+		readLimit = remaining
+		isArchiveCap = true
+	}
+	content, name, err := readZipFileWithLimit(f, readLimit)
+	if err != nil {
+		if errors.Is(err, errZipLimitExceeded) {
+			if isArchiveCap {
+				return nil, "", fmt.Errorf("zip archive exceeds maximum allowed extracted size (%s)", formatByteLimit(b.archiveLimit))
+			}
+			return nil, "", fmt.Errorf("file %s in zip exceeds maximum allowed size (%s)", f.Name, formatByteLimit(b.entryLimit))
+		}
+		return nil, "", err
+	}
+	b.totalRead += int64(len(content))
+	return content, name, nil
+}
+
+func formatByteLimit(n int64) string {
+	if n > 0 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+func isIgnoredZipEntry(f *zip.File) bool {
+	if f.FileInfo().IsDir() {
+		return true
+	}
+	norm := strings.ReplaceAll(f.Name, "\\", "/")
+	if strings.HasSuffix(norm, "/") {
+		return true
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == "__MACOSX" {
+			return true
+		}
+	}
+	base := path.Base(norm)
+	return base == "" || base == "." || base == ".." || base == "/" || strings.HasPrefix(base, ".")
+}
+
+func extractZipWithLimits(data []byte, entryLimit, archiveLimit int64, maxEntries int) (*zipExtractResult, error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, "", fmt.Errorf("open zip reader: %w", err)
+		return nil, fmt.Errorf("open zip reader: %w", err)
+	}
+	if len(reader.File) > maxEntries {
+		return nil, fmt.Errorf("zip archive contains too many entries (%d, max %d)", len(reader.File), maxEntries)
 	}
 
-	// Look for SimklBackup.json first, then any .json, then any .csv
-	var jsonFile *zip.File
-	var csvFile *zip.File
+	budget := &zipBudget{
+		entryLimit:   entryLimit,
+		archiveLimit: archiveLimit,
+	}
+
+	// Scan metadata first so SimklBackup.json always wins without reading other entries.
+	var (
+		simklFile            *zip.File
+		jsonFile             *zip.File
+		csvFile              *zip.File
+		letterboxdCandidates []*zip.File
+	)
 
 	for _, f := range reader.File {
-		name := filepath.Base(f.Name)
-		if strings.HasPrefix(name, ".") || f.FileInfo().IsDir() {
+		if isIgnoredZipEntry(f) {
 			continue
 		}
-		if name == "SimklBackup.json" {
-			return readZipFile(f)
+		base := path.Base(strings.ReplaceAll(f.Name, "\\", "/"))
+		if base == "SimklBackup.json" {
+			simklFile = f
+			break
 		}
-		if strings.HasSuffix(strings.ToLower(name), ".json") && jsonFile == nil {
+		lower := strings.ToLower(base)
+		if strings.HasSuffix(lower, ".json") && jsonFile == nil {
 			jsonFile = f
 		}
-		if strings.HasSuffix(strings.ToLower(name), ".csv") && csvFile == nil {
-			csvFile = f
+		if strings.HasSuffix(lower, ".csv") {
+			if csvFile == nil {
+				csvFile = f
+			}
+			if isLetterboxdZIPFilename(f.Name) {
+				letterboxdCandidates = append(letterboxdCandidates, f)
+			}
 		}
+	}
+
+	if simklFile != nil {
+		content, name, err := budget.read(simklFile)
+		if err != nil {
+			return nil, err
+		}
+		return &zipExtractResult{data: content, filename: name}, nil
+	}
+
+	// Inspect candidate Letterboxd CSVs under the shared archive budget.
+	cached := make(map[*zip.File][]byte, len(letterboxdCandidates))
+	var letterboxdFiles []namedCSVFile
+	for _, f := range letterboxdCandidates {
+		content, _, err := budget.read(f)
+		if err != nil {
+			return nil, err
+		}
+		cached[f] = content
+		if len(bytes.TrimSpace(bytes.TrimPrefix(content, utf8BOM))) == 0 {
+			continue
+		}
+		rows, headers, err := parseCSVRecords(content)
+		if err != nil {
+			continue
+		}
+		if hasLetterboxdHeaders(headers) {
+			letterboxdFiles = append(letterboxdFiles, namedCSVFile{
+				name:    f.Name,
+				rows:    rows,
+				headers: headers,
+			})
+		}
+	}
+	if len(letterboxdFiles) > 0 {
+		return &zipExtractResult{letterboxdFiles: letterboxdFiles}, nil
 	}
 
 	if jsonFile != nil {
-		return readZipFile(jsonFile)
+		content, name, err := budget.read(jsonFile)
+		if err != nil {
+			return nil, err
+		}
+		return &zipExtractResult{data: content, filename: name}, nil
 	}
 	if csvFile != nil {
-		return readZipFile(csvFile)
+		if content, ok := cached[csvFile]; ok {
+			return &zipExtractResult{data: content, filename: csvFile.Name}, nil
+		}
+		content, name, err := budget.read(csvFile)
+		if err != nil {
+			return nil, err
+		}
+		return &zipExtractResult{data: content, filename: name}, nil
 	}
 
-	return nil, "", fmt.Errorf("no valid .json or .csv backup file found inside zip archive")
+	return nil, fmt.Errorf("no valid .json or .csv backup file found inside zip archive")
 }
 
-const maxBackupEntrySize = 50 << 20 // 50 MB
-
-func readZipFile(f *zip.File) ([]byte, string, error) {
+func readZipFileWithLimit(f *zip.File, limit int64) ([]byte, string, error) {
 	rc, err := f.Open()
 	if err != nil {
 		return nil, "", fmt.Errorf("open file %s in zip: %w", f.Name, err)
 	}
 	defer rc.Close()
 
-	content, err := io.ReadAll(io.LimitReader(rc, maxBackupEntrySize+1))
+	if limit < 0 {
+		return nil, "", fmt.Errorf("file %s in zip exceeds maximum allowed size: %w", f.Name, errZipLimitExceeded)
+	}
+	content, err := io.ReadAll(io.LimitReader(rc, limit+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("read file %s in zip: %w", f.Name, err)
 	}
-	if len(content) > maxBackupEntrySize {
-		return nil, "", fmt.Errorf("file %s in zip exceeds maximum allowed size (%d MB)", f.Name, maxBackupEntrySize>>20)
+	if int64(len(content)) > limit {
+		return nil, "", fmt.Errorf("file %s in zip exceeds maximum allowed size (%s): %w", f.Name, formatByteLimit(limit), errZipLimitExceeded)
 	}
 	return content, f.Name, nil
 }
@@ -636,31 +808,20 @@ func convertTrackarrToSimklBackup(titles []model.Title) *SimklBackup {
 }
 
 func parseCSVToBackup(data []byte) (*SimklBackup, error) {
-	r := csv.NewReader(bytes.NewReader(data))
-	r.TrimLeadingSpace = true
-	r.LazyQuotes = true
-
-	rows, err := r.ReadAll()
+	rows, headerMap, err := parseCSVRecords(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse csv: %w", err)
+		return nil, err
 	}
+	return parseCSVRowsToSimklBackup(rows, headerMap)
+}
 
+func parseCSVRowsToSimklBackup(rows [][]string, headerMap map[string]int) (*SimklBackup, error) {
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("csv file is empty or has no data rows")
 	}
 
-	headerMap := make(map[string]int)
-	for i, col := range rows[0] {
-		headerMap[strings.ToLower(strings.TrimSpace(col))] = i
-	}
-
 	getCol := func(row []string, names ...string) string {
-		for _, name := range names {
-			if idx, ok := headerMap[strings.ToLower(name)]; ok && idx < len(row) {
-				return strings.TrimSpace(row[idx])
-			}
-		}
-		return ""
+		return getCSVCol(row, headerMap, names...)
 	}
 
 	backup := &SimklBackup{
@@ -796,7 +957,7 @@ func findExistingBackupTitle(titles *repository.TitleRepository, t *model.Title)
 func (s *BackupService) importTrackarrV2(ctx context.Context, backup *TrackarrBackup, dryRun bool) (*BackupSummaryResult, error) {
 	total := len(backup.Titles)
 	if total == 0 {
-		return &BackupSummaryResult{DryRun: dryRun, Message: "No titles found in uploaded file"}, nil
+		return &BackupSummaryResult{DryRun: dryRun, Format: backupFormatTrackarrV2, Message: "No titles found in uploaded file"}, nil
 	}
 
 	if dryRun {
@@ -814,6 +975,7 @@ func (s *BackupService) importTrackarrV2(ctx context.Context, backup *TrackarrBa
 			Created: created,
 			Skipped: skipped,
 			Total:   total,
+			Format:  backupFormatTrackarrV2,
 			Message: fmt.Sprintf("%d titles ready to import, %d already in library", created, skipped),
 		}, nil
 	}
@@ -958,6 +1120,7 @@ func (s *BackupService) importTrackarrV2(ctx context.Context, backup *TrackarrBa
 		Created: created,
 		Skipped: skipped,
 		Total:   total,
+		Format:  backupFormatTrackarrV2,
 		Message: fmt.Sprintf("Successfully imported %d titles (%d skipped)", created, skipped),
 	}, nil
 }

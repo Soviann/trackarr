@@ -46,6 +46,7 @@ interface BackupSummaryResult {
   skipped: number
   errors: number
   total: number
+  format?: string
   message?: string
 }
 
@@ -99,6 +100,7 @@ export function Admin({ path }: { path?: string }) {
   const [deleteBackupTarget, setDeleteBackupTarget] = useState<AutomatedBackupItem | null>(null)
 
   const formatError = (err: unknown) => (err instanceof Error ? err.message : String(err))
+  const detectedFormat = previewResult?.format?.trim() ?? ''
   const postAutomatedRestore = (filename: string, dryRun: boolean) =>
     apiFetch<BackupSummaryResult>(`/admin/backups/${encodeURIComponent(filename)}/restore`, {
       method: 'POST',
@@ -1021,10 +1023,19 @@ export function Admin({ path }: { path?: string }) {
           <div className={s.previewTitle}>{t('admin.importPreviewTitle')}</div>
           <div className={s.previewDesc}>{t('admin.importPreviewDesc')}</div>
 
-          {(selectedFile || restoreTargetFilename) && (
-            <div className={s.previewFileBadge}>
-              📁 <span>{selectedFile ? selectedFile.name : restoreTargetFilename}</span>
-              {selectedFile ? ` (${formatBytes(selectedFile.size, locale)})` : ''}
+          {(selectedFile || restoreTargetFilename || detectedFormat) && (
+            <div className={s.previewMetaRow}>
+              {(selectedFile || restoreTargetFilename) && (
+                <div className={s.previewFileBadge}>
+                  📁 <span>{selectedFile ? selectedFile.name : restoreTargetFilename}</span>
+                  {selectedFile ? ` (${formatBytes(selectedFile.size, locale)})` : ''}
+                </div>
+              )}
+              {detectedFormat && (
+                <div className={s.previewFormatBadge}>
+                  {t('admin.importDetectedFormat', { format: detectedFormat })}
+                </div>
+              )}
             </div>
           )}
 

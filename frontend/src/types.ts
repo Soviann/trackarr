@@ -987,5 +987,36 @@ export interface AutomatedBackupsResponse {
   backups: AutomatedBackupItem[]
 }
 
+export interface BatchCreateItem {
+  title: string
+  type?: TitleType
+  year?: number
+  url?: string
+  imdb_id?: string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  anilist_id?: number | null
+  is_anime?: boolean
+  status?: TitleStatus
+}
+
+export type BatchCreateResultStatus = 'created' | 'existing' | 'error'
+
+export interface BatchCreateResultItem {
+  index: number
+  title_id?: number
+  title?: string
+  status: BatchCreateResultStatus
+  error?: string
+}
+
+export interface BatchCreateResult {
+  total: number
+  created: number
+  existing: number
+  failed: number
+  items: BatchCreateResultItem[]
+}
+
 
 

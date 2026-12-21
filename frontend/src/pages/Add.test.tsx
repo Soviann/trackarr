@@ -599,4 +599,19 @@ describe('Add Page', () => {
       expect(link?.getAttribute('href')).toBe('/title/777')
     })
   })
+
+  it('opens and closes BatchImportSheet from the header Batch add button', async () => {
+    vi.mocked(getTrendingDiscovery).mockResolvedValueOnce([])
+
+    render(<Add />)
+
+    const batchBtn = screen.getByRole('button', { name: 'Batch add' })
+    expect(screen.queryByRole('dialog', { name: 'Batch add titles' })).toBeNull()
+
+    fireEvent.click(batchBtn)
+    expect(screen.getByRole('dialog', { name: 'Batch add titles' })).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Batch add titles' })).toBeNull()
+  })
 })
