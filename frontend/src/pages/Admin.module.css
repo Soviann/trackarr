@@ -656,6 +656,13 @@
   line-height: 1.4;
 }
 
+.previewMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .previewFileBadge {
   display: inline-flex;
   align-items: center;
@@ -668,6 +675,19 @@
   font-family: var(--font-mono);
   color: var(--accent);
   align-self: flex-start;
+}
+
+.previewFormatBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  background: var(--accent-wash);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--ink);
 }
 
 .previewGrid {

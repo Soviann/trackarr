@@ -1,4 +1,4 @@
-import { render, screen, waitFor, cleanup } from '@testing-library/preact'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/preact'
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { Admin } from './Admin'
 import { apiFetch } from '../api'
@@ -89,6 +89,7 @@ describe('Admin Dashboard Page', () => {
     expect(screen.getByText('Spreadsheet CSV')).not.toBeNull()
     expect(screen.getByText('Trakt.tv Sync')).not.toBeNull()
     expect(screen.getByText('Import Backup Archive')).not.toBeNull()
+    expect(screen.getByText('Restore or import titles from IMDb, Letterboxd, Simkl, Trakt, or Trackarr (.zip, .json, .csv).')).not.toBeNull()
     expect(screen.getByText('Drag & drop backup file or click to browse')).not.toBeNull()
   })
 
@@ -176,5 +177,74 @@ describe('Admin Dashboard Page', () => {
     const anilistCard = badge.closest('button') as HTMLButtonElement
     expect(anilistCard.style.getPropertyValue('--card-color')).toBe('var(--brand-anilist)')
     expect(screen.queryByText('Token expired')).toBeNull()
+  })
+
+  it('displays detected format label in dry-run preview BottomSheet when returned by backend', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/admin/import?dry_run=true') {
+        return {
+          dry_run: true,
+          total: 12,
+          created: 9,
+          skipped: 3,
+          errors: 0,
+          format: 'IMDb CSV',
+        }
+      }
+      return {}
+    })
+
+    const { container } = render(<Admin />)
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    expect(fileInput).not.toBeNull()
+
+    const file = new File(['Const,Title Type,Your Rating,Date Rated\n'], 'ratings.csv', { type: 'text/csv' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Import Preview (Dry-Run)' })).not.toBeNull()
+    })
+
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/admin/import?dry_run=true',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    )
+    expect(screen.getByText('ratings.csv')).not.toBeNull()
+    expect(screen.getByText('Detected format: IMDb CSV')).not.toBeNull()
+    expect(screen.getByText('12')).not.toBeNull()
+    expect(screen.getByText('+9')).not.toBeNull()
+    expect(screen.getByText('3')).not.toBeNull()
+  })
+
+  it.each([
+    ['absent', undefined],
+    ['empty', ''],
+    ['whitespace-only', '   '],
+  ])('omits detected format label in dry-run preview when format is %s', async (_label, format) => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/admin/import?dry_run=true') {
+        return {
+          dry_run: true,
+          total: 4,
+          created: 2,
+          skipped: 2,
+          errors: 0,
+          ...(format !== undefined ? { format } : {}),
+        }
+      }
+      return {}
+    })
+
+    const { container } = render(<Admin />)
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File(['{}'], 'backup.json', { type: 'application/json' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Import Preview (Dry-Run)' })).not.toBeNull()
+    })
+
+    expect(screen.getByText('backup.json')).not.toBeNull()
+    expect(screen.queryByText(/Detected format:/)).toBeNull()
   })
 })
