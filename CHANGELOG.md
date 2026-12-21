@@ -6,6 +6,17 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.42.1] — 2026-12-21
+
+### Corrigé
+- **Finitions i18n et nettoyage dans Trackarr Wrapped (`Wrapped.tsx`, `en.ts`, `fr.ts`)** :
+  - Gestion du singulier pour le compteur d'épisodes distincts (`wrapped.seriesEpisodeSingle` : `1 ep` / `1 épisode`).
+  - Localisation des guillemets des citations du persona IA (`wrapped.quoteFormat` : `"{quote}"` en anglais, `« {quote} »` en français).
+  - Suppression du repli devenu inaccessible dans `SlideRewatch` et de la clé inutilisée `wrapped.noFavorites`.
+
+### Sécurité & Infrastructure
+- **Correction des alertes `npm audit` (`frontend/package.json`, `frontend/package-lock.json`)** : mise à niveau de `node-html-parser` (`^9.0.22`) pour porter `css-what` à `8.1.0` (alerte Dependabot #41) et mise à jour de `semver` vers `6.3.2` (dépendances transitives de build).
+
 ## [v1.42.0] — 2026-12-21
 
 ### Ajouté
