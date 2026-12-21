@@ -16,12 +16,12 @@
 - ***arr Stack Integration**: Live checks with Radarr and Sonarr, colored status borders, and direct queue management.
 - **Prowlarr Releases Feed**: 1-click addition from your indexer releases into Trackarr.
 - **Smart Matching Engine & Duplicate Audit**: Resolves external IDs across TMDB, TVDB, IMDb, and AniList with multi-candidate AI disambiguation and Gemini episode verification, and detects duplicate movies, series, and split anime seasons in **Duplicate & Season Audit** for safe merging.
-- **Contextual Discovery & Recommendations**: Weekly TMDB trending feed (*All*, *Movies*, *Series*, *Anime*) on the Add screen (`/add`) and lazy-loaded similar title recommendations on title detail pages.
+- **Contextual Discovery, Recommendations & Batch Add**: Weekly TMDB trending feed (*All*, *Movies*, *Series*, *Anime*) and batch import of up to 100 titles or media URLs on `/add`, plus lazy-loaded similar title recommendations on title detail pages.
 - **Dedicated Upcoming Airing Page & Multi-View Calendar**: Rapid at-a-glance view of all titles airing soon with next episodes and dates (`/coming-up`), alongside a multi-view interactive calendar (monthly grid, weekly timeline, and chronological lists at `/calendar`) with token-secured RFC 5545 calendar subscription feed.
 - **Sagas & Franchise Hub**: Chronological timeline ordering for movie collections, TV universes, and anime side stories with completion gauges, 1-click missing title additions, and Saga Smart Next-Up continuity across Continue Watching and hero cards.
 - **Configurable Streaming Providers**: Availability badges for active streaming subscriptions (Netflix, Prime Video, Disney+, Apple TV+, Max, etc.).
 - **Universal Undo & Haptics**: 5-second perimeter radial timer countdown allowing instant rollback of progress changes and deletions.
-- **1-Click Backup & Restore**: Full JSON, SQLite snapshot (`VACUUM INTO`), spreadsheet CSV, and Trakt.tv archive exports plus drag-and-drop backup import with dry-run verification.
+- **1-Click Backup & Universal Import**: Full JSON, SQLite snapshot (`VACUUM INTO`), spreadsheet CSV, and Trakt.tv archive exports, plus drag-and-drop import for Trackarr, Simkl, Trakt, IMDb CSV, and Letterboxd CSV/ZIP with a dry-run preview showing the detected format.
 - **Trackarr Wrapped**: Interactive multi-slide annual retrospective with Gemini AI viewing persona, top favorites, release rankings, rewatch champion, and custom fun facts.
 
 ### What Trackarr Intentionally Does NOT Do
