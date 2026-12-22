@@ -56,6 +56,23 @@ export function getName(title: Title, preferredLang?: string): string {
   return title.names[0].name
 }
 
+/**
+ * Returns the best query string for AniList search.
+ * AniList indexes romaji, English, and native titles — rarely French.
+ * Priority: x-romaji → en → original_title → ja → getName(title).
+ */
+export function getAniListSearchName(title: Title): string {
+  const names = title.names ?? []
+  const pick = (lang: string) => names.find((n) => n.language === lang && n.name.trim())?.name.trim()
+  return (
+    pick('x-romaji') ??
+    pick('en') ??
+    (title.original_title?.trim() || undefined) ??
+    pick('ja') ??
+    getName(title)
+  )
+}
+
 /** Flag emoji + short label for a name's language code. Falls back to the uppercased code. */
 export function languageLabel(lang: string): { flag: string; label: string } {
   switch (lang) {

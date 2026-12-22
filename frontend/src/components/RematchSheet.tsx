@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { AniListSearchResult, AniListSpanPreview, Title } from '../types'
 import { apiFetch } from '../api'
-import { getName } from '../utils'
+import { getAniListSearchName, getName } from '../utils'
 import { BottomSheet } from './BottomSheet'
 import { ArrUnlinkDrawer } from './ArrUnlinkDrawer'
 import { ErrorBanner } from './ErrorBanner'
@@ -46,7 +46,7 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
   const [manualTvdb, setManualTvdb] = useState('')
   const [autoFill, setAutoFill] = useState(false)
   const [seasonAniListID, setSeasonAniListID] = useState('')
-  const [anilistQuery, setAnilistQuery] = useState(getName(title))
+  const [anilistQuery, setAnilistQuery] = useState(getAniListSearchName(title))
   const [anilistResults, setAnilistResults] = useState<AniListSearchResult[]>([])
   const [searchingAniList, setSearchingAniList] = useState(false)
   const [hasSearchedAniList, setHasSearchedAniList] = useState(false)
@@ -91,7 +91,7 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
       return
     }
     if (seasonID != null) {
-      const initialQuery = getName(title)
+      const initialQuery = getAniListSearchName(title)
       setAnilistQuery(initialQuery)
       setSeasonAniListID('')
       setShowManualSeason(false)
@@ -513,7 +513,7 @@ export function RematchSheet({ open, onClose, title, seasonID, onDone }: Rematch
             <div className={s.externalSearchRow}>
               <span className={s.externalSearchPrompt}>{t('rematch.orSearchDirectly')}</span>
               <a
-                href={`https://anilist.co/search/anime?search=${encodeURIComponent(anilistQuery.trim() || getName(title))}`}
+                href={`https://anilist.co/search/anime?search=${encodeURIComponent(anilistQuery.trim() || getAniListSearchName(title))}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={s.externalSearchLink}

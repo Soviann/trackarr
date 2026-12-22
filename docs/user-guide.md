@@ -217,7 +217,7 @@ Adding media to Trackarr is fast and versatile:
    - If the request fails, an error banner appears without clearing your pasted text.
    - After submission, the summary displays total, created, existing, and failed counts plus a per-line list. Created and existing rows link directly to their `/title/:id` page, failed rows show inline error messages (raw user URLs are never rendered as links), and **New batch** resets the form.
 4. **Universal Import (IMDb, Letterboxd, Simkl, Trakt & Trackarr)**:
-   - Open **Admin ➔ Backup & Data Management** (`/admin`) to upload `.zip`, `.json`, or `.csv` exports (as well as `.gz`/`.json.gz` Trackarr backups) from IMDb, Letterboxd (single CSV or multi-file ZIP), Simkl, Trakt, or Trackarr.
+   - Open **Admin ➔ Backup & Data Management** (`/admin/backups`) to upload `.zip`, `.json`, or `.csv` exports (as well as `.gz`/`.json.gz` Trackarr backups) from IMDb, Letterboxd (single CSV or multi-file ZIP), Simkl, Trakt, or Trackarr.
    - The dry-run preview sheet shows the detected format label (`IMDb CSV`, `Letterboxd CSV`, `Letterboxd ZIP`, `Trackarr JSON v2`, `Simkl`, or `Trackarr CSV`) and item counts before anything is saved.
    - IMDb rows with valid `tt...` IDs import as confirmed and queue metadata enrichment; IMDb rows without valid IDs and all Letterboxd entries land in **Match Review** as `pending_review` so you can verify the match. Letterboxd reviews fill empty `personal_notes` without overwriting notes you already wrote.
 5. **Direct URL & Identifier Paste**: Paste an IMDb (`https://imdb.com/title/tt...`), TMDB (`https://themoviedb.org/movie/...`), TVDB (`https://thetvdb.com/series/...`), or AniList (`https://anilist.co/anime/...`) link into the search bar to import the exact entry via the validation flow.

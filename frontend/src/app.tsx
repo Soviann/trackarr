@@ -43,6 +43,7 @@ const AdminArr = lazy(() => import('./pages/AdminArr').then((m) => ({ default: m
 const AdminSeasonAudit = lazy(() => import('./pages/AdminSeasonAudit').then((m) => ({ default: m.AdminSeasonAudit })))
 const AdminDiagnostics = lazy(() => import('./pages/AdminDiagnostics').then((m) => ({ default: m.AdminDiagnostics })))
 const AdminShares = lazy(() => import('./pages/AdminShares').then((m) => ({ default: m.AdminShares })))
+const AdminBackups = lazy(() => import('./pages/AdminBackups').then((m) => ({ default: m.AdminBackups })))
 const PublicShare = lazy(() => import('./pages/PublicShare').then((m) => ({ default: m.PublicShare })))
 const Help = lazy(() => import('./pages/Help').then((m) => ({ default: m.Help })))
 const Validate = lazy(() => import('./pages/Validate').then((m) => ({ default: m.Validate })))
@@ -481,6 +482,7 @@ export function App() {
                 <AdminSeasonAudit path={ROUTE_PATHS.adminSeasonAudit} />
                 <AdminDiagnostics path={ROUTE_PATHS.adminDiagnostics} />
                 <AdminShares path={ROUTE_PATHS.adminShares} />
+                <AdminBackups path={ROUTE_PATHS.adminBackups} />
                 <PublicShare path={ROUTE_PATHS.publicShare} />
                 <Help path={ROUTE_PATHS.adminHelp} />
                 <AnilistCallback path={ROUTE_PATHS.anilistCallback} />

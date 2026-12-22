@@ -74,6 +74,43 @@ describe('RematchSheet — season mode (multi-link AniList manager)', () => {
     })
   })
 
+  it('prefers romaji or English title over French when searching AniList on open', async () => {
+    const season = makeSeason(10, [])
+    const title = makeTitle([season])
+    title.names = [
+      { id: 1, title_id: 42, name: "L'Attaque des Titans", language: 'fr', is_primary: true },
+      { id: 2, title_id: 42, name: 'Attack on Titan', language: 'en', is_primary: false },
+      { id: 3, title_id: 42, name: 'Shingeki no Kyojin', language: 'x-romaji', is_primary: false },
+    ] as unknown as Title['names']
+
+    const { getByRole } = render(
+      <RematchSheet open={true} onClose={vi.fn()} title={title} seasonID={10} onDone={vi.fn()} />,
+    )
+
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith('/anilist/search?query=Shingeki%20no%20Kyojin')
+    })
+    const link = getByRole('link', { name: /anilist\.co/i })
+    expect(link.getAttribute('href')).toBe('https://anilist.co/search/anime?search=Shingeki%20no%20Kyojin')
+  })
+
+  it('falls back to English then French when romaji title is absent', async () => {
+    const season = makeSeason(10, [])
+    const title = makeTitle([season])
+    title.names = [
+      { id: 1, title_id: 42, name: 'Frieren', language: 'fr', is_primary: true },
+      { id: 2, title_id: 42, name: "Frieren: Beyond Journey's End", language: 'en', is_primary: false },
+    ] as unknown as Title['names']
+
+    render(
+      <RematchSheet open={true} onClose={vi.fn()} title={title} seasonID={10} onDone={vi.fn()} />,
+    )
+
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith("/anilist/search?query=Frieren%3A%20Beyond%20Journey's%20End")
+    })
+  })
+
   it('renders search results and links anime on click', async () => {
     mockApiFetch.mockImplementation(async (url: string) => {
       if (url.startsWith('/anilist/search')) {

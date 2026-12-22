@@ -412,6 +412,71 @@ func TestBackupService_WriteAutomatedBackupsAndVacuum(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "old backup should be rotated out")
 }
 
+func TestBackupService_PruneAutomatedBackups(t *testing.T) {
+	deps := setupBackupService(t)
+
+	t.Run("nonexistent directory returns zero without error", func(t *testing.T) {
+		removed, err := deps.svc.PruneAutomatedBackups(filepath.Join(t.TempDir(), "missing"), 7)
+		assert.NoError(t, err)
+		assert.Equal(t, 0, removed)
+	})
+
+	t.Run("zero or negative retention does nothing", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		oldFile := filepath.Join(tmpDir, "trackarr-2020-01-01.db.gz")
+		require.NoError(t, os.WriteFile(oldFile, []byte("old"), 0o644))
+
+		removed, err := deps.svc.PruneAutomatedBackups(tmpDir, 0)
+		assert.NoError(t, err)
+		assert.Equal(t, 0, removed)
+		_, statErr := os.Stat(oldFile)
+		assert.NoError(t, statErr)
+	})
+
+	t.Run("prunes by filename date and modtime while keeping recent and unrelated files", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		now := time.Now().UTC()
+
+		// Old by filename date even with fresh ModTime
+		oldByName := filepath.Join(tmpDir, fmt.Sprintf("trackarr-%s.json.gz", now.AddDate(0, 0, -8).Format("2006-01-02")))
+		require.NoError(t, os.WriteFile(oldByName, []byte("old-name"), 0o644))
+
+		// Old by ModTime even with today's filename date
+		oldByMtime := filepath.Join(tmpDir, fmt.Sprintf("trackarr-%s.db.gz", now.Format("2006-01-02")))
+		require.NoError(t, os.WriteFile(oldByMtime, []byte("old-mtime"), 0o644))
+		oldTime := now.Add(-8 * 24 * time.Hour)
+		require.NoError(t, os.Chtimes(oldByMtime, oldTime, oldTime))
+
+		// Boundary: exactly 7 days old filename with recent mtime -> kept
+		boundaryFile := filepath.Join(tmpDir, fmt.Sprintf("trackarr-%s.json.gz", now.AddDate(0, 0, -7).Format("2006-01-02")))
+		require.NoError(t, os.WriteFile(boundaryFile, []byte("boundary"), 0o644))
+
+		// Unrelated file with old mtime -> ignored
+		unrelatedFile := filepath.Join(tmpDir, "notes.txt")
+		require.NoError(t, os.WriteFile(unrelatedFile, []byte("keep"), 0o644))
+		require.NoError(t, os.Chtimes(unrelatedFile, oldTime, oldTime))
+
+		// Subdirectory matching pattern -> ignored
+		subDir := filepath.Join(tmpDir, "trackarr-2020-01-01.db.gz")
+		require.NoError(t, os.Mkdir(subDir, 0o755))
+
+		removed, err := deps.svc.PruneAutomatedBackups(tmpDir, 7)
+		require.NoError(t, err)
+		assert.Equal(t, 2, removed)
+
+		_, err = os.Stat(oldByName)
+		assert.True(t, os.IsNotExist(err), "expired filename date should be deleted")
+		_, err = os.Stat(oldByMtime)
+		assert.True(t, os.IsNotExist(err), "expired modtime should be deleted")
+		_, err = os.Stat(boundaryFile)
+		assert.NoError(t, err, "exact 7-day boundary file should be kept")
+		_, err = os.Stat(unrelatedFile)
+		assert.NoError(t, err, "unrelated file should be ignored")
+		_, err = os.Stat(subDir)
+		assert.NoError(t, err, "directory should be ignored")
+	})
+}
+
 func TestBackupService_V2ImportPopulatesTitleCredits(t *testing.T) {
 	src := setupBackupService(t)
 	ctx := context.Background()

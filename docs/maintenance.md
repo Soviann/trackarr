@@ -35,7 +35,7 @@ Trackarr uses GitHub Dependabot to keep Go modules, npm packages, Docker bases, 
 ## 3. Database Backup & Safe Restore
 
 ### 1-Click Web UI Export & Import (Recommended):
-From the **Admin Dashboard** (`/admin` → *Backup & Data Management*):
+From **Admin ➔ Backup & Data Management** (`/admin/backups`):
 - **Direct 1-Click Exports**:
   - `Full JSON` (`/api/admin/export/json`): Complete library archive with titles, seasons, episodes, ratings, and watch dates.
   - `SQLite Snapshot` (`/api/admin/export/sqlite`): Compacted point-in-time SQLite database snapshot generated via `VACUUM INTO`.

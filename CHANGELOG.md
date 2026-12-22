@@ -6,6 +6,17 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.44.0] — 2026-12-22
+
+### Ajouté
+- **Page dédiée *Sauvegarde & Gestion des Données* (`/admin/backups`)** : déplacement de la section d'exports 1-clic, de la zone d'import avec prévisualisation *dry-run* et du coffre de sauvegardes automatiques quotidiennes hors du tableau de bord `/admin` vers `AdminBackups.tsx` (avec `AdminHeader`). `/admin` conserve une carte de navigation dédiée dans *Sécurité & Maintenance* affichant le nombre d'archives disponibles.
+
+### Modifié
+- **Rotation glissante sur 7 jours des sauvegardes automatiques (`BackupService.PruneAutomatedBackups`)** : extraction de la purge dans une méthode dédiée exécutée en `defer` dans `WriteAutomatedBackups` (même en cas d'échec de snapshot), avec suppression des archives `trackarr-YYYY-MM-DD.(db|json).gz` dépassant 7 jours par date du nom de fichier **ou** par date de modification (`ModTime`), journalisation des suppressions et libellé mis à jour dans l'interface (`en.ts`, `fr.ts`).
+
+### Corrigé
+- **Recherche de saison AniList dans `RematchSheet` (`getAniListSearchName`)** : la recherche automatique et le lien externe `anilist.co` privilégient désormais le titre `x-romaji`, puis `en`, `original_title` et `ja` avant de se rabattre sur le nom affiché (`getName(title)`), évitant les recherches infructueuses sur le nom français.
+
 ## [v1.43.0] — 2026-12-21
 
 ### Ajouté

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -124,9 +125,19 @@ func (s *BackupService) ExportSQLiteToFile(ctx context.Context, destPath string)
 
 // WriteAutomatedBackups writes daily gzipped SQLite (.db.gz) and JSON v2 (.json.gz) backups
 // into backupDir and removes rotated archives older than retentionDays.
+// Pruning runs even if creating a new snapshot fails so old archives do not pile up.
 func (s *BackupService) WriteAutomatedBackups(ctx context.Context, backupDir string, retentionDays int) error {
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return fmt.Errorf("create backup dir: %w", err)
+	}
+	if retentionDays > 0 {
+		defer func() {
+			if pruned, pruneErr := s.PruneAutomatedBackups(backupDir, retentionDays); pruneErr != nil {
+				log.Printf("backup: prune automated backups failed: %v", pruneErr)
+			} else if pruned > 0 {
+				log.Printf("backup: pruned %d expired automated backup archive(s) (retention=%dd)", pruned, retentionDays)
+			}
+		}()
 	}
 	dateStamp := time.Now().Format("2006-01-02")
 
@@ -151,27 +162,55 @@ func (s *BackupService) WriteAutomatedBackups(ctx context.Context, backupDir str
 		return fmt.Errorf("compress json backup: %w", err)
 	}
 
-	// 3. Rotation
-	if retentionDays > 0 {
-		cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-		entries, err := os.ReadDir(backupDir)
-		if err == nil {
-			for _, entry := range entries {
-				if entry.IsDir() {
-					continue
-				}
-				name := entry.Name()
-				if ValidateBackupFilename(name) != nil {
-					continue
-				}
-				info, infoErr := entry.Info()
-				if infoErr == nil && info.ModTime().Before(cutoff) {
-					_ = os.Remove(filepath.Join(backupDir, name))
-				}
+	return nil
+}
+
+// PruneAutomatedBackups deletes validated automated backup archives from backupDir
+// whose modification time or filename date stamp is older than retentionDays.
+func (s *BackupService) PruneAutomatedBackups(backupDir string, retentionDays int) (int, error) {
+	if retentionDays <= 0 {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read backup dir for prune: %w", err)
+	}
+
+	now := time.Now()
+	cutoffTime := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	todayUTC := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	cutoffDate := todayUTC.AddDate(0, 0, -retentionDays)
+
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if ValidateBackupFilename(name) != nil {
+			continue
+		}
+		expired := false
+		if fileDate, ok := parseAutomatedBackupDate(name); ok && fileDate.Before(cutoffDate) {
+			expired = true
+		}
+		if !expired {
+			if info, infoErr := entry.Info(); infoErr == nil && info.ModTime().Before(cutoffTime) {
+				expired = true
+			}
+		}
+		if expired {
+			if err := os.Remove(filepath.Join(backupDir, name)); err == nil {
+				removed++
+			} else if !os.IsNotExist(err) {
+				log.Printf("backup: failed to remove expired backup %s: %v", name, err)
 			}
 		}
 	}
-	return nil
+	return removed, nil
 }
 
 func writeGzipFile(destPath string, writeFn func(*gzip.Writer) error) error {
@@ -1134,7 +1173,19 @@ type BackupArchiveInfo struct {
 	ValidHeader bool      `json:"valid_header"`
 }
 
-var automatedBackupFilenameRe = regexp.MustCompile(`^trackarr-\d{4}-\d{2}-\d{2}\.(db|json)\.gz$`)
+var automatedBackupFilenameRe = regexp.MustCompile(`^trackarr-(\d{4}-\d{2}-\d{2})\.(db|json)\.gz$`)
+
+func parseAutomatedBackupDate(filename string) (time.Time, bool) {
+	m := automatedBackupFilenameRe.FindStringSubmatch(filename)
+	if len(m) < 2 {
+		return time.Time{}, false
+	}
+	t, err := time.Parse("2006-01-02", m[1])
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
+}
 
 // ValidateBackupFilename checks that filename matches the automated backup naming
 // convention and contains no path separators or traversal segments.
