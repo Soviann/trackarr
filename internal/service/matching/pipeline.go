@@ -235,7 +235,8 @@ func (p *Pipeline) ResolveURL(ctx context.Context, rawURL string) (*MatchResult,
 	)
 
 	// Resolve TVDB slugs to numeric IDs
-	if parsed.TVDBSeriesSlug != "" {
+	switch {
+	case parsed.TVDBSeriesSlug != "":
 		if p.tvdb == nil {
 			return nil, fmt.Errorf("TVDB URL not resolvable: TVDB client not configured")
 		}
@@ -251,7 +252,7 @@ func (p *Pipeline) ResolveURL(ctx context.Context, rawURL string) (*MatchResult,
 		if err != nil {
 			return nil, err
 		}
-	} else if parsed.TVDBMovieSlug != "" {
+	case parsed.TVDBMovieSlug != "":
 		if p.tvdb == nil {
 			return nil, fmt.Errorf("TVDB URL not resolvable: TVDB client not configured")
 		}
@@ -267,7 +268,7 @@ func (p *Pipeline) ResolveURL(ctx context.Context, rawURL string) (*MatchResult,
 		if err != nil {
 			return nil, err
 		}
-	} else {
+	default:
 		input := MatchInput{
 			IMDBID:    parsed.IMDB,
 			AniListID: parsed.AniList,
