@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.45.0] — 2026-12-25
+
 ### Ajouté
 - **Tri des résultats de recherche avec Pertinence par défaut (`Search.tsx`, `FilterBasicsTab.tsx`, `title_search.go`)** : le sélecteur de tri est désormais accessible sur `/search` avec **Pertinence** activé par défaut (sens unique du plus au moins pertinent), ainsi que tous les tris de la bibliothèque (*Dernière mise à jour*, *Titre*, *Date de sortie*, *Note*, *Date d’ajout*, *Dernier visionnage*) dans les deux sens croissant/décroissant (valeurs nulles placées en fin de liste).
 - **Notification dédiée « Série annulée » (`notif_series_cancelled`, `series_cancelled`)** : les alertes de changement de statut TMDB distinguent désormais les séries terminées (`ended` → `« Série terminée »`) des séries annulées (`cancelled` → `« Série annulée »`), avec deux interrupteurs indépendants dans **Admin → Notifications** et les traductions FR/EN correspondantes (`FormatSeriesCancelled`).
