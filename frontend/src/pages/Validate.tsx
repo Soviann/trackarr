@@ -435,7 +435,7 @@ export function Validate({ path }: { path?: string }) {
                 iconSize="18px"
               />
               <div className={s.previewInfo}>
-                <div className={s.previewName}>{resolved.names.find(n => n.is_primary)?.name || resolved.names[0]?.name}</div>
+                <div className={s.previewName}>{resolved.names?.find(n => n.is_primary)?.name || resolved.names?.[0]?.name || ''}</div>
                 <div className={s.previewMeta}>
                   {resolved.type === 'movie' ? t('common.movie') : t('common.series')} · {resolved.release_date?.slice(0, 4) || t('validate.unknownYear')}
                 </div>

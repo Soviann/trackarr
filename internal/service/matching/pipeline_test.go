@@ -732,3 +732,106 @@ func TestPipeline_MultiCandidateDisambiguation(t *testing.T) {
 	assert.Equal(t, int64(200), result.TMDBID)
 	assert.Equal(t, model.MatchStatusConfirmed, result.MatchStatus)
 }
+
+func TestPipeline_ResolveURL_TVDBSlug(t *testing.T) {
+	tvdbMux := http.NewServeMux()
+	tvdbMux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"token": "tok"}})
+	})
+	tvdbMux.HandleFunc("/series/slug/saint-seiya-soul-of-gold", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(tvdbSeriesResponse{
+			Data: &tvdbSeriesDetail{
+				ID:   292587,
+				Name: "Saint Seiya: Soul of Gold",
+			},
+		})
+	})
+	tvdbMux.HandleFunc("/series/292587/extended", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(tvdbSeriesResponse{
+			Data: &tvdbSeriesDetail{
+				ID:   292587,
+				Name: "Saint Seiya: Soul of Gold",
+			},
+		})
+	})
+	tvdbMux.HandleFunc("/movies/slug/unknown-movie", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(tvdbMovieResponse{
+			Data: &tvdbMovieDetail{
+				ID:   999999,
+				Name: "Unknown Movie",
+			},
+		})
+	})
+	tvdbServer := httptest.NewServer(tvdbMux)
+	t.Cleanup(tvdbServer.Close)
+
+	tvdbClient := NewTVDBClient("test-key")
+	tvdbClient.baseURL = tvdbServer.URL
+
+	t.Run("unmatched TVDB series returns error instead of empty result", func(t *testing.T) {
+		pipeline := NewPipeline(nil, nil, nil, nil, t.TempDir())
+		pipeline.SetTVDB(tvdbClient)
+
+		result, err := pipeline.ResolveURL(context.Background(), "https://www.thetvdb.com/series/saint-seiya-soul-of-gold")
+		assert.Nil(t, result)
+		require.Error(t, err)
+	})
+
+	t.Run("unmatched TVDB movie returns error instead of empty result", func(t *testing.T) {
+		pipeline := NewPipeline(nil, nil, nil, nil, t.TempDir())
+		pipeline.SetTVDB(tvdbClient)
+
+		result, err := pipeline.ResolveURL(context.Background(), "https://www.thetvdb.com/movies/unknown-movie")
+		assert.Nil(t, result)
+		require.Error(t, err)
+	})
+
+	t.Run("TVDB series falls back to TMDB search using slug name", func(t *testing.T) {
+		tmdbMux := http.NewServeMux()
+		tmdbMux.HandleFunc("/search/tv", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Saint Seiya: Soul of Gold", r.URL.Query().Get("query"))
+			_ = json.NewEncoder(w).Encode(tmdbSearchResponse{
+				Results: []TMDBSearchResult{
+					{ID: 62267, Name: "Saint Seiya: Soul of Gold", FirstAirDate: "2015-04-11"},
+				},
+			})
+		})
+		tmdbMux.HandleFunc("/tv/62267", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(TMDBTVDetails{
+				ID:           62267,
+				Name:         "Saint Seiya: Soul of Gold",
+				FirstAirDate: "2015-04-11",
+				ExternalIDs: &struct {
+					IMDBID string `json:"imdb_id"`
+					TVDBID int64  `json:"tvdb_id"`
+				}{IMDBID: "tt4590498", TVDBID: 292587},
+			})
+		})
+		tmdbMux.HandleFunc("/tv/62267/translations", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(tmdbTranslationsResponse{
+				Translations: []TMDBTranslation{
+					{ISO639: "en", Data: struct {
+						Title string `json:"title"`
+						Name  string `json:"name"`
+					}{Name: "Saint Seiya: Soul of Gold"}},
+				},
+			})
+		})
+		tmdbServer := httptest.NewServer(tmdbMux)
+		t.Cleanup(tmdbServer.Close)
+
+		tmdbClient := NewTMDBClient("test-key")
+		tmdbClient.baseURL = tmdbServer.URL
+
+		pipeline := NewPipeline(tmdbClient, nil, nil, nil, t.TempDir())
+		pipeline.SetTVDB(tvdbClient)
+
+		result, err := pipeline.ResolveURL(context.Background(), "https://www.thetvdb.com/series/saint-seiya-soul-of-gold")
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		assert.Equal(t, int64(292587), result.TVDBID)
+		assert.Equal(t, int64(62267), result.TMDBID)
+		assert.Equal(t, model.TitleTypeSeries, result.TitleType)
+		assert.NotEmpty(t, result.Names)
+	})
+}

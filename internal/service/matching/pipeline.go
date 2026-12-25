@@ -229,6 +229,11 @@ func (p *Pipeline) ResolveURL(ctx context.Context, rawURL string) (*MatchResult,
 		return nil, fmt.Errorf("could not parse URL: %s", rawURL)
 	}
 
+	var (
+		result *MatchResult
+		err    error
+	)
+
 	// Resolve TVDB slugs to numeric IDs
 	if parsed.TVDBSeriesSlug != "" {
 		if p.tvdb == nil {
@@ -238,13 +243,15 @@ func (p *Pipeline) ResolveURL(ctx context.Context, rawURL string) (*MatchResult,
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve TVDB series slug %q: %w", parsed.TVDBSeriesSlug, err)
 		}
-		return p.Run(ctx, MatchInput{
+		result, err = p.Run(ctx, MatchInput{
 			TVDBID: details.ID,
 			Type:   model.TitleTypeSeries,
+			Title:  details.Name,
 		})
-	}
-
-	if parsed.TVDBMovieSlug != "" {
+		if err != nil {
+			return nil, err
+		}
+	} else if parsed.TVDBMovieSlug != "" {
 		if p.tvdb == nil {
 			return nil, fmt.Errorf("TVDB URL not resolvable: TVDB client not configured")
 		}
@@ -252,35 +259,41 @@ func (p *Pipeline) ResolveURL(ctx context.Context, rawURL string) (*MatchResult,
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve TVDB movie slug %q: %w", parsed.TVDBMovieSlug, err)
 		}
-		return p.Run(ctx, MatchInput{
+		result, err = p.Run(ctx, MatchInput{
 			TVDBID: details.ID,
 			Type:   model.TitleTypeMovie,
+			Title:  details.Name,
 		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		input := MatchInput{
+			IMDBID:    parsed.IMDB,
+			AniListID: parsed.AniList,
+		}
+
+		if parsed.TMDBMovie != 0 {
+			input.TMDBID = parsed.TMDBMovie
+			input.Type = model.TitleTypeMovie
+		} else if parsed.TMDBTV != 0 {
+			input.TMDBID = parsed.TMDBTV
+			input.Type = model.TitleTypeSeries
+		}
+
+		result, err = p.Run(ctx, input)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	input := MatchInput{
-		IMDBID:    parsed.IMDB,
-		AniListID: parsed.AniList,
-	}
-
-	if parsed.TMDBMovie != 0 {
-		input.TMDBID = parsed.TMDBMovie
-		input.Type = model.TitleTypeMovie
-	} else if parsed.TMDBTV != 0 {
-		input.TMDBID = parsed.TMDBTV
-		input.Type = model.TitleTypeSeries
-	}
-
-	result, err := p.Run(ctx, input)
-	if err != nil {
-		return nil, err
-	}
 	// plex_ids matches as soon as any external ID is supplied; for the
 	// resolve-by-URL flow that means an IMDb-only URL TMDB has never seen
 	// (recent or niche releases) yields a "confirmed" result with no type
-	// and no names. The frontend's "Could not identify" fallback is the
-	// right UX, so signal unidentified instead of returning that empty card.
-	if !resultHasIdentity(result) {
+	// and no names, and an unmatched TVDB slug yields MatchSourceNone with
+	// no names. The frontend's "Could not identify" fallback is the right
+	// UX, so signal unidentified instead of returning an empty/unmatched card.
+	if result == nil || result.MatchSource == MatchSourceNone || !resultHasIdentity(result) {
 		return nil, fmt.Errorf("could not identify title from URL: %s", rawURL)
 	}
 	return result, nil

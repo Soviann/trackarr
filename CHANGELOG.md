@@ -6,6 +6,11 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.44.1] — 2026-12-25
+
+### Corrigé
+- **Plantage lors de la résolution d'une URL TVDB sur `/admin/validate` (`Pipeline.ResolveURL`, `Validate.tsx`)** : les URL `thetvdb.com/series/<slug>` et `thetvdb.com/movies/<slug>` transmettent désormais le nom renvoyé par TVDB à la recherche TMDB/AniList lorsqu'aucune correspondance n'est présente dans la table de références croisées, et passent par le contrôle d'identité (`MatchSourceNone` / `resultHasIdentity`) au lieu de renvoyer un résultat vide (`names: null`). La vue `Validate` protège également l'accès à `resolved.names` pour éviter toute erreur `TypeError` au rendu.
+
 ## [v1.44.0] — 2026-12-22
 
 ### Ajouté
