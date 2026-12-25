@@ -97,6 +97,12 @@ export const typeFilters: { id: TypeFilter; labelKey: TranslationKey }[] = [
   { id: 'series', labelKey: 'common.series' },
 ]
 
+export const relevanceSortOption: { field: SortField; labelKey: TranslationKey; defaultOrder: SortOrder } = {
+  field: 'relevance',
+  labelKey: 'search.sortRelevance',
+  defaultOrder: 'desc',
+}
+
 export const sortOptions: { field: SortField; labelKey: TranslationKey; defaultOrder: SortOrder }[] = [
   { field: 'updated_at', labelKey: 'search.sortUpdatedAt', defaultOrder: 'desc' },
   { field: 'original_title', labelKey: 'search.sortOriginalTitle', defaultOrder: 'asc' },

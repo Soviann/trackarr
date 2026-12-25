@@ -240,6 +240,7 @@ export const en = {
     clearText: 'Clear search text',
     sortBy: 'Sort by',
     sortPrefix: 'Sort: {label}',
+    sortRelevance: 'Relevance',
     sortUpdatedAt: 'Last updated',
     sortOriginalTitle: 'Title',
     sortReleaseDate: 'Release date',

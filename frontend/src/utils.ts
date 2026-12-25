@@ -231,6 +231,7 @@ export function formatSortCaption(title: Title, sortField: SortField, locale: Lo
     case 'my_rating':
       return title.my_rating != null ? `★ ${title.my_rating}/10` : null
     case 'original_title':
+    case 'relevance':
       return null
   }
 }

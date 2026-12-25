@@ -7,7 +7,7 @@ const PAGE_SIZE = 48
 
 const SORT_STORAGE_KEY = 'title-sort'
 
-export type SortField = 'updated_at' | 'original_title' | 'release_date' | 'my_rating' | 'created_at' | 'last_watched_at'
+export type SortField = 'relevance' | 'updated_at' | 'original_title' | 'release_date' | 'my_rating' | 'created_at' | 'last_watched_at'
 export type SortOrder = 'asc' | 'desc'
 
 export interface SortState {
@@ -16,6 +16,7 @@ export interface SortState {
 }
 
 const DEFAULT_SORT: SortState = { field: 'release_date', order: 'desc' }
+export const DEFAULT_SEARCH_SORT: SortState = { field: 'relevance', order: 'desc' }
 
 const SORT_FIELDS: SortField[] = ['updated_at', 'original_title', 'release_date', 'my_rating', 'created_at', 'last_watched_at']
 
@@ -229,9 +230,11 @@ export interface SearchState {
   loadingMore: boolean
   error: string | null
   searchOnTMDB: boolean
+  sort: SortState
   _searchGen: number
   setQuery: (q: string) => void
   setSearchOnTMDB: (v: boolean) => void
+  setSort: (sort: SortState) => void
   setDiscoveryResults: (items: DiscoveryItem[] | ((prev: DiscoveryItem[]) => DiscoveryItem[])) => void
   setLoadingDiscovery: (loading: boolean) => void
   search: (filter?: TitleState['filter'], options?: SearchOptions) => Promise<void>
@@ -252,10 +255,12 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   loadingMore: false,
   error: null,
   searchOnTMDB: false,
+  sort: DEFAULT_SEARCH_SORT,
   _searchGen: 0,
 
   setQuery: (query) => set({ query }),
   setSearchOnTMDB: (searchOnTMDB) => set({ searchOnTMDB }),
+  setSort: (sort) => set({ sort }),
   setDiscoveryResults: (updater) =>
     set((state) => ({
       discoveryResults: typeof updater === 'function' ? updater(state.discoveryResults) : updater,
@@ -263,7 +268,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   setLoadingDiscovery: (loadingDiscovery) => set({ loadingDiscovery }),
 
   search: async (filter = {}, options = {}) => {
-    const { query, results } = get()
+    const { query, results, sort } = get()
     const trimmed = query.trim()
     const hasFilters = hasActiveFilters(filter)
     const shouldFetchPeople = Boolean(trimmed) && options.includePeople !== false
@@ -298,6 +303,12 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     }
     if (filter.status) params.set('status', filter.status)
     appendFilterParams(params, filter)
+    if (sort.field === 'relevance') {
+      params.set('sort', 'relevance')
+    } else {
+      params.set('sort', sort.field)
+      params.set('order', sort.order)
+    }
 
     const limit = isFirstLoad ? PAGE_SIZE : Math.max(results.length, PAGE_SIZE)
     params.set('limit', String(limit))
@@ -344,7 +355,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
 
   loadMore: async (filter = {}) => {
-    const { query, results, hasMore, loadingMore, _searchGen } = get()
+    const { query, results, hasMore, loadingMore, sort, _searchGen } = get()
     const trimmed = query.trim()
     const hasFilters = hasActiveFilters(filter)
     if ((!trimmed && !hasFilters) || !hasMore || loadingMore) return
@@ -359,6 +370,12 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       }
       if (filter.status) params.set('status', filter.status)
       appendFilterParams(params, filter)
+      if (sort.field === 'relevance') {
+        params.set('sort', 'relevance')
+      } else {
+        params.set('sort', sort.field)
+        params.set('order', sort.order)
+      }
 
       params.set('limit', String(PAGE_SIZE))
       params.set('offset', String(offset))
@@ -401,6 +418,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       hasMore: false,
       error: null,
       searchOnTMDB: false,
+      sort: DEFAULT_SEARCH_SORT,
       _searchGen: state._searchGen + 1,
     }))
   },

@@ -163,7 +163,13 @@ export function FilterDrawer(props: FilterDrawerProps) {
 
   const activeChips: ActiveChip[] = []
   const activeSort = sortOptions.find((o) => o.field === sort.field)
-  if (!isSearchActive && activeSort && (sort.field !== 'release_date' || sort.order !== 'desc')) {
+  if (isSearchActive && activeSort && sort.field !== 'relevance') {
+    activeChips.push({
+      id: 'sort',
+      label: `${t(activeSort.labelKey)} ${sort.order === 'asc' ? '↑' : '↓'}`,
+      onDismiss: () => onSortChange?.({ field: 'relevance', order: 'desc' }),
+    })
+  } else if (!isSearchActive && activeSort && (sort.field !== 'release_date' || sort.order !== 'desc')) {
     activeChips.push({
       id: 'sort',
       label: `${t(activeSort.labelKey)} ${sort.order === 'asc' ? '↑' : '↓'}`,
@@ -260,7 +266,7 @@ export function FilterDrawer(props: FilterDrawerProps) {
     filter.type !== null ||
     filter.isAnime ||
     (showSeriesStatus && filter.seriesStatus !== null) ||
-    (!isSearchActive && (sort.field !== 'updated_at' || sort.order !== 'desc'))
+    (isSearchActive ? sort.field !== 'relevance' : (sort.field !== 'updated_at' || sort.order !== 'desc'))
   )
   const hasGenresActive = filter.selectedGenres.length > 0 || filter.selectedCountries.length > 0
   const hasDatesActive = Boolean(

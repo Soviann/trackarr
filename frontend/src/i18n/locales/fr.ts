@@ -242,6 +242,7 @@ export const fr: TranslationSchema = {
     clearText: 'Effacer le texte saisi',
     sortBy: 'Trier par',
     sortPrefix: 'Tri : {label}',
+    sortRelevance: 'Pertinence',
     sortUpdatedAt: 'Dernière mise à jour',
     sortOriginalTitle: 'Titre',
     sortReleaseDate: 'Date de sortie',

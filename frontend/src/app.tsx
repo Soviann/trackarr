@@ -298,6 +298,7 @@ export function App() {
       _fetchGen: useTitleStore.getState()._fetchGen + 1,
     })
     setSort({ field: 'updated_at', order: 'desc' })
+    useSearchStore.getState().setSort({ field: 'relevance', order: 'desc' })
     useTitleStore.getState().fetchTitles()
   }, [setSort])
 
@@ -305,6 +306,8 @@ export function App() {
   const pathname = currentPath.split('?')[0]
   const isSearch = pathname === '/search'
   const showDrawer = pathname === '/' || isSearch
+  const searchSort = useSearchStore((s) => s.sort)
+  const setSearchSort = useSearchStore((s) => s.setSort)
   const mergeSourceId = isSearch
     ? new URLSearchParams(currentPath.split('?')[1] ?? '').get('mergeSourceId')
     : null
@@ -320,6 +323,9 @@ export function App() {
   if (filter.my_rating_min) activeFilterCount++
   if (filter.tmdb_rating_min) activeFilterCount++
   if (!isSearch && (sort.field !== 'updated_at' || sort.order !== 'desc') && sort.field !== 'release_date') {
+    activeFilterCount++
+  }
+  if (isSearch && searchSort.field !== 'relevance') {
     activeFilterCount++
   }
 
@@ -359,8 +365,8 @@ export function App() {
     <FilterDrawer
       filter={drawerFilter}
       actions={drawerActions}
-      sort={sort}
-      onSortChange={setSort}
+      sort={isSearch ? searchSort : sort}
+      onSortChange={isSearch ? setSearchSort : setSort}
       isSearchActive={isSearch}
       open={filterDrawerOpen}
       onOpenChange={setFilterDrawerOpen}

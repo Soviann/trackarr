@@ -257,5 +257,40 @@ describe('FilterDrawer', () => {
     const drawerEl = container.querySelector('.drawer')
     expect(drawerEl?.className).toContain('drawerCollapsed')
   })
+
+  it('shows Relevance sort with disabled direction toggle when search is active', () => {
+    const onSortChange = vi.fn()
+    const { getByLabelText, getByText } = renderFilterDrawer({
+      defaultOpen: true,
+      isSearchActive: true,
+      sort: { field: 'relevance', order: 'desc' },
+      onSortChange,
+    })
+
+    const sortSelect = getByLabelText('Sort by') as HTMLSelectElement
+    expect(sortSelect.value).toBe('relevance')
+    expect(getByText('Sort: Relevance')).toBeDefined()
+
+    const dirBtn = getByLabelText('Descending') as HTMLButtonElement
+    expect(dirBtn.disabled).toBe(true)
+
+    fireEvent.change(sortSelect, { target: { value: 'my_rating' } })
+    expect(onSortChange).toHaveBeenCalledWith({ field: 'my_rating', order: 'desc' })
+  })
+
+  it('enables direction toggle for non-relevance search sort', () => {
+    const onSortChange = vi.fn()
+    const { getByLabelText } = renderFilterDrawer({
+      defaultOpen: true,
+      isSearchActive: true,
+      sort: { field: 'release_date', order: 'asc' },
+      onSortChange,
+    })
+
+    const dirBtn = getByLabelText('Ascending') as HTMLButtonElement
+    expect(dirBtn.disabled).toBe(false)
+    fireEvent.click(dirBtn)
+    expect(onSortChange).toHaveBeenCalledWith({ field: 'release_date', order: 'desc' })
+  })
 })
 

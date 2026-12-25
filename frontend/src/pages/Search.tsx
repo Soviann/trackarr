@@ -90,6 +90,7 @@ export function Search({
   const loadMore = useSearchStore(s => s.loadMore)
   const searchOnTMDB = useSearchStore(s => s.searchOnTMDB)
   const setSearchOnTMDB = useSearchStore(s => s.setSearchOnTMDB)
+  const sort = useSearchStore(s => s.sort)
   const discoveryResults = useSearchStore(s => s.discoveryResults) ?? []
   const setDiscoveryResults = useSearchStore(s => s.setDiscoveryResults) ?? (() => {})
   const loadingDiscovery = useSearchStore(s => s.loadingDiscovery) ?? false
@@ -179,6 +180,8 @@ export function Search({
     filter.origin_country,
     filter.my_rating_min,
     filter.tmdb_rating_min,
+    sort.field,
+    sort.order,
   ])
 
   // Load TMDB & AniList discovery results when toggle is on. Debounced.

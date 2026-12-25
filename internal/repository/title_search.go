@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Soviann/trackarr/internal/model"
 )
@@ -130,16 +131,13 @@ func (r *TitleRepository) searchTitles(searchTerm string, filter TitleFilter) ([
 		}
 	}
 
-	// Sort by relevance, then by title name alphabetically
+	// Sort results (default: relevance ascending, then title name ascending)
 	results := make([]searchResult, 0, len(bestByTitle))
 	for _, sr := range bestByTitle {
 		results = append(results, *sr)
 	}
 	slices.SortFunc(results, func(a, b searchResult) int {
-		if c := cmp.Compare(a.relevance, b.relevance); c != 0 {
-			return c
-		}
-		return cmp.Compare(strings.ToLower(primaryName(a.title)), strings.ToLower(primaryName(b.title)))
+		return compareSearchResults(a, b, filter.Sort, filter.Order)
 	})
 
 	// Limit results
@@ -153,6 +151,117 @@ func (r *TitleRepository) searchTitles(searchTerm string, filter TitleFilter) ([
 	}
 
 	return titles, nil
+}
+
+// compareSearchResults orders search matches by the requested sort field
+// (matching title_list.go semantics with NULLs last), or by relevance ascending
+// when sortField is empty or "relevance". Tie-breaks by relevance then name.
+func compareSearchResults(a, b searchResult, sortField, order string) int {
+	asc := order == "asc"
+	var c int
+	switch sortField {
+	case "original_title":
+		c = compareOptString(a.title.OriginalTitle, b.title.OriginalTitle, asc, true)
+	case "release_date":
+		c = compareOptString(a.title.ReleaseDate, b.title.ReleaseDate, asc, false)
+	case "year":
+		c = compareYear(a.title.Year, b.title.Year, asc)
+	case "my_rating":
+		c = compareOptInt(a.title.MyRating, b.title.MyRating, asc)
+	case "last_watched_at":
+		c = compareOptTime(a.title.LastWatchedAt, b.title.LastWatchedAt, asc)
+	case "created_at":
+		c = compareTime(a.title.CreatedAt, b.title.CreatedAt, asc)
+	case "updated_at":
+		c = compareTime(a.title.UpdatedAt, b.title.UpdatedAt, asc)
+	default:
+		// "" or "relevance": strictly most relevant first (lower score = better).
+		c = cmp.Compare(a.relevance, b.relevance)
+	}
+	if c != 0 {
+		return c
+	}
+	if r := cmp.Compare(a.relevance, b.relevance); r != 0 {
+		return r
+	}
+	return cmp.Compare(strings.ToLower(primaryName(a.title)), strings.ToLower(primaryName(b.title)))
+}
+
+func compareOptString(a, b *string, asc, foldCase bool) int {
+	if a == nil && b == nil {
+		return 0
+	}
+	if a == nil {
+		return 1
+	}
+	if b == nil {
+		return -1
+	}
+	va, vb := *a, *b
+	if foldCase {
+		va = strings.ToLower(va)
+		vb = strings.ToLower(vb)
+	}
+	c := cmp.Compare(va, vb)
+	if !asc {
+		return -c
+	}
+	return c
+}
+
+func compareOptInt(a, b *int, asc bool) int {
+	if a == nil && b == nil {
+		return 0
+	}
+	if a == nil {
+		return 1
+	}
+	if b == nil {
+		return -1
+	}
+	c := cmp.Compare(*a, *b)
+	if !asc {
+		return -c
+	}
+	return c
+}
+
+func compareYear(a, b int, asc bool) int {
+	if a == 0 && b == 0 {
+		return 0
+	}
+	if a == 0 {
+		return 1
+	}
+	if b == 0 {
+		return -1
+	}
+	c := cmp.Compare(a, b)
+	if !asc {
+		return -c
+	}
+	return c
+}
+
+func compareTime(a, b time.Time, asc bool) int {
+	c := a.Compare(b)
+	if !asc {
+		return -c
+	}
+	return c
+}
+
+func compareOptTime(a, b *time.Time, asc bool) int {
+	if a == nil && b == nil {
+		return 0
+	}
+	if a == nil {
+		return 1
+	}
+	if b == nil {
+		return -1
+	}
+	return compareTime(*a, *b, asc)
 }
 
 // scoreRelevance computes how relevant a matched name is to the search term.

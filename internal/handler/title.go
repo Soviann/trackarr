@@ -80,6 +80,7 @@ func (h *TitleHandler) SetShutdownWG(wg *sync.WaitGroup) {
 }
 
 var allowedSorts = map[string]bool{
+	"relevance":       true,
 	"updated_at":      true,
 	"original_title":  true,
 	"year":            true,

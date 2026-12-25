@@ -25,6 +25,7 @@ const mockSearchState = {
   loadingMore: false,
   error: null,
   searchOnTMDB: false,
+  sort: { field: 'relevance', order: 'desc' },
   discoveryResults: [],
   loadingDiscovery: false,
   setDiscoveryResults: vi.fn(),
@@ -34,6 +35,7 @@ const mockSearchState = {
   setQuery: vi.fn(),
   clear: vi.fn(),
   setSearchOnTMDB: vi.fn(),
+  setSort: vi.fn(),
 }
 
 vi.mock('./store', async () => {

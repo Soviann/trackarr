@@ -8,6 +8,7 @@ import type {
   SeriesStatusFilter,
 } from './types'
 import {
+  relevanceSortOption,
   sortOptions,
   statusFilters,
   typeFilters,
@@ -32,41 +33,44 @@ export function FilterBasicsTab({
 }: FilterBasicsTabProps) {
   const { t } = useTranslation()
   const showSeriesStatus = filter.type === 'series'
-  const isSortActive = !isSearchActive && (sort.field !== 'updated_at' || sort.order !== 'desc')
+  const visibleSortOptions = isSearchActive ? [relevanceSortOption, ...sortOptions] : sortOptions
+  const isRelevanceSort = sort.field === 'relevance'
+  const isSortActive = isSearchActive
+    ? !isRelevanceSort
+    : (sort.field !== 'updated_at' || sort.order !== 'desc')
 
   return (
     <div className={s.tabPane}>
-      {!isSearchActive && (
-        <div className={s.filterRow}>
-          <div className={s.sortCombo}>
-            <select
-              aria-label={t('search.sortBy')}
-              className={clsx(s.select, s.sortSelect, isSortActive && s.selectActive)}
-              value={sort.field}
-              onChange={(e) => {
-                const field = (e.target as HTMLSelectElement).value as SortField
-                const opt = sortOptions.find((o) => o.field === field)
-                onSortChange({ field, order: opt ? opt.defaultOrder : 'desc' })
-              }}
-            >
-              {sortOptions.map((opt) => (
-                <option key={opt.field} value={opt.field}>
-                  {t('search.sortPrefix', { label: t(opt.labelKey) })}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className={clsx(s.orderBtn, sort.order === 'asc' && s.orderBtnAsc)}
-              title={sort.order === 'asc' ? t('search.ascending') : t('search.descending')}
-              aria-label={sort.order === 'asc' ? t('search.ascending') : t('search.descending')}
-              onClick={() => onSortChange({ field: sort.field, order: sort.order === 'asc' ? 'desc' : 'asc' })}
-            >
-              {sort.order === 'asc' ? '↑' : '↓'}
-            </button>
-          </div>
+      <div className={s.filterRow}>
+        <div className={s.sortCombo}>
+          <select
+            aria-label={t('search.sortBy')}
+            className={clsx(s.select, s.sortSelect, isSortActive && s.selectActive)}
+            value={sort.field}
+            onChange={(e) => {
+              const field = (e.target as HTMLSelectElement).value as SortField
+              const opt = visibleSortOptions.find((o) => o.field === field)
+              onSortChange({ field, order: opt ? opt.defaultOrder : 'desc' })
+            }}
+          >
+            {visibleSortOptions.map((opt) => (
+              <option key={opt.field} value={opt.field}>
+                {t('search.sortPrefix', { label: t(opt.labelKey) })}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={isRelevanceSort}
+            className={clsx(s.orderBtn, !isRelevanceSort && sort.order === 'asc' && s.orderBtnAsc)}
+            title={isRelevanceSort ? t('search.descending') : (sort.order === 'asc' ? t('search.ascending') : t('search.descending'))}
+            aria-label={isRelevanceSort ? t('search.descending') : (sort.order === 'asc' ? t('search.ascending') : t('search.descending'))}
+            onClick={() => onSortChange({ field: sort.field, order: sort.order === 'asc' ? 'desc' : 'asc' })}
+          >
+            {!isRelevanceSort && sort.order === 'asc' ? '↑' : '↓'}
+          </button>
         </div>
-      )}
+      </div>
 
       <div className={clsx(s.filterRow, s.twoColRow)}>
         {/* Status Select */}
