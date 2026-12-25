@@ -753,6 +753,7 @@ const (
 	NotifRatingPrompt    = "notif_rating_prompt"
 	NotifDeadTask        = "notif_dead_task"
 	NotifSeriesEnded     = "notif_series_ended"
+	NotifSeriesCancelled = "notif_series_cancelled"
 	NotifWrappedReady    = "notif_wrapped_ready"
 	NotifMediaDownloaded = "notif_media_downloaded"
 )

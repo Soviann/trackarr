@@ -11,6 +11,7 @@ interface NotifPrefs {
   notif_rating_prompt: boolean
   notif_dead_task: boolean
   notif_series_ended: boolean
+  notif_series_cancelled: boolean
   notif_media_downloaded: boolean
 }
 
@@ -346,6 +347,11 @@ export function AdminNotifications({ path: _path }: { path?: string }): JSX.Elem
       key: 'notif_series_ended' as const,
       label: t('notificationsSettings.seriesEndedLabel'),
       description: t('notificationsSettings.seriesEndedDesc'),
+    },
+    {
+      key: 'notif_series_cancelled' as const,
+      label: t('notificationsSettings.seriesCancelledLabel'),
+      description: t('notificationsSettings.seriesCancelledDesc'),
     },
     {
       key: 'notif_media_downloaded' as const,

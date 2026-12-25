@@ -48,12 +48,20 @@ func FormatEpisodesDownloaded(settings *repository.SettingRepository, name strin
 	return fmt.Sprintf("« %s » (%d épisodes) sont disponibles", name, count)
 }
 
-// FormatSeriesEnded formats a localized alert when a series flips to ended/cancelled.
+// FormatSeriesEnded formats a localized alert when a series flips to ended.
 func FormatSeriesEnded(settings *repository.SettingRepository, name string) string {
 	if ResolveNotifLang(settings) == "en" {
 		return fmt.Sprintf("%s — Series ended", name)
 	}
 	return fmt.Sprintf("%s — Série terminée", name)
+}
+
+// FormatSeriesCancelled formats a localized alert when a series flips to cancelled.
+func FormatSeriesCancelled(settings *repository.SettingRepository, name string) string {
+	if ResolveNotifLang(settings) == "en" {
+		return fmt.Sprintf("%s — Series cancelled", name)
+	}
+	return fmt.Sprintf("%s — Série annulée", name)
 }
 
 // FormatRatingPromptMovie formats a localized rating reminder after finishing a movie.

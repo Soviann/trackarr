@@ -203,6 +203,7 @@ func (h *AdminHandler) GetNotificationPrefs(w http.ResponseWriter, r *http.Reque
 		service.NotifRatingPrompt:    service.IsNotificationEnabled(h.settings, service.NotifRatingPrompt),
 		service.NotifDeadTask:        service.IsNotificationEnabled(h.settings, service.NotifDeadTask),
 		service.NotifSeriesEnded:     service.IsNotificationEnabled(h.settings, service.NotifSeriesEnded),
+		service.NotifSeriesCancelled: service.IsNotificationEnabled(h.settings, service.NotifSeriesCancelled),
 		service.NotifMediaDownloaded: service.IsNotificationEnabled(h.settings, service.NotifMediaDownloaded),
 	}
 	httputil.WriteJSON(w, http.StatusOK, prefs)
@@ -221,7 +222,7 @@ func (h *AdminHandler) UpdateNotificationPrefs(w http.ResponseWriter, r *http.Re
 		for key, enabled := range prefs {
 			// Only allow known keys
 			switch key {
-			case service.NotifRatingPrompt, service.NotifDeadTask, service.NotifSeriesEnded, service.NotifMediaDownloaded:
+			case service.NotifRatingPrompt, service.NotifDeadTask, service.NotifSeriesEnded, service.NotifSeriesCancelled, service.NotifMediaDownloaded:
 				val := "true"
 				if !enabled {
 					val = "false"

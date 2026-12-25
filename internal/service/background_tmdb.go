@@ -114,15 +114,30 @@ func (s *BackgroundService) refreshSeriesFromTMDB(ctx context.Context, title *re
 		logTitleUpdate(title.ID, "series status", s.updateTitle(ctx, title.ID, repository.TitleUpdate{SeriesStatus: newStatus}))
 		title.SeriesStatus = newStatus
 
-		if (*newStatus == model.SeriesStatusEnded || *newStatus == model.SeriesStatusCancelled) && IsNotificationEnabled(s.settings, NotifSeriesEnded) {
-			notifCtx := notifications.WithEvent(ctx, notifications.EventSeriesEnded)
-			if err := s.push.SendNotification(
-				notifCtx,
-				"Trackarr",
-				FormatSeriesEnded(s.settings, title.PrimaryName),
-				fmt.Sprintf("/title/%d", title.ID),
-			); err != nil {
-				log.Printf("series-ended push failed for title %d: %v", title.ID, err)
+		switch *newStatus {
+		case model.SeriesStatusEnded:
+			if IsNotificationEnabled(s.settings, NotifSeriesEnded) {
+				notifCtx := notifications.WithEvent(ctx, notifications.EventSeriesEnded)
+				if err := s.push.SendNotification(
+					notifCtx,
+					"Trackarr",
+					FormatSeriesEnded(s.settings, title.PrimaryName),
+					fmt.Sprintf("/title/%d", title.ID),
+				); err != nil {
+					log.Printf("series-ended push failed for title %d: %v", title.ID, err)
+				}
+			}
+		case model.SeriesStatusCancelled:
+			if IsNotificationEnabled(s.settings, NotifSeriesCancelled) {
+				notifCtx := notifications.WithEvent(ctx, notifications.EventSeriesCancelled)
+				if err := s.push.SendNotification(
+					notifCtx,
+					"Trackarr",
+					FormatSeriesCancelled(s.settings, title.PrimaryName),
+					fmt.Sprintf("/title/%d", title.ID),
+				); err != nil {
+					log.Printf("series-cancelled push failed for title %d: %v", title.ID, err)
+				}
 			}
 		}
 	}

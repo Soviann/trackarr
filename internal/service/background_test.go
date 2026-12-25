@@ -676,6 +676,42 @@ func TestBackgroundService_RefreshSeries_NotificationToggleSilencesPush(t *testi
 	assert.Empty(t, push.calls, "notif_series_ended=false must suppress the push")
 }
 
+func TestBackgroundService_RefreshSeries_CancelledFiresCancelledPush(t *testing.T) {
+	tmdb := newRefreshTMDBMock(t, 203744, "Canceled")
+	svc, db, titleRepo, push := newBackgroundServiceWithTMDB(t, tmdb)
+	// Disabling ended notifications must not suppress cancelled notifications.
+	testutil.SetSetting(t, db, service.NotifSeriesEnded, "false")
+
+	titleID := createSeriesWithTMDBID(t, db, "Sugar", 203744, model.SeriesStatusReturning)
+
+	results := svc.RefreshTitles(context.Background())
+	require.Len(t, results, 1)
+	assert.True(t, results[0].StatusChanged)
+	assert.Equal(t, model.SeriesStatusReturning, results[0].OldStatus)
+	assert.Equal(t, model.SeriesStatusCancelled, results[0].NewStatus)
+
+	require.Len(t, push.calls, 1, "exactly one series-cancelled push expected")
+	assert.Equal(t, "Trackarr", push.calls[0].Title)
+	assert.Equal(t, "Sugar — Série annulée", push.calls[0].Body)
+	assert.Equal(t, fmt.Sprintf("/title/%d", titleID), push.calls[0].URL)
+
+	got, err := titleRepo.GetByID(titleID)
+	require.NoError(t, err)
+	require.NotNil(t, got.SeriesStatus)
+	assert.Equal(t, model.SeriesStatusCancelled, *got.SeriesStatus)
+}
+
+func TestBackgroundService_RefreshSeries_CancelledToggleSilencesPush(t *testing.T) {
+	tmdb := newRefreshTMDBMock(t, 203744, "Canceled")
+	svc, db, _, push := newBackgroundServiceWithTMDB(t, tmdb)
+	testutil.SetSetting(t, db, service.NotifSeriesCancelled, "false")
+
+	createSeriesWithTMDBID(t, db, "Sugar", 203744, model.SeriesStatusReturning)
+
+	_ = svc.RefreshTitles(context.Background())
+	assert.Empty(t, push.calls, "notif_series_cancelled=false must suppress the push")
+}
+
 // TestBackgroundService_RefreshSeries_NoStatusChangeNoPush guards against the
 // other regression direction — a steady-state refresh where TMDB still says
 // "Ended" must NOT fire a push. Otherwise every daily refresh would re-page

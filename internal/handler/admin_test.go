@@ -420,6 +420,7 @@ func TestAdminHandler_GetNotificationPrefs(t *testing.T) {
 	assert.True(t, body[service.NotifRatingPrompt])
 	assert.True(t, body[service.NotifDeadTask])
 	assert.True(t, body[service.NotifSeriesEnded])
+	assert.True(t, body[service.NotifSeriesCancelled])
 }
 
 func TestAdminHandler_UpdateNotificationPrefs_InvalidJSON(t *testing.T) {

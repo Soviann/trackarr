@@ -10,6 +10,7 @@ const (
 	EventNotification        = "notification"
 	EventMediaDownloaded     = "media_downloaded"
 	EventSeriesEnded         = "series_ended"
+	EventSeriesCancelled     = "series_cancelled"
 	EventRatingPrompt        = "rating_prompt"
 	EventDeadTask            = "dead_task"
 	EventWrappedReady        = "wrapped_ready"

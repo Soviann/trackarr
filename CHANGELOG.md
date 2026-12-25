@@ -6,6 +6,9 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Notification dédiée « Série annulée » (`notif_series_cancelled`, `series_cancelled`)** : les alertes de changement de statut TMDB distinguent désormais les séries terminées (`ended` → `« Série terminée »`) des séries annulées (`cancelled` → `« Série annulée »`), avec deux interrupteurs indépendants dans **Admin → Notifications** et les traductions FR/EN correspondantes (`FormatSeriesCancelled`).
+
 ## [v1.44.1] — 2026-12-25
 
 ### Corrigé

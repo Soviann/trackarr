@@ -27,6 +27,7 @@ describe('AdminNotifications Page', () => {
     notif_rating_prompt: true,
     notif_dead_task: false,
     notif_series_ended: true,
+    notif_series_cancelled: true,
   }
 
   const mockSysSettings = {
@@ -56,6 +57,7 @@ describe('AdminNotifications Page', () => {
     expect(screen.getByText('Rating reminder')).toBeTruthy()
     expect(screen.getByText('Failed task')).toBeTruthy()
     expect(screen.getByText('Series ended')).toBeTruthy()
+    expect(screen.getByText('Series cancelled')).toBeTruthy()
   })
 
   it('toggles a notification preference and calls PUT /admin/notifications', async () => {
