@@ -905,3 +905,419 @@ func TestBearerAuthMiddleware(t *testing.T) {
 		})
 	}
 }
+
+func TestClient_DoWithStatus(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		body       string
+		wantErr    bool
+		errSubstr  string
+	}{
+		{name: "nominal 200 json", statusCode: http.StatusOK, body: `{"ok":true}`},
+		{name: "nominal 202 empty", statusCode: http.StatusAccepted, body: ""},
+		{name: "boundary 204 empty", statusCode: http.StatusNoContent, body: ""},
+		{name: "boundary 204 whitespace", statusCode: http.StatusNoContent, body: "   \n"},
+		{name: "error 403 json", statusCode: http.StatusForbidden, body: `{"message":"forbidden scope"}`, wantErr: true, errSubstr: "HTTP 403: forbidden scope"},
+		{name: "error 404 plain", statusCode: http.StatusNotFound, body: "not found", wantErr: true, errSubstr: "HTTP 404: not found"},
+		{name: "error 500 json", statusCode: http.StatusInternalServerError, body: `{"error":"boom"}`, wantErr: true, errSubstr: "HTTP 500: boom"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts, client := setupTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.statusCode)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			defer ts.Close()
+
+			var out map[string]any
+			status, err := client.doWithStatus(context.Background(), http.MethodGet, "/test", nil, &out)
+			assert.Equal(t, tt.statusCode, status)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.errSubstr)
+			} else {
+				require.NoError(t, err)
+				if tt.statusCode == http.StatusOK {
+					assert.Equal(t, true, out["ok"])
+				} else {
+					assert.Empty(t, out)
+				}
+			}
+		})
+	}
+}
+
+func TestTools_V3ReadDiscoveryParity(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("trackarr_list_releases_query", func(t *testing.T) {
+		var lastRawQuery string
+		var lastHasQ bool
+		var lastQ string
+		ts, client := setupTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			lastRawQuery = r.URL.RawQuery
+			_, lastHasQ = r.URL.Query()["q"]
+			lastQ = r.URL.Query().Get("q")
+			_ = json.NewEncoder(w).Encode([]CompactRelease{
+				{Title: "Dune Part Two 2024", CleanTitle: "Dune Part Two", Type: "movie", Indexer: "Idx"},
+			})
+		})
+		defer ts.Close()
+
+		s := server.NewMCPServer("trackarr-test", "1.0.0")
+		registerTools(s, client)
+		tool := s.GetTool("trackarr_list_releases")
+
+		// Nominal: query URL-encoded into ?q=
+		res, err := tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{
+				Name:      "trackarr_list_releases",
+				Arguments: map[string]any{"query": "  Dune: Part Two & More  ", "type": "movie"},
+			},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		assert.True(t, lastHasQ)
+		assert.Equal(t, "Dune: Part Two & More", lastQ)
+		assert.Contains(t, lastRawQuery, "q=Dune%3A+Part+Two+%26+More")
+
+		// Boundary: whitespace-only query omits ?q=
+		res, err = tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{
+				Name:      "trackarr_list_releases",
+				Arguments: map[string]any{"query": "   \t  "},
+			},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		assert.False(t, lastHasQ)
+	})
+
+	t.Run("trackarr_get_calendar", func(t *testing.T) {
+		var capturedQuery map[string][]string
+		var hitCount int
+		mode := "nominal"
+		ts, client := setupTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			hitCount++
+			capturedQuery = r.URL.Query()
+			switch mode {
+			case "empty":
+				_, _ = w.Write([]byte(`[]`))
+			case "null":
+				_, _ = w.Write([]byte(`null`))
+			case "403":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"API key lacks required scope 'library:read'"}`))
+			case "500":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"calendar failed"}`))
+			default:
+				epID := int64(50)
+				seasonNum := 1
+				epNum := 2
+				epName := "Pilot"
+				nextAir := "S01E02"
+				sonarrID := int64(7)
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"id":               "ep-50",
+						"title_id":         12,
+						"title_name":       "Severance",
+						"type":             "series",
+						"is_anime":         false,
+						"cover_url":        "/api/covers/heavy.jpg",
+						"air_date":         "2026-12-28",
+						"episode_id":       epID,
+						"season_number":    seasonNum,
+						"episode_number":   epNum,
+						"episode_name":     epName,
+						"next_air_episode": nextAir,
+						"status":           "watching",
+						"watch_providers":  []map[string]any{{"name": "Apple TV+"}},
+						"accent_hex":       "#123456",
+						"overview":         "Very long overview text",
+						"sonarr_id":        sonarrID,
+					},
+				})
+			}
+		})
+		defer ts.Close()
+
+		s := server.NewMCPServer("trackarr-test", "1.0.0")
+		registerTools(s, client)
+		tool := s.GetTool("trackarr_get_calendar")
+		require.NotNil(t, tool)
+
+		// Nominal with start, end, type=movie
+		res, err := tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{
+				Name:      "trackarr_get_calendar",
+				Arguments: map[string]any{"start": "2026-12-01", "end": "2026-12-31", "type": "movie"},
+			},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		assert.Equal(t, "2026-12-01", capturedQuery["start"][0])
+		assert.Equal(t, "2026-12-31", capturedQuery["end"][0])
+		assert.Equal(t, "movie", capturedQuery["type"][0])
+		text := res.Content[0].(mcp.TextContent).Text
+		assert.Contains(t, text, `"title_name": "Severance"`)
+		assert.Contains(t, text, `"episode_name": "Pilot"`)
+		assert.Contains(t, text, `"sonarr_id": 7`)
+		assert.NotContains(t, text, "cover_url")
+		assert.NotContains(t, text, "accent_hex")
+		assert.NotContains(t, text, "watch_providers")
+		assert.NotContains(t, text, "overview")
+
+		// Boundary: type=all omitted, start == end allowed
+		res, err = tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{
+				Name:      "trackarr_get_calendar",
+				Arguments: map[string]any{"start": "2026-12-15", "end": "2026-12-15", "type": "all"},
+			},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		_, hasType := capturedQuery["type"]
+		assert.False(t, hasType)
+
+		// Boundary: omitted type and empty/null responses return []
+		for _, m := range []string{"empty", "null"} {
+			mode = m
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_calendar"},
+			})
+			require.NoError(t, err)
+			assert.False(t, res.IsError)
+			assert.Equal(t, "[]", res.Content[0].(mcp.TextContent).Text)
+			_, hasType = capturedQuery["type"]
+			assert.False(t, hasType)
+		}
+
+		// Validation errors (never hit backend)
+		invalidCases := []struct {
+			name string
+			args map[string]any
+		}{
+			{name: "invalid start format", args: map[string]any{"start": "2026/12/01"}},
+			{name: "invalid end format", args: map[string]any{"end": "2026-13-40"}},
+			{name: "start after end", args: map[string]any{"start": "2026-12-20", "end": "2026-12-10"}},
+			{name: "invalid type", args: map[string]any{"type": "documentary"}},
+		}
+		for _, tc := range invalidCases {
+			mode = "nominal"
+			before := hitCount
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_calendar", Arguments: tc.args},
+			})
+			require.NoError(t, err)
+			assert.True(t, res.IsError, tc.name)
+			assert.Equal(t, before, hitCount, tc.name+" should not hit backend")
+		}
+
+		// HTTP 403 / 500 errors
+		for _, m := range []string{"403", "500"} {
+			mode = m
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_calendar"},
+			})
+			require.NoError(t, err)
+			assert.True(t, res.IsError, m)
+			assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "HTTP "+m)
+		}
+	})
+
+	t.Run("trackarr_get_recommendations", func(t *testing.T) {
+		var hitCount int
+		mode := "nominal"
+		ts, client := setupTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			hitCount++
+			assert.Equal(t, "/api/titles/42/recommendations", r.URL.Path)
+			switch mode {
+			case "empty":
+				_, _ = w.Write([]byte(`[]`))
+			case "null":
+				_, _ = w.Write([]byte(`null`))
+			case "403":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"API key lacks required scope 'library:read'"}`))
+			case "404":
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"Title not found"}`))
+			default:
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"tmdb_id":        27205,
+						"media_type":     "movie",
+						"type":           "movie",
+						"title":          "Inception",
+						"original_title": "Inception",
+						"release_date":   "2010-07-16",
+						"year":           2010,
+						"cover_url":      "https://image.tmdb.org/t/p/w500/poster.jpg",
+						"overview":       "Heavy overview text omitted in compact DTO",
+						"vote_average":   8.4,
+						"popularity":     99.2,
+						"is_anime":       false,
+						"in_library":     true,
+						"local_title_id": 7,
+						"status":         "completed",
+						"my_rating":      9,
+						"imdb_id":        "tt1375666",
+						"radarr_id":      11,
+					},
+				})
+			}
+		})
+		defer ts.Close()
+
+		s := server.NewMCPServer("trackarr-test", "1.0.0")
+		registerTools(s, client)
+		tool := s.GetTool("trackarr_get_recommendations")
+		require.NotNil(t, tool)
+
+		// Nominal compaction
+		res, err := tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{Name: "trackarr_get_recommendations", Arguments: map[string]any{"id": 42}},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		text := res.Content[0].(mcp.TextContent).Text
+		assert.Contains(t, text, `"tmdb_id": 27205`)
+		assert.Contains(t, text, `"local_title_id": 7`)
+		assert.Contains(t, text, `"radarr_id": 11`)
+		assert.NotContains(t, text, "cover_url")
+		assert.NotContains(t, text, "overview")
+
+		// Boundary: empty / null returns []
+		for _, m := range []string{"empty", "null"} {
+			mode = m
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_recommendations", Arguments: map[string]any{"id": 42}},
+			})
+			require.NoError(t, err)
+			assert.False(t, res.IsError)
+			assert.Equal(t, "[]", res.Content[0].(mcp.TextContent).Text)
+		}
+
+		// Validation errors: missing, 0, negative id
+		for _, args := range []map[string]any{{}, {"id": 0}, {"id": -3}} {
+			before := hitCount
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_recommendations", Arguments: args},
+			})
+			require.NoError(t, err)
+			assert.True(t, res.IsError)
+			assert.Equal(t, before, hitCount)
+		}
+
+		// HTTP 403 / 404
+		for _, m := range []string{"403", "404"} {
+			mode = m
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_recommendations", Arguments: map[string]any{"id": 42}},
+			})
+			require.NoError(t, err)
+			assert.True(t, res.IsError)
+			assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "HTTP "+m)
+		}
+	})
+
+	t.Run("trackarr_get_trending", func(t *testing.T) {
+		var capturedQuery map[string][]string
+		var hitCount int
+		mode := "nominal"
+		ts, client := setupTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			hitCount++
+			assert.Equal(t, "/api/discover/trending", r.URL.Path)
+			capturedQuery = r.URL.Query()
+			switch mode {
+			case "empty":
+				_, _ = w.Write([]byte(`[]`))
+			case "403":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"API key lacks required scope 'library:read'"}`))
+			case "500":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"upstream failed"}`))
+			default:
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"tmdb_id":      1234,
+						"media_type":   "tv",
+						"type":         "series",
+						"title":        "Frieren",
+						"year":         2023,
+						"cover_url":    "https://image.tmdb.org/t/p/w500/frieren.jpg",
+						"overview":     "Elven mage journey",
+						"vote_average": 9.1,
+						"popularity":   120.5,
+						"is_anime":     true,
+						"in_library":   false,
+					},
+				})
+			}
+		})
+		defer ts.Close()
+
+		s := server.NewMCPServer("trackarr-test", "1.0.0")
+		registerTools(s, client)
+		tool := s.GetTool("trackarr_get_trending")
+		require.NotNil(t, tool)
+
+		// Nominal type=anime
+		res, err := tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{Name: "trackarr_get_trending", Arguments: map[string]any{"type": "anime"}},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		assert.Equal(t, "anime", capturedQuery["type"][0])
+		text := res.Content[0].(mcp.TextContent).Text
+		assert.Contains(t, text, `"title": "Frieren"`)
+		assert.NotContains(t, text, "cover_url")
+		assert.NotContains(t, text, "overview")
+
+		// Boundary: omitted type and type=all omit ?type=
+		for _, args := range []map[string]any{{}, {"type": "all"}} {
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_trending", Arguments: args},
+			})
+			require.NoError(t, err)
+			assert.False(t, res.IsError)
+			_, hasType := capturedQuery["type"]
+			assert.False(t, hasType)
+		}
+
+		// Boundary: empty []
+		mode = "empty"
+		res, err = tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{Name: "trackarr_get_trending"},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+		assert.Equal(t, "[]", res.Content[0].(mcp.TextContent).Text)
+
+		// Error: invalid type
+		mode = "nominal"
+		before := hitCount
+		res, err = tool.Handler(ctx, mcp.CallToolRequest{
+			Params: mcp.CallToolParams{Name: "trackarr_get_trending", Arguments: map[string]any{"type": "book"}},
+		})
+		require.NoError(t, err)
+		assert.True(t, res.IsError)
+		assert.Equal(t, before, hitCount)
+
+		// HTTP 403 / 500
+		for _, m := range []string{"403", "500"} {
+			mode = m
+			res, err = tool.Handler(ctx, mcp.CallToolRequest{
+				Params: mcp.CallToolParams{Name: "trackarr_get_trending"},
+			})
+			require.NoError(t, err)
+			assert.True(t, res.IsError)
+			assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "HTTP "+m)
+		}
+	})
+}

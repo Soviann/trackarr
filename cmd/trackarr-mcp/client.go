@@ -38,11 +38,16 @@ func NewClient(baseURL, apiKey string, timeout time.Duration) *Client {
 }
 
 func (c *Client) do(ctx context.Context, method, endpoint string, body any, target any) error {
+	_, err := c.doWithStatus(ctx, method, endpoint, body, target)
+	return err
+}
+
+func (c *Client) doWithStatus(ctx context.Context, method, endpoint string, body any, target any) (int, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal request body: %w", err)
+			return 0, fmt.Errorf("marshal request body: %w", err)
 		}
 		bodyReader = bytes.NewReader(data)
 	}
@@ -50,7 +55,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, body any, targ
 	reqURL := c.baseURL + endpoint
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, bodyReader)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return 0, fmt.Errorf("create request: %w", err)
 	}
 
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
@@ -62,13 +67,13 @@ func (c *Client) do(ctx context.Context, method, endpoint string, body any, targ
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("network request failed: %w", err)
+		return 0, fmt.Errorf("network request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read response body: %w", err)
+		return resp.StatusCode, fmt.Errorf("read response body: %w", err)
 	}
 
 	if resp.StatusCode >= 400 {
@@ -82,17 +87,17 @@ func (c *Client) do(ctx context.Context, method, endpoint string, body any, targ
 			if errMsg == "" {
 				errMsg = errResp.Error
 			}
-			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, errMsg)
+			return resp.StatusCode, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errMsg)
 		}
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return resp.StatusCode, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 
-	if target != nil && len(respBytes) > 0 {
+	if resp.StatusCode != http.StatusNoContent && target != nil && len(bytes.TrimSpace(respBytes)) > 0 {
 		if err := json.Unmarshal(respBytes, target); err != nil {
-			return fmt.Errorf("unmarshal response body: %w", err)
+			return resp.StatusCode, fmt.Errorf("unmarshal response body: %w", err)
 		}
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 // CompactTitle represents a token-compacted summary of a title for LLM context efficiency.
@@ -838,10 +843,13 @@ type CompactRelease struct {
 }
 
 // ListReleases fetches recent releases from Prowlarr.
-func (c *Client) ListReleases(ctx context.Context, releaseType string, refresh bool, limit int) ([]CompactRelease, error) {
+func (c *Client) ListReleases(ctx context.Context, releaseType, query string, refresh bool, limit int) ([]CompactRelease, error) {
 	params := url.Values{}
 	if releaseType != "" {
 		params.Set("type", releaseType)
+	}
+	if q := strings.TrimSpace(query); q != "" {
+		params.Set("q", q)
 	}
 	if refresh {
 		params.Set("refresh", "true")
@@ -868,4 +876,147 @@ func (c *Client) ListReleases(ctx context.Context, releaseType string, refresh b
 		raw = raw[:limit]
 	}
 	return raw, nil
+}
+
+func validateMediaFilterType(mediaType string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(mediaType))
+	switch normalized {
+	case "", "all":
+		return "", nil
+	case "movie", "series", "anime":
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("parameter 'type' must be one of all, movie, series, anime")
+	}
+}
+
+// CompactCalendarEvent represents a token-compacted calendar event omitting heavy display fields.
+type CompactCalendarEvent struct {
+	ID             string  `json:"id"`
+	TitleID        int64   `json:"title_id"`
+	TitleName      string  `json:"title_name"`
+	Type           string  `json:"type"`
+	IsAnime        bool    `json:"is_anime"`
+	AirDate        string  `json:"air_date"`
+	EpisodeID      *int64  `json:"episode_id,omitempty"`
+	SeasonNumber   *int    `json:"season_number,omitempty"`
+	EpisodeNumber  *int    `json:"episode_number,omitempty"`
+	EpisodeName    *string `json:"episode_name,omitempty"`
+	NextAirEpisode *string `json:"next_air_episode,omitempty"`
+	Status         string  `json:"status"`
+	SonarrID       *int64  `json:"sonarr_id,omitempty"`
+	RadarrID       *int64  `json:"radarr_id,omitempty"`
+}
+
+// GetCalendarEvents fetches calendar events for an optional YYYY-MM-DD date range and media type filter.
+func (c *Client) GetCalendarEvents(ctx context.Context, start, end, mediaType string) ([]CompactCalendarEvent, error) {
+	start = strings.TrimSpace(start)
+	end = strings.TrimSpace(end)
+	if start != "" {
+		if _, err := time.Parse("2006-01-02", start); err != nil {
+			return nil, fmt.Errorf("parameter 'start' must be in YYYY-MM-DD format")
+		}
+	}
+	if end != "" {
+		if _, err := time.Parse("2006-01-02", end); err != nil {
+			return nil, fmt.Errorf("parameter 'end' must be in YYYY-MM-DD format")
+		}
+	}
+	if start != "" && end != "" && start > end {
+		return nil, fmt.Errorf("parameter 'start' must be on or before 'end'")
+	}
+
+	normalizedType, err := validateMediaFilterType(mediaType)
+	if err != nil {
+		return nil, err
+	}
+
+	params := url.Values{}
+	if start != "" {
+		params.Set("start", start)
+	}
+	if end != "" {
+		params.Set("end", end)
+	}
+	// Omit ?type= when empty or "all" because CalendarHandler.GetEvents has no "all" case.
+	if normalizedType != "" {
+		params.Set("type", normalizedType)
+	}
+
+	endpoint := "/api/calendar/events"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+
+	var events []CompactCalendarEvent
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &events); err != nil {
+		return nil, err
+	}
+	if events == nil {
+		events = []CompactCalendarEvent{}
+	}
+	return events, nil
+}
+
+// CompactDiscoveryItem represents a token-compacted TMDB recommendation or trending item.
+type CompactDiscoveryItem struct {
+	TMDBID        int64   `json:"tmdb_id"`
+	MediaType     string  `json:"media_type"`
+	Type          string  `json:"type"`
+	Title         string  `json:"title"`
+	OriginalTitle string  `json:"original_title,omitempty"`
+	ReleaseDate   string  `json:"release_date,omitempty"`
+	Year          int     `json:"year"`
+	VoteAverage   float64 `json:"vote_average"`
+	Popularity    float64 `json:"popularity"`
+	IsAnime       bool    `json:"is_anime"`
+	InLibrary     bool    `json:"in_library"`
+	LocalTitleID  *int64  `json:"local_title_id,omitempty"`
+	Status        *string `json:"status,omitempty"`
+	MyRating      *int    `json:"my_rating,omitempty"`
+	IMDBID        *string `json:"imdb_id,omitempty"`
+	RadarrID      *int64  `json:"radarr_id,omitempty"`
+	SonarrID      *int64  `json:"sonarr_id,omitempty"`
+}
+
+// GetRecommendations fetches TMDB recommendations reconciled against the local library for a title ID.
+func (c *Client) GetRecommendations(ctx context.Context, titleID int64) ([]CompactDiscoveryItem, error) {
+	if titleID <= 0 {
+		return nil, fmt.Errorf("parameter 'id' must be a positive integer")
+	}
+	endpoint := fmt.Sprintf("/api/titles/%d/recommendations", titleID)
+	var items []CompactDiscoveryItem
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &items); err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []CompactDiscoveryItem{}
+	}
+	return items, nil
+}
+
+// GetTrending fetches weekly TMDB trending items reconciled against the local library.
+func (c *Client) GetTrending(ctx context.Context, mediaType string) ([]CompactDiscoveryItem, error) {
+	normalizedType, err := validateMediaFilterType(mediaType)
+	if err != nil {
+		return nil, err
+	}
+
+	params := url.Values{}
+	if normalizedType != "" {
+		params.Set("type", normalizedType)
+	}
+	endpoint := "/api/discover/trending"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+
+	var items []CompactDiscoveryItem
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &items); err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []CompactDiscoveryItem{}
+	}
+	return items, nil
 }

@@ -441,16 +441,67 @@ func registerTools(s *server.MCPServer, client *Client) {
 	listReleasesTool := mcp.NewTool("trackarr_list_releases",
 		mcp.WithDescription("List recent movie and series releases from Prowlarr indexers."),
 		mcp.WithString("type", mcp.Description("Optional media type filter ('movie' or 'series')"), mcp.Enum("movie", "series")),
+		mcp.WithString("query", mcp.Description("Optional search query to filter releases")),
 		mcp.WithBoolean("refresh", mcp.Description("Force refresh from Prowlarr instead of using cache")),
 		mcp.WithInteger("limit", mcp.Description("Maximum number of releases to return (default: 25, max: 100)")),
 	)
 	s.AddTool(listReleasesTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		releaseType := req.GetString("type", "")
+		query := req.GetString("query", "")
 		refresh := req.GetBool("refresh", false)
 		limit := req.GetInt("limit", 25)
-		res, err := client.ListReleases(ctx, releaseType, refresh, limit)
+		res, err := client.ListReleases(ctx, releaseType, query, refresh, limit)
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("list releases failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 22. trackarr_get_calendar
+	getCalendarTool := mcp.NewTool("trackarr_get_calendar",
+		mcp.WithDescription("Get calendar events (movies and TV/anime episodes) for a date range."),
+		mcp.WithString("start", mcp.Description("Optional start date in YYYY-MM-DD format")),
+		mcp.WithString("end", mcp.Description("Optional end date in YYYY-MM-DD format")),
+		mcp.WithString("type", mcp.Description("Optional media type filter ('all', 'movie', 'series', or 'anime')"), mcp.Enum("all", "movie", "series", "anime")),
+	)
+	s.AddTool(getCalendarTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		start := req.GetString("start", "")
+		end := req.GetString("end", "")
+		mediaType := req.GetString("type", "")
+		res, err := client.GetCalendarEvents(ctx, start, end, mediaType)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("get calendar failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 23. trackarr_get_recommendations
+	getRecommendationsTool := mcp.NewTool("trackarr_get_recommendations",
+		mcp.WithDescription("Get TMDB recommendations for a library title, reconciled against owned titles."),
+		mcp.WithInteger("id", mcp.Required(), mcp.Description("Trackarr title ID (must be a positive integer)")),
+	)
+	s.AddTool(getRecommendationsTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireInt("id")
+		if err != nil || id <= 0 {
+			return mcp.NewToolResultError("parameter 'id' is required and must be a positive integer"), nil
+		}
+		res, err := client.GetRecommendations(ctx, int64(id))
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("get recommendations failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 24. trackarr_get_trending
+	getTrendingTool := mcp.NewTool("trackarr_get_trending",
+		mcp.WithDescription("Get weekly TMDB trending movies, series, and anime reconciled against the local library."),
+		mcp.WithString("type", mcp.Description("Optional media type filter ('all', 'movie', 'series', or 'anime', default: 'all')"), mcp.Enum("all", "movie", "series", "anime")),
+	)
+	s.AddTool(getTrendingTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		mediaType := req.GetString("type", "all")
+		res, err := client.GetTrending(ctx, mediaType)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("get trending failed: %v", err)), nil
 		}
 		return jsonResult(res)
 	})
