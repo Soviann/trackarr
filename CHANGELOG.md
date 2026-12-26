@@ -6,6 +6,17 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+### Ajouté
+- **Parité v3 du serveur MCP `trackarr-mcp` (`cmd/trackarr-mcp`)** : ajout de 6 nouveaux outils (27 au total) sans modifier le backend REST :
+  - `trackarr_get_calendar` (`GET /api/calendar/events`, `library:read`) : événements du calendrier sur une plage `YYYY-MM-DD` avec filtre `type` optionnel (omis quand vide ou `all`) et réponse compactée.
+  - `trackarr_get_recommendations` (`GET /api/titles/{id}/recommendations`, `library:read`) et `trackarr_get_trending` (`GET /api/discover/trending`, `library:read`) : recommandations TMDB et tendances hebdomadaires réconciliées avec la bibliothèque locale, au format compact.
+  - `trackarr_batch_watch_episodes` (`POST /api/titles/{titleID}/episodes/batch-watch`, `library:write`) : marquage vu/non vu par lot avec `watched` obligatoire et contrôle client de la limite JSON de 4 096 octets avant envoi.
+  - `trackarr_manage_share` (`/api/titles/{id}/share`) : consultation (`get`, `library:read`, réponse `204` convertie en `{ "active": false }`), création (`create`, `library:write`) et révocation (`revoke`, `library:write`) des liens de partage publics, sans journaliser les jetons ni les URL de partage.
+  - `trackarr_refresh_title` (`POST /api/titles/{id}/refresh`, `library:write`) : rafraîchissement asynchrone par défaut (`202 Accepted`) ou synchrone via `sync=true` (`200 OK`, délai pouvant atteindre 30 s).
+
+### Modifié
+- **Filtre de recherche sur `trackarr_list_releases` et prompt `weekly_briefing` (`cmd/trackarr-mcp`)** : ajout du paramètre optionnel `query` (transmis encodé en `?q=` lorsqu'il n'est pas vide) sur `trackarr_list_releases` et prise en charge de `trackarr_get_calendar` dans le prompt `weekly_briefing` en complément de `trackarr_get_upcoming`.
+
 ## [v1.45.0] — 2026-12-25
 
 ### Ajouté
