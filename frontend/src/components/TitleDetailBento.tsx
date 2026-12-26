@@ -7,6 +7,14 @@ import { SeasonSideStories } from './SeasonSideStories'
 import { useTranslation } from '../i18n'
 import s from '../pages/TitleDetail.module.css'
 
+export function sortSeasonsRegularFirst(seasons: Season[]): Season[] {
+  return [...seasons].sort((a, b) => {
+    if (a.season_number === 0 && b.season_number !== 0) return 1
+    if (a.season_number !== 0 && b.season_number === 0) return -1
+    return a.season_number - b.season_number
+  })
+}
+
 export interface TitleDetailBentoProps {
   title: Title
   sortedSeasons: Season[]
@@ -14,6 +22,7 @@ export interface TitleDetailBentoProps {
   spoilerShield: boolean
   onSelectSeason: (seasonNumber: number) => void
   onSeasonToggleAll: (season: Season, targetWatched: boolean) => void
+  onMarkUpToHere: (season: Season, episodeIds: number[]) => void | Promise<void>
   onEpisodeToggle: (episodeId: number) => void
   onToggleSideStoryWatched: (rel: TitleRelation) => void
   onToggleSpoilerShield: () => void
@@ -41,12 +50,15 @@ export function TitleDetailBento({
   spoilerShield,
   onSelectSeason,
   onSeasonToggleAll,
+  onMarkUpToHere,
   onEpisodeToggle,
   onToggleSideStoryWatched,
   onToggleSpoilerShield,
   onRematchSeason,
 }: TitleDetailBentoProps) {
   const { t } = useTranslation()
+
+  const orderedSeasons = useMemo(() => sortSeasonsRegularFirst(sortedSeasons), [sortedSeasons])
 
   const activeSeasonSideStories = useMemo(() => {
     if (!current || !title.relations) return []
@@ -62,7 +74,24 @@ export function TitleDetailBento({
     return current.episodes.every((e) => e.watched)
   }, [current])
 
+  const episodeRowsWithCatchUp = useMemo(() => {
+    const sorted = [...(current?.episodes ?? [])].sort((a, b) => a.episode - b.episode)
+    const unwatchedAcc: number[] = []
+    return sorted.map((ep) => {
+      if (!ep.watched) unwatchedAcc.push(ep.id)
+      return { ep, unwatchedUpToIds: [...unwatchedAcc] }
+    })
+  }, [current?.episodes])
+
   if (title.type === 'movie') return null
+
+  const getSeasonLabel = (seasonNumber: number) =>
+    seasonNumber === 0 ? t('details.seasonSpecials') : `S${seasonNumber}`
+
+  const getSeasonProgressLabel = (seasonNumber: number, sWatched: number, sTotal: number) =>
+    seasonNumber === 0
+      ? t('details.specialsProgress', { watched: sWatched, total: sTotal })
+      : t('details.seasonProgress', { season: seasonNumber, watched: sWatched, total: sTotal })
 
   const currentEps = current?.episodes ?? []
   const watched = currentEps.filter((e) => e.watched).length
@@ -72,7 +101,7 @@ export function TitleDetailBento({
   return (
     <>
       {/* Seasons & Episodes Hub: Studio Bento */}
-      {sortedSeasons.length > 0 && (
+      {orderedSeasons.length > 0 && (
         <div className={s.bentoStudio}>
           {/* Left Bento Rail: Seasons & Progress */}
           <div className={s.bentoSeasonsCol}>
@@ -82,7 +111,7 @@ export function TitleDetailBento({
 
             {/* Season tabs / rail items */}
             <div className={s.bentoSeasonsList}>
-              {sortedSeasons.map((ss) => {
+              {orderedSeasons.map((ss) => {
                 const eps = ss.episodes ?? []
                 const sWatched = eps.filter((e) => e.watched).length
                 const sTotal = ss.total_episodes ?? eps.length
@@ -94,10 +123,10 @@ export function TitleDetailBento({
                     type="button"
                     className={clsx(s.bentoSeasonItem, isActive && s.bentoSeasonItemActive)}
                     onClick={() => onSelectSeason(ss.season_number)}
-                    aria-label={t('details.seasonProgress', { season: ss.season_number, watched: sWatched, total: sTotal })}
+                    aria-label={getSeasonProgressLabel(ss.season_number, sWatched, sTotal)}
                   >
                     <div className={s.bentoSeasonItemInfo}>
-                      <span className={s.bentoSeasonNum}>S{ss.season_number}</span>
+                      <span className={s.bentoSeasonNum}>{getSeasonLabel(ss.season_number)}</span>
                       <span className={s.bentoSeasonCount}>{sWatched}/{sTotal}</span>
                     </div>
                     {isAllW && (
@@ -118,7 +147,7 @@ export function TitleDetailBento({
                 </div>
                 <div className={s.progressHeaderRow}>
                   <div className={s.progressLabel}>
-                    {t('details.seasonProgress', { season: current.season_number, watched, total })}
+                    {getSeasonProgressLabel(current.season_number, watched, total)}
                   </div>
                   <button
                     type="button"
@@ -149,7 +178,7 @@ export function TitleDetailBento({
           <div className={s.bentoEpisodesCol}>
             <div className={s.bentoEpisodesHeader}>
               <span className={s.bentoSectionTitle}>
-                {t('details.bentoEpisodesHeader')} {current ? `— S${current.season_number}` : ''}
+                {t('details.bentoEpisodesHeader')} {current ? `— ${getSeasonLabel(current.season_number)}` : ''}
               </span>
               <div className={s.bentoEpisodesHeaderRight}>
                 <button
@@ -179,13 +208,18 @@ export function TitleDetailBento({
             )}
 
             {/* Scrollable episode list */}
-            {current && ((current.episodes ?? []).length > 0 || activeSeasonSideStories.length > 0) && (
+            {current && (episodeRowsWithCatchUp.length > 0 || activeSeasonSideStories.length > 0) && (
               <div className={s.bentoEpisodeScroll}>
-                {[...(current.episodes ?? [])]
-                  .sort((a, b) => a.episode - b.episode)
-                  .map((ep) => (
-                    <EpisodeRow key={ep.id} episode={ep} onToggle={onEpisodeToggle} spoilerShield={spoilerShield} />
-                  ))}
+                {episodeRowsWithCatchUp.map(({ ep, unwatchedUpToIds }) => (
+                  <EpisodeRow
+                    key={ep.id}
+                    episode={ep}
+                    onToggle={onEpisodeToggle}
+                    spoilerShield={spoilerShield}
+                    unwatchedUpToIds={unwatchedUpToIds}
+                    onMarkUpToHere={(ids) => onMarkUpToHere(current, ids)}
+                  />
+                ))}
 
                 {/* Side stories for the active season */}
                 {activeSeasonSideStories.length > 0 && (
@@ -202,7 +236,7 @@ export function TitleDetailBento({
       )}
 
       {/* AniList strip for anime series without seasons */}
-      {sortedSeasons.length === 0 && title.is_anime && (
+      {orderedSeasons.length === 0 && title.is_anime && (
         <SeasonAniListStrip
           season={buildFallbackAnimeSeason(title)}
           onEdit={() => onRematchSeason(0)}
@@ -210,7 +244,7 @@ export function TitleDetailBento({
       )}
 
       {/* Empty state for series without seasons/episodes */}
-      {(sortedSeasons.length === 0 ||
+      {(orderedSeasons.length === 0 ||
         ((current?.episodes ?? []).length === 0 && activeSeasonSideStories.length === 0)) && (
         <div className={s.emptyEpisodes}>
           <span>{t('details.noEpisodesYet')}</span>

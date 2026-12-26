@@ -29,7 +29,7 @@ import { PersonalNotesCard } from '../components/PersonalNotesCard'
 import { RecommendationsCarousel } from '../components/RecommendationsCarousel'
 import { TitleDetailTopBar, TitleDetailHero } from '../components/TitleDetailHero'
 import { TitleDetailRatingsCard } from '../components/TitleDetailRatingsCard'
-import { TitleDetailBento } from '../components/TitleDetailBento'
+import { TitleDetailBento, sortSeasonsRegularFirst } from '../components/TitleDetailBento'
 import { TitleDetailCastCrew } from '../components/TitleDetailCastCrew'
 import { routeTo } from '../routes'
 import { useTitleStore } from '../store'
@@ -122,7 +122,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   const invalidate = useTitleStore((st) => st.invalidate)
 
   const sortedSeasons = useMemo(
-    () => [...(title?.seasons ?? [])].sort((a, b) => a.season_number - b.season_number),
+    () => sortSeasonsRegularFirst(title?.seasons ?? []),
     [title?.id, title?.seasons]
   )
 
@@ -215,6 +215,71 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             }),
           })
           await mutate()
+        },
+      })
+    } catch {
+      setActionError(t('details.failedUpdateSeason'))
+      mutate()
+    }
+  }
+
+  const handleMarkUpToHere = async (season: Season, episodeIds: number[]) => {
+    if (episodeIds.length === 0) return
+    const targetIds = [...episodeIds]
+    const targetIdSet = new Set(targetIds)
+    const prevTitle = title
+    const seasonLabel = season.season_number === 0 ? t('details.seasonSpecials') : `S${season.season_number}`
+
+    setData((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        seasons: (prev.seasons ?? []).map((ss) => {
+          if (ss.id !== season.id) return ss
+          return {
+            ...ss,
+            episodes: (ss.episodes ?? []).map((e) =>
+              targetIdSet.has(e.id) ? { ...e, watched: true } : e
+            ),
+          }
+        }),
+      }
+    })
+
+    try {
+      const updated = await apiFetch<Title>(`/titles/${title.id}/episodes/batch-watch`, {
+        method: 'POST',
+        body: JSON.stringify({
+          episode_ids: targetIds,
+          watched: true,
+        }),
+      })
+      if (updated && updated.id) {
+        setData(updated)
+      } else {
+        await mutate()
+      }
+
+      showUndo({
+        message:
+          targetIds.length === 1
+            ? t('undo.episodesMarkedUpToOne', { season: seasonLabel })
+            : t('undo.episodesMarkedUpTo', { count: targetIds.length, season: seasonLabel }),
+        onUndo: async () => {
+          setData(prevTitle)
+          try {
+            await apiFetch(`/titles/${title.id}/episodes/batch-watch`, {
+              method: 'POST',
+              body: JSON.stringify({
+                episode_ids: targetIds,
+                watched: false,
+              }),
+            })
+            await mutate()
+          } catch {
+            setActionError(t('details.failedUpdateSeason'))
+            await mutate()
+          }
         },
       })
     } catch {
@@ -331,10 +396,10 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
         return
       }
 
-      // Keys '1'..'9': switch active season
+      // Keys '1'..'9': switch active season (Specials S0 excluded)
       if (e.key >= '1' && e.key <= '9') {
         const seasonNum = parseInt(e.key, 10)
-        const targetSeason = sortedSeasons.find((s) => s.season_number === seasonNum)
+        const targetSeason = sortedSeasons.find((s) => s.season_number > 0 && s.season_number === seasonNum)
         if (targetSeason) {
           e.preventDefault()
           setActiveSeason(targetSeason.season_number)
@@ -944,6 +1009,7 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
             spoilerShield={spoilerShield}
             onSelectSeason={setActiveSeason}
             onSeasonToggleAll={handleSeasonToggleAll}
+            onMarkUpToHere={handleMarkUpToHere}
             onEpisodeToggle={handleEpisodeToggle}
             onToggleSideStoryWatched={handleToggleSideStoryWatched}
             onToggleSpoilerShield={handleToggleSpoilerShield}

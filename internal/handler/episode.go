@@ -2,12 +2,18 @@ package handler
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+)
+
+const (
+	maxBatchWatchBytes      = 32768
+	maxBatchWatchEpisodeIDs = 2000
 )
 
 type EpisodeHandler struct {
@@ -81,8 +87,11 @@ func (h *EpisodeHandler) BatchMarkWatched(w http.ResponseWriter, r *http.Request
 		EpisodeIDs []int64 `json:"episode_ids"`
 		Watched    *bool   `json:"watched"`
 	}
-	if err := httputil.ReadJSON(r, &body, 4096); err != nil {
+	if err := httputil.ReadJSON(r, &body, maxBatchWatchBytes); err != nil {
 		return httputil.BadRequest("Invalid request")
+	}
+	if len(body.EpisodeIDs) > maxBatchWatchEpisodeIDs {
+		return httputil.BadRequest(fmt.Sprintf("Too many episode IDs (max %d)", maxBatchWatchEpisodeIDs))
 	}
 
 	if body.Watched != nil && !*body.Watched {
