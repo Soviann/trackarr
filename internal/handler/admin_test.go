@@ -863,7 +863,7 @@ func TestAdminHandler_RunSchedulerJob(t *testing.T) {
 					TrustedProxyCIDRs:         []net.IPNet{*loopbackNet},
 					TrustedProxyAllowedEmails: []string{"admin@example.com"},
 				}
-				mux := router.NewWithDeps(ctx, cfg, db, db, embed.FS{}, nil, nil, &wg, nil, nil, sched)
+				mux := router.NewWithDeps(ctx, cfg, db, db, embed.FS{}, nil, nil, &wg, nil, nil, sched, nil)
 
 				req := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/maintenance/run", nil)
 				switch tc.authMode {
