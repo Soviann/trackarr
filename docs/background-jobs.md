@@ -148,5 +148,21 @@ To avoid SQLite corruption, `database is locked` panics, and orphaned `running` 
   - **Cursor Persistence**: Job state and cursor (`cursor_id`, `processed_titles`, `total_titles`, `status`) are saved in the `settings` table (`refresh_job_progress`) after every batch, enabling graceful pause, cancel, and resumption across container restarts.
   - **Real-Time Status & Controls**: `GET /api/admin/refresh-all/status` exposes current progress and active title name; `POST /api/admin/refresh-all/cancel` pauses or cancels the job. The UI provides a live progress bar, pause/resume, and full restart controls (`?restart=true`).
 
+### Manual Scheduler Job Triggers (`RunJobNow`)
+Five scheduled jobs can be started on demand from `/admin/diagnostics` or via `POST /api/admin/scheduler/{job}/run`:
+- `covers_fetch` (`SchedulerJobCoversFetch`)
+- `extended_credits` (`SchedulerJobExtendedCredits`)
+- `jellyfin_unwatched` (`SchedulerJobJellyfinUnwatched`)
+- `maintenance` (`SchedulerJobMaintenance`)
+- `metadata_refresh` (`SchedulerJobMetadataRefresh`)
+
+Other jobs (such as `covers_cleanup`) and unknown names are rejected with `ErrUnknownSchedulerJob` (`400 Bad Request`). The route lives strictly inside `mw.JWTAuth`, so API keys receive `401 Unauthorized` regardless of scope.
+
+**Concurrency and shutdown safety:**
+- Each allowlisted job has a lazy per-job `sync.Mutex` (`Scheduler.jobLock`) shared by both scheduled passes and `RunJobNow`. Scheduled passes skip cleanly if a manual run is active, and `RunJobNow` calls `TryLock()` before spawning its goroutine, returning `ErrSchedulerJobRunning` (`409 Conflict`) without a race window. Different jobs can run in parallel.
+- `RunJobNow` calls `shutdownWG.Add(1)` synchronously before launching the goroutine (the HTTP handler does not double-count it). A `defer recover()` logs panics and records `status: "error"` before releasing the mutex and `shutdownWG`.
+- A cancelled context exits cleanly without running job logic, and a `nil` required dependency records `status: "skipped"` with summary `"not configured"`.
+- On success, the endpoint returns `202 Accepted` with `{"job": "<name>", "status": "started"}`. `Scheduler.JobStatuses()` continues to report only jobs that have executed, while `/admin/diagnostics` always lists all five allowlisted jobs (showing *Never run* until first execution) and renders non-allowlisted jobs as read-only.
+
 ### Environment & CLI Flags
 - `DISABLE_BACKGROUND_TASKS=true`: Disables the scheduler (24h ticker, 04:30 maintenance, and scheduled Jellyfin unwatched media sync) as well as the task queue worker loop. Recommended during bulk imports (`trackarr import`) and automated database migrations.
