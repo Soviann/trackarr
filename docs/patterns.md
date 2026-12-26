@@ -105,7 +105,7 @@
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
 | `JellyfinSyncService` | `internal/service/jellyfin_client.go`, `jellyfin_ratings.go`, `jellyfin_unwatched.go`, `jellyfin_catchup.go` | Outbound rating synchronization (with direct `external_source_id`/`AnyProviderIdEquals` resolution and short-TTL cache), scheduled/manual inbound unwatched movie & series sync, and manual idempotent watched-media catchup via Jellyfin REST API | `docs/integrations.md` |
 | `PlexService` | `internal/service/plex.go` | Plex webhook ingestion (`media.scrobble`, `media.rate`, `media.play`, `media.resume`, `media.stop`) | `docs/integrations.md` |
-| `ArrService` | `internal/service/arr_client.go`, `arr_title.go`, `arr_reconcile.go`, `arr_activity.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, and Radarr/Sonarr deletion & exclusion cleanup | `docs/dev/arr-integration.md` |
+| `ArrService` | `internal/service/arr_client.go`, `arr_title.go`, `arr_reconcile.go`, `arr_activity.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, deletion/exclusion cleanup, deduplicated NAS `disk_space[]`, and queue item removal | `docs/dev/arr-integration.md` |
 | `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, push alerts, and emit post-commit `title.mutated` SSE (`SetEventBroker`, skipping no-ops) | `docs/integrations.md` |
 | `AniListPushService` | `internal/service/anilist_push.go` | AniList GraphQL state push (per season part / movie) and shared post-commit `flagAniListTokenInvalid` expiry alert (`EventAniListTokenExpired`) | `docs/dev/anilist-sync.md` |
 | `AniListSyncService` | `internal/service/anilist_sync.go` | AniList mapping coverage, deduplicated bulk outbound push (`PushAllToAniList`), and manual idempotent inbound list sync (`SyncInboundFromAniList`, dry-run by default) | `docs/dev/anilist-sync.md` |
@@ -116,7 +116,7 @@
 | `APILimiter` | `internal/service/ratelimiter.go` | Global 2 rps token bucket for external APIs | `docs/patterns.md` |
 | `CalendarService` | `internal/service/calendar.go` | RFC 5545 iCalendar generation (with configurable same-day episode grouping via `ical_group_same_day`), token rotation & range queries | `docs/user-guide.md` |
 | `BackgroundService` / `MetadataSyncService` | `internal/service/background.go` | Title metadata enrichment, synchronization (TMDB, AniList, TVDB), incremental extended credits catch-up (`CatchUpExtendedCredits`), and post-commit SSE (`refresh.progress`, bulk/single `title.mutated` via `SetEventBroker`) | `docs/background-jobs.md` |
-| `Scheduler` | `internal/service/scheduler.go` | Periodic cron orchestrator (Jellyfin unwatched movie & series sync, daily refresh, extended credits catch-up, cover maintenance, automated backups, wrapped checks) | `docs/background-jobs.md` |
+| `Scheduler` | `internal/service/scheduler.go` | Periodic cron orchestrator (Jellyfin unwatched movie & series sync, daily refresh, extended credits catch-up, cover maintenance, automated backups, wrapped checks) + allowlisted manual `RunJobNow` | `docs/background-jobs.md` |
 | `SeasonAuditService` | `internal/service/seasonaudit.go` | Generalized duplicate movie/series and split anime season detection with direct or season-offset merge engine | `docs/dev/database-model.md` |
 | `SimklImporter` | `internal/service/simkl.go` | Simkl backup archive parser and database populator | `docs/deployment.md` |
 | `TaskQueueWorker` | `internal/service/taskqueue.go` | Asynchronous task execution engine with priority ordering (interactive pushes ahead of bulk enrichment), shared short-TTL Jellyfin item cache, and batch-coalesced post-commit SSE (`title.mutated`, `counts.changed` via `SetEventBroker`) | `docs/background-jobs.md` |
@@ -214,6 +214,7 @@
 | POST | `/api/admin/anilist/push-all` | `adminAniList.PushAll` | Enqueue deduplicated `anilist_push_season`/`anilist_push_movie` tasks for mapped anime (`JWTAuth`, `400` unconfigured, `409` invalid token) |
 | POST | `/api/admin/anilist/sync-inbound` | `adminAniList.SyncInbound` | Manual inbound AniList list sync (`JWTAuth`, defaults `dry_run: true`, `400` bad JSON/unconfigured, `409` invalid token, sanitized `502` upstream error) |
 | `GET` | `/api/admin/diagnostics` | `admin.Diagnostics` | SQLite/WAL, covers, backups, cache stats, scheduler job history & recent client errors |
+| `POST` | `/api/admin/scheduler/{job}/run` | `admin.RunSchedulerJob` | Manually trigger an allowlisted scheduler job (`JWTAuth` only, `202` started, `400` unknown, `409` running) |
 | `GET` | `/api/admin/shares` | `share.ListAdminShares` | List all active public share links with title metadata |
 | `DELETE` | `/api/admin/shares/{id}` | `share.RevokeAdminShare` | Revoke an active public share link by ID |
 | GET | `/api/admin/tasks` | `admin.ListTasks` | Task queue inspection |
@@ -257,13 +258,14 @@
 | GET | `/api/arr/{app}/rootfolder` | `arr.ProxyRootFolder` | Proxy root folder options from Radarr/Sonarr |
 | GET | `/api/arr/{app}/qualityprofile` | `arr.ProxyQualityProfile` | Proxy quality profile options from Radarr/Sonarr |
 | GET | `/api/arr/title/{id}` | `arr.GetTitleArr` | Get title Arr configuration, live status, episode counts, and Sonarr season details |
-| GET | `/api/arr/activity` | `arr.GetActivity` | Live Radarr/Sonarr queue items (reconciled to `title_id`) & health issues (`arr:read`, 15s cache) |
+| GET | `/api/arr/activity` | `arr.GetActivity` | Live Radarr/Sonarr queue items (reconciled to `title_id`), health issues, and deduplicated `disk_space[]` (`arr:read`, 15s cache) |
 | PUT | `/api/arr/title/{id}` | `arr.UpdateTitleArr` | Update title Arr configuration and status |
 | DELETE | `/api/arr/title/{id}` | `arr.DeleteTitleArr` | Delete movie from Radarr or series from Sonarr (`delete_files`, `add_import_exclusion`), clearing Arr ID, title/episode `downloaded_at`, and updating `sonarr_deleted_at` |
 | PUT | `/api/arr/title/{id}/seasons/{seasonNumber}` | `arr.UpdateSeasonMonitoring` | Toggle `monitored` for a single Sonarr season and return updated `ArrTitleDetails` |
 | POST | `/api/arr/title/{id}/search` | `arr.SearchTitleArr` | Trigger immediate `MoviesSearch` (Radarr) or `SeriesSearch` (Sonarr) command |
 | POST | `/api/arr/push/{id}` | `arr.PushToArr` | Send title directly to Radarr / Sonarr |
 | POST | `/api/arr/queue/{id}/push` | `arr.PushToArr` | Push title from queue directly to Radarr / Sonarr |
+| DELETE | `/api/arr/queue/{app}/{queueID}` | `arr.RemoveQueueItem` | Remove item from Radarr/Sonarr queue (`arr:write`, `remove_from_client=true`, `blocklist=false`, invalidates activity cache) |
 | POST | `/api/client-errors` | `clientErrors.Handle` | Client-side error reporting |
 
 ### In-Memory Read Cache (`internal/cache/`)
@@ -355,7 +357,7 @@
 | `CalendarIcalModal` | `components/CalendarIcalModal.tsx` | iCal subscription modal built on `BottomSheet` (1-click URL copy, Apple/Google links, and token rotation) |
 | `PersonFilmographyDrawer` | `components/PersonFilmographyDrawer.tsx` | Slide-up modal sheet listing role-filtered filmography and library titles for a given cast/crew member (`actor`, `director`, `writer`, `composer`) with role icon/label and link to `/person/:name?role=...` |
 | `PrimeBadge` | `components/PrimeBadge.tsx` | Amazon Prime Video source badge |
-| `ConfirmationDrawer` | `components/ConfirmationDrawer.tsx` | Slide-up confirmation modal with affirmative/cancel actions (safeguards mass confirm in MatchReview, season merges in AdminSeasonAudit, disconnect in AdminAniList, re-adding deleted series in TitleDetail) |
+| `ConfirmationDrawer` | `components/ConfirmationDrawer.tsx` | Slide-up confirmation modal with affirmative/cancel actions and optional `children` slot (mass confirm in MatchReview, season merges in AdminSeasonAudit, disconnect in AdminAniList, re-adding deleted series in TitleDetail, queue removal options in AdminDiagnostics) |
 | `ArrUnlinkDrawer` | `components/ArrUnlinkDrawer.tsx` | Slide-up 3-way modal prompting whether to delete from Arr or unlink only upon rematch or external ID modification |
 | `UndoSnackbar` | `components/UndoSnackbar.tsx` | Universal floating undo notification with perimeter radial/clock timer countdown (5s) for state-changing actions (+1, episode/movie mark, title deletion) |
 | `CollapsibleSection` | `components/CollapsibleSection.tsx` | Foldable accordion container with toggle indicator |
@@ -404,7 +406,7 @@
 | `/admin/auth` | `AdminAuth` | `pages/AdminAuth.tsx` | Authentication & Security (840px): Access mode (hybrid/local/Google OAuth), local credentials, emergency recovery key, trusted-proxy status notice, API Keys management, and sticky AdminHeader |
 | `/admin/arr` | `AdminArr` | `pages/AdminArr.tsx` | Arr Stack management: Radarr, Sonarr & Prowlarr connection settings, live connection tests, 2-column desktop grid for standard/anime defaults, and sticky AdminHeader |
 | `/admin/tasks` | `AdminTasks` | `pages/AdminTasks.tsx` | Background task queue & diagnostics: widescreen scannable layout (1200px), sticky AdminHeader, and centered floating batch action bar supporting bulk delete and dead-only **Retry selected** (`POST /api/admin/tasks/batch-retry`) |
-| `/admin/diagnostics` | `AdminDiagnostics` | `pages/AdminDiagnostics.tsx` | Diagnostics Center: live `*arr` queue/health, SQLite/WAL storage, cache metrics, scheduler history, backups & recent browser errors |
+| `/admin/diagnostics` | `AdminDiagnostics` | `pages/AdminDiagnostics.tsx` | Diagnostics Center: live `*arr` queue/health with cancel/blocklist removal, NAS disk space gauges, manual *Run* buttons for allowlisted scheduler jobs, SQLite/WAL storage, cache metrics, backups & recent browser errors |
 | `/admin/shares` | `AdminShares` | `pages/AdminShares.tsx` | Centralized management of active public share links with copy URL and 1-click revoke |
 | `/s/:token` | `PublicShare` | `pages/PublicShare.tsx` | Standalone unauthenticated single-title share view (no app nav, OpenGraph meta tags via `SPAHandlerWithShare`) |
 | `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |

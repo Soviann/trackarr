@@ -20,6 +20,14 @@
   text-align: center;
 }
 
+.descriptionWithChildren {
+  margin-bottom: var(--space-lg);
+}
+
+.children {
+  margin-bottom: var(--space-xl);
+}
+
 .actions {
   display: flex;
   gap: var(--space-md);

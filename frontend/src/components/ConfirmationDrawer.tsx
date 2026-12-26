@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import { BottomSheet } from './BottomSheet'
 import { useTranslation } from '../i18n'
@@ -9,6 +10,7 @@ interface ConfirmationDrawerProps {
   onConfirm: () => void | Promise<void>
   title: string
   description?: string
+  children?: ComponentChildren
   confirmText?: string
   cancelText?: string
   isDangerous?: boolean
@@ -20,6 +22,7 @@ export function ConfirmationDrawer({
   onConfirm,
   title,
   description,
+  children,
   confirmText,
   cancelText,
   isDangerous = false
@@ -45,7 +48,12 @@ export function ConfirmationDrawer({
     <BottomSheet open={open} onClose={onClose} ariaLabel={title}>
       <div className={s.content}>
         <div className={s.title}>{title}</div>
-        {description && <div className={s.description}>{description}</div>}
+        {description && (
+          <div className={children ? `${s.description} ${s.descriptionWithChildren}` : s.description}>
+            {description}
+          </div>
+        )}
+        {children && <div className={s.children}>{children}</div>}
         <div className={s.actions}>
           <button className={s.cancelBtn} onClick={onClose} disabled={pending}>
             {cancelText ?? t('common.cancel')}

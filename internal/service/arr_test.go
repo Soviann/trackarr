@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2188,9 +2189,9 @@ func TestArrService_GetActiveQueue(t *testing.T) {
 			TVDBID:      &tvdbID,
 		}, []model.TitleName{{Name: "Breaking Bad", Language: "en", IsPrimary: true}})
 
-		var radarrCalls int
+		var radarrCalls atomic.Int32
 		radarrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			radarrCalls++
+			radarrCalls.Add(1)
 			switch r.URL.Path {
 			case "/api/v3/queue":
 				_, _ = w.Write([]byte(`{"records":[{"id":1,"movieId":101,"title":"Inception.2010","status":"downloading","trackedDownloadStatus":"ok","trackedDownloadState":"downloading","size":1000,"sizeleft":250,"timeleft":"00:03:00","protocol":"torrent","downloadClient":"qBittorrent","movie":{"id":101,"tmdbId":27205,"title":"Inception"}}]}`))
@@ -2242,10 +2243,10 @@ func TestArrService_GetActiveQueue(t *testing.T) {
 		assert.Equal(t, 1, *res.Queue[1].SeasonNumber)
 
 		// Second call within 15s hits cache (no extra HTTP requests)
-		callsBefore := radarrCalls
+		callsBefore := radarrCalls.Load()
 		res2, err := svc.GetActiveQueue(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, callsBefore, radarrCalls)
+		assert.Equal(t, callsBefore, radarrCalls.Load())
 		assert.Len(t, res2.Queue, 2)
 	})
 

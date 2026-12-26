@@ -52,10 +52,14 @@ func (f *fakeJellyfinMovieSyncer) SyncUnwatchedMovies(ctx context.Context) (Jell
 type fakeCoverSyncer struct {
 	fetchCalls   atomic.Int32
 	cleanupCalls atomic.Int32
+	onFetch      func()
 }
 
 func (f *fakeCoverSyncer) FetchMissingCovers(ctx context.Context) int {
 	f.fetchCalls.Add(1)
+	if f.onFetch != nil {
+		f.onFetch()
+	}
 	return 0
 }
 
@@ -571,4 +575,310 @@ func TestScheduler_JobStatuses(t *testing.T) {
 	assert.Equal(t, "maintenance", statuses[0].Job)
 	assert.Equal(t, "ok", statuses[0].Status)
 	assert.False(t, statuses[0].LastRunAt.IsZero())
+}
+
+func TestScheduler_RunnableAllowlist(t *testing.T) {
+	want := []string{
+		SchedulerJobCoversFetch,
+		SchedulerJobExtendedCredits,
+		SchedulerJobJellyfinUnwatched,
+		SchedulerJobMaintenance,
+		SchedulerJobMetadataRefresh,
+	}
+	got := RunnableSchedulerJobs()
+	assert.Equal(t, want, got)
+
+	// Mutating the returned slice must not corrupt the allowlist.
+	got[0] = "mutated"
+	assert.Equal(t, want, RunnableSchedulerJobs())
+
+	for _, job := range want {
+		assert.True(t, IsRunnableSchedulerJob(job), "expected %q to be runnable", job)
+	}
+	for _, invalid := range []string{"", "covers_cleanup", "unknown", " covers_fetch ", "COVERS_FETCH"} {
+		assert.False(t, IsRunnableSchedulerJob(invalid), "expected %q to be rejected", invalid)
+	}
+}
+
+func TestScheduler_RunJobNow_ValidationAndNilSafety(t *testing.T) {
+	var nilSched *Scheduler
+	assert.ErrorIs(t, nilSched.RunJobNow(context.Background(), SchedulerJobMaintenance), ErrUnknownSchedulerJob)
+
+	sched := NewScheduler(nil, nil, nil, nil, nil)
+	for _, invalid := range []string{"", "covers_cleanup", "unknown", " covers_fetch "} {
+		assert.ErrorIs(t, sched.RunJobNow(context.Background(), invalid), ErrUnknownSchedulerJob)
+	}
+}
+
+func TestScheduler_RunJobNow_NominalAllJobs(t *testing.T) {
+	db := setupSchedulerTestDB(t)
+	covers := &fakeCoverSyncer{}
+	catchUpper := &fakeCreditsCatchUpper{}
+	jfSyncer := &fakeJellyfinMovieSyncer{summary: JellyfinMovieSyncSummary{Fetched: 3, Created: 1}}
+	metaSyncer := &fakeMetadataSyncer{}
+
+	sched := NewScheduler(db, metaSyncer, covers, nil, nil)
+	sched.SetExtendedCreditsCatchUpper(catchUpper)
+	sched.SetJellyfinMovieSyncer(jfSyncer)
+
+	var wg sync.WaitGroup
+	sched.SetShutdownWG(&wg)
+
+	for _, job := range RunnableSchedulerJobs() {
+		require.NoError(t, sched.RunJobNow(context.Background(), job), "job=%s", job)
+	}
+	wg.Wait()
+
+	assert.Equal(t, int32(1), covers.fetchCalls.Load())
+	assert.Equal(t, int32(1), catchUpper.calls.Load())
+	assert.Equal(t, int32(1), jfSyncer.calls.Load())
+	assert.Equal(t, int32(1), metaSyncer.refreshCalls.Load())
+
+	statuses := sched.JobStatuses()
+	require.Len(t, statuses, 5)
+	for _, st := range statuses {
+		assert.Equal(t, "ok", st.Status, "job=%s", st.Job)
+		assert.False(t, st.LastRunAt.IsZero(), "job=%s", st.Job)
+	}
+}
+
+func TestScheduler_RunJobNow_NilContextAndZeroValueSkipped(t *testing.T) {
+	// Zero-value Scheduler must lazily initialize jobMu and record "skipped" for nil deps.
+	var zeroSched Scheduler
+	var wg sync.WaitGroup
+	zeroSched.SetShutdownWG(&wg)
+
+	for _, job := range RunnableSchedulerJobs() {
+		// Pass nil context to verify fallback to context.Background().
+		//nolint:staticcheck // intentionally testing nil context fallback
+		require.NoError(t, zeroSched.RunJobNow(nil, job), "job=%s", job)
+	}
+	wg.Wait()
+
+	statuses := zeroSched.JobStatuses()
+	require.Len(t, statuses, 5)
+	for _, st := range statuses {
+		assert.Equal(t, "skipped", st.Status, "job=%s", st.Job)
+		assert.Equal(t, "not configured", st.Summary, "job=%s", st.Job)
+	}
+}
+
+func TestScheduler_RunJobNow_CancelledContextSkipsWork(t *testing.T) {
+	covers := &fakeCoverSyncer{}
+	sched := NewScheduler(nil, nil, covers, nil, nil)
+	var wg sync.WaitGroup
+	sched.SetShutdownWG(&wg)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.NoError(t, sched.RunJobNow(ctx, SchedulerJobCoversFetch))
+	wg.Wait()
+
+	assert.Equal(t, int32(0), covers.fetchCalls.Load())
+	assert.Empty(t, sched.JobStatuses())
+}
+
+func TestScheduler_RunJobNow_SameJobConflictAndParallelDifferentJobs(t *testing.T) {
+	coversStarted := make(chan struct{})
+	coversRelease := make(chan struct{})
+	covers := &fakeCoverSyncer{
+		onFetch: func() {
+			close(coversStarted)
+			<-coversRelease
+		},
+	}
+
+	metaStarted := make(chan struct{})
+	metaRelease := make(chan struct{})
+	meta := &fakeMetadataSyncer{
+		onRefresh: func() {
+			close(metaStarted)
+			<-metaRelease
+		},
+	}
+
+	sched := NewScheduler(nil, meta, covers, nil, nil)
+	var wg sync.WaitGroup
+	sched.SetShutdownWG(&wg)
+
+	// Start covers_fetch manually and wait until it is executing.
+	require.NoError(t, sched.RunJobNow(context.Background(), SchedulerJobCoversFetch))
+	<-coversStarted
+
+	// Same job must immediately return ErrSchedulerJobRunning.
+	assert.ErrorIs(t, sched.RunJobNow(context.Background(), SchedulerJobCoversFetch), ErrSchedulerJobRunning)
+
+	// Different job must execute concurrently while covers_fetch is still blocked.
+	require.NoError(t, sched.RunJobNow(context.Background(), SchedulerJobMetadataRefresh))
+	select {
+	case <-metaStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("metadata_refresh did not run in parallel with covers_fetch")
+	}
+
+	close(coversRelease)
+	close(metaRelease)
+	wg.Wait()
+
+	// After completion and wg.Wait(), mutex is released and the same job can run again.
+	covers.onFetch = nil
+	require.NoError(t, sched.RunJobNow(context.Background(), SchedulerJobCoversFetch))
+	wg.Wait()
+	assert.Equal(t, int32(2), covers.fetchCalls.Load())
+}
+
+func TestScheduler_RunJobNow_ScheduledAndManualLockContention(t *testing.T) {
+	t.Run("scheduled skips while manual holds lock", func(t *testing.T) {
+		coversStarted := make(chan struct{})
+		coversRelease := make(chan struct{})
+		covers := &fakeCoverSyncer{
+			onFetch: func() {
+				if coversStarted != nil {
+					close(coversStarted)
+					<-coversRelease
+				}
+			},
+		}
+
+		sched := NewScheduler(nil, nil, covers, nil, nil)
+		var wg sync.WaitGroup
+		sched.SetShutdownWG(&wg)
+
+		require.NoError(t, sched.RunJobNow(context.Background(), SchedulerJobCoversFetch))
+		<-coversStarted
+
+		// Scheduled helper must skip without invoking FetchMissingCovers again.
+		sched.fetchMissingCovers(context.Background())
+		assert.Equal(t, int32(1), covers.fetchCalls.Load())
+
+		close(coversRelease)
+		wg.Wait()
+	})
+
+	t.Run("manual returns ErrSchedulerJobRunning while scheduled holds lock", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			job         string
+			setup       func(t *testing.T, onStart func()) *Scheduler
+			runSchedule func(s *Scheduler)
+		}{
+			{
+				name: SchedulerJobCoversFetch,
+				job:  SchedulerJobCoversFetch,
+				setup: func(_ *testing.T, onStart func()) *Scheduler {
+					return NewScheduler(nil, nil, &fakeCoverSyncer{onFetch: onStart}, nil, nil)
+				},
+				runSchedule: func(s *Scheduler) { s.fetchMissingCovers(context.Background()) },
+			},
+			{
+				name: SchedulerJobMetadataRefresh,
+				job:  SchedulerJobMetadataRefresh,
+				setup: func(_ *testing.T, onStart func()) *Scheduler {
+					return NewScheduler(nil, &fakeMetadataSyncer{onRefresh: onStart}, nil, nil, nil)
+				},
+				runSchedule: func(s *Scheduler) { s.refreshMetadata(context.Background(), "scheduled test") },
+			},
+			{
+				name: SchedulerJobExtendedCredits,
+				job:  SchedulerJobExtendedCredits,
+				setup: func(_ *testing.T, onStart func()) *Scheduler {
+					s := NewScheduler(nil, nil, nil, nil, nil)
+					s.SetExtendedCreditsCatchUpper(&fakeCreditsCatchUpper{onCatchUp: onStart})
+					return s
+				},
+				runSchedule: func(s *Scheduler) { s.catchUpExtendedCredits(context.Background()) },
+			},
+			{
+				name: SchedulerJobJellyfinUnwatched,
+				job:  SchedulerJobJellyfinUnwatched,
+				setup: func(_ *testing.T, onStart func()) *Scheduler {
+					s := NewScheduler(nil, nil, nil, nil, nil)
+					s.SetJellyfinMovieSyncer(&fakeJellyfinMovieSyncer{onSync: onStart})
+					return s
+				},
+				runSchedule: func(s *Scheduler) { s.syncJellyfinMovies(context.Background()) },
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				started := make(chan struct{})
+				release := make(chan struct{})
+				sched := tc.setup(t, func() {
+					close(started)
+					<-release
+				})
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					tc.runSchedule(sched)
+				}()
+				<-started
+
+				assert.ErrorIs(t, sched.RunJobNow(context.Background(), tc.job), ErrSchedulerJobRunning)
+
+				close(release)
+				<-done
+			})
+		}
+
+		// Maintenance lock contention via direct mutex hold (since RunMaintenance is fast on :memory:).
+		t.Run(SchedulerJobMaintenance, func(t *testing.T) {
+			db := setupSchedulerTestDB(t)
+			sched := NewScheduler(db, nil, nil, nil, nil)
+			mu := sched.jobLock(SchedulerJobMaintenance)
+			mu.Lock()
+			assert.ErrorIs(t, sched.RunJobNow(context.Background(), SchedulerJobMaintenance), ErrSchedulerJobRunning)
+			sched.RunMaintenance(context.Background())
+			assert.Empty(t, sched.JobStatuses(), "scheduled maintenance must skip when mutex is held")
+			mu.Unlock()
+		})
+	})
+}
+
+func TestScheduler_RunJobNow_PanicRecoveryReleasesLockAndWG(t *testing.T) {
+	shouldPanic := atomic.Bool{}
+	shouldPanic.Store(true)
+	covers := &fakeCoverSyncer{
+		onFetch: func() {
+			if shouldPanic.Load() {
+				panic("boom")
+			}
+		},
+	}
+
+	sched := NewScheduler(nil, nil, covers, nil, nil)
+	var wg sync.WaitGroup
+	sched.SetShutdownWG(&wg)
+
+	require.NoError(t, sched.RunJobNow(context.Background(), SchedulerJobCoversFetch))
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdownWG did not complete after job panic")
+	}
+
+	statuses := sched.JobStatuses()
+	require.Len(t, statuses, 1)
+	assert.Equal(t, SchedulerJobCoversFetch, statuses[0].Job)
+	assert.Equal(t, "error", statuses[0].Status)
+	assert.Contains(t, statuses[0].LastError, "panic: boom")
+
+	// Mutex must have been released so the next manual trigger succeeds.
+	shouldPanic.Store(false)
+	require.NoError(t, sched.RunJobNow(context.Background(), SchedulerJobCoversFetch))
+	wg.Wait()
+
+	statuses = sched.JobStatuses()
+	require.Len(t, statuses, 1)
+	assert.Equal(t, "ok", statuses[0].Status)
+	assert.Empty(t, statuses[0].LastError)
 }
