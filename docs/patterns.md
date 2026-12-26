@@ -38,7 +38,7 @@
 | `backfill-accents` | `cmd/backfill_accents.go` | Extract and persist dominant cover accent colors (`--force` flag). |
 | `reset-password` | `cmd/reset_password.go` | Reset admin password and output a fresh emergency recovery key (`--password`, `--username`). |
 | `sync-jellyfin-ratings` | `cmd/sync_jellyfin_ratings.go` | Outbound batch rating synchronization from Trackarr to Jellyfin library (`--dry-run`). |
-| `trackarr-mcp` | `cmd/trackarr-mcp/` | Standalone native Go Model Context Protocol (MCP) server (21 tools, 2 resources, 3 prompts, `stdio` & Bearer-authenticated Streamable HTTP). |
+| `trackarr-mcp` | `cmd/trackarr-mcp/` | Standalone native Go Model Context Protocol (MCP) server (27 tools, 2 resources, 3 prompts, `stdio` & Bearer-authenticated Streamable HTTP). |
 | `make version` | `Makefile` | Print Trackarr version (`Trackarr vX.Y.Z`). |
 | `make build` | `Makefile` | Build standalone production binary with dynamic `-ldflags` (`./tmp/trackarr`). |
 | `make build-mcp` | `Makefile` | Build standalone MCP server binary with dynamic `-ldflags` (`./tmp/trackarr-mcp`). |
@@ -105,7 +105,7 @@
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
 | `JellyfinSyncService` | `internal/service/jellyfin_client.go`, `jellyfin_ratings.go`, `jellyfin_unwatched.go`, `jellyfin_catchup.go` | Outbound rating synchronization (with direct `external_source_id`/`AnyProviderIdEquals` resolution and short-TTL cache), scheduled/manual inbound unwatched movie & series sync, and manual idempotent watched-media catchup via Jellyfin REST API | `docs/integrations.md` |
 | `PlexService` | `internal/service/plex.go` | Plex webhook ingestion (`media.scrobble`, `media.rate`, `media.play`, `media.resume`, `media.stop`) | `docs/integrations.md` |
-| `ArrService` | `internal/service/arr.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, and Radarr/Sonarr deletion & exclusion cleanup | `docs/dev/arr-integration.md` |
+| `ArrService` | `internal/service/arr_client.go`, `arr_title.go`, `arr_reconcile.go`, `arr_activity.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, and Radarr/Sonarr deletion & exclusion cleanup | `docs/dev/arr-integration.md` |
 | `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, push alerts, and emit post-commit `title.mutated` SSE (`SetEventBroker`, skipping no-ops) | `docs/integrations.md` |
 | `AniListPushService` | `internal/service/anilist_push.go` | AniList GraphQL state push (per season part / movie) and shared post-commit `flagAniListTokenInvalid` expiry alert (`EventAniListTokenExpired`) | `docs/dev/anilist-sync.md` |
 | `AniListSyncService` | `internal/service/anilist_sync.go` | AniList mapping coverage, deduplicated bulk outbound push (`PushAllToAniList`), and manual idempotent inbound list sync (`SyncInboundFromAniList`, dry-run by default) | `docs/dev/anilist-sync.md` |
