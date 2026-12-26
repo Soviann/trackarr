@@ -50,6 +50,7 @@ graph TD
 1. **Shared Rate Limiting (`APILimiter`)**: Background refresh, cover downloads, and task queue workers share a single 2 requests/second token bucket (burst 1) to avoid triggering provider 429 rate limits across parallel goroutines.
 2. **Crash-Safe Queue Persistence**: All tasks are stored in SQLite (`task_queue`). Stuck tasks in `running` state are automatically rescued at startup (`ResetRunning`).
 3. **Graceful Shutdown (`shutdownWG`)**: On `SIGINT`/`SIGTERM`, the HTTP server shuts down while `cmd/serve.go` awaits in-flight worker iterations (up to 10s timeout) before closing the SQLite database, preventing database-locked panics and half-written transactions.
+4. **Shared SSE `EventBroker` (Post-Commit Only)**: `cmd/serve.go` creates one `service.EventBroker` (closed with `defer eventBroker.Close()`) and wires it through `router.NewWithDeps` and `SetEventBroker` into `PlaybackHubService`, `EventStreamHandler`, `LibraryService`, `ArrWebhookService`, `BackgroundService`, and `TaskQueueWorker`. Events are published only after SQLite write transactions commit and outside service mutexes. Failed transactions and no-ops emit nothing.
 
 ---
 
@@ -103,6 +104,7 @@ stateDiagram-v2
 - **Polling Loop**: Every 30 seconds (`time.NewTicker(30 * time.Second)`).
 - **Exponential Backoff**: When a task fails with a retryable error, delay increases with jitter up to a 24-hour maximum.
 - **Circuit Breaker**: On `429 Too Many Requests`, sets worker-wide pause (`pausedUntil`) preventing API hammering.
+- **Coalesced SSE Events**: Each task records mutations in a context-carried outcome only after its database write commits (`handleEnrichment`, including parent creation and season attachment, `handleRefresh`, `handleCoverFetch`, `downloadAniListCover`, `handleArrPush`, `handleSonarrDelete`, and `handleArrReconcile` when `changed > 0`). `countsChanged` is set only after `TaskWriter.Fail` commits a dead transition (`day >= 7 && attempts+1 >= maxAttempts`) or after `TaskWriter.Complete` commits an `enrichment` task. At the end of a `processDueTasks` batch (up to 10 tasks), the worker emits at most one `title.mutated` event (`{title_id, source: "taskqueue"}` for a single title, or `{bulk: true, count, source: "taskqueue"}` for multiple titles or bulk reconciles, deduplicating repeated title IDs) and at most one `counts.changed` event (`{source: "taskqueue"}`). Standalone `ProcessTask` calls emit directly using the same helper.
 
 ### Registered Task Types
 
@@ -147,6 +149,7 @@ To avoid SQLite corruption, `database is locked` panics, and orphaned `running` 
   - **Prioritization**: Scans titles sorted by `last_refreshed_at ASC NULLS FIRST, id ASC` so never-refreshed titles are prioritized before recently updated titles.
   - **Cursor Persistence**: Job state and cursor (`cursor_id`, `processed_titles`, `total_titles`, `status`) are saved in the `settings` table (`refresh_job_progress`) after every batch, enabling graceful pause, cancel, and resumption across container restarts.
   - **Real-Time Status & Controls**: `GET /api/admin/refresh-all/status` exposes current progress and active title name; `POST /api/admin/refresh-all/cancel` pauses or cancels the job. The UI provides a live progress bar, pause/resume, and full restart controls (`?restart=true`).
+  - **Live SSE Progress & Client Behavior**: `BackgroundService` releases `refreshMu` before publishing `refresh.progress`, and emits it only when `saveRefreshJobProgress` commits successfully (on start, pause, failure, checkpoints every 10 titles or the final title, and completion). Batch loops (`refreshTitles`, `runRefreshAllLoop` when `processed > 0`, and `catchUpExtendedCreditsBatch` when `updated > 0`) emit a single bulk `title.mutated` event (`{bulk: true, count, source: "background"}`) at batch end, while `RefreshByID` emits a single `{title_id, source: "background"}` event only when `Refreshed || AutoCompleted || StatusChanged`. In the browser, `Admin` receives `sseConnected` from the single `useEventStream` hook in `app.tsx`, pauses its 2-second status poll while SSE is connected, and handles `refresh.progress` and `counts.changed` directly. `Library`, `ContinueWatching`, and `TitleDetail` debounce `title.mutated` refreshes by 500 ms (`TitleDetail` refreshes only on matching `title_id`, `bulk: true`, or an empty payload).
 
 ### Environment & CLI Flags
 - `DISABLE_BACKGROUND_TASKS=true`: Disables the scheduler (24h ticker, 04:30 maintenance, and scheduled Jellyfin unwatched media sync) as well as the task queue worker loop. Recommended during bulk imports (`trackarr import`) and automated database migrations.
