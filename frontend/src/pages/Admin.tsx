@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'preact/hooks'
 import { route } from 'preact-router'
 import { useApi } from '../hooks/useApi'
+import type { TrackarrSSEDetail } from '../hooks/useEventStream'
 import { apiFetch } from '../api'
 import { routeTo } from '../routes'
 import { useTranslation, getLocaleTag } from '../i18n'
@@ -38,9 +39,9 @@ interface SystemSettings {
   notif_telegram_configured?: boolean
 }
 
-export function Admin({ path }: { path?: string }) {
+export function Admin({ path: _path, sseConnected = false }: { path?: string; sseConnected?: boolean }) {
   const { t } = useTranslation()
-  const { data: counts } = useApi<AdminCounts>('/admin/counts')
+  const { data: counts, mutate: mutateCounts } = useApi<AdminCounts>('/admin/counts')
   const { data: authSettings } = useApi<AuthSettings>('/admin/auth-settings')
   const { data: sysSettings } = useApi<SystemSettings>('/admin/system-settings')
   const { data: appSettings } = useApi<Settings>('/settings')
@@ -59,19 +60,49 @@ export function Admin({ path }: { path?: string }) {
 
   const isMediaServerConfigured = Boolean(appSettings?.jellyfin_configured || appSettings?.plex_last_scrobble_at)
 
-  const { data: refreshProgress, mutate: mutateRefreshProgress } = useApi<RefreshAllProgress>('/admin/refresh-all/status')
+  const {
+    data: refreshProgress,
+    mutate: mutateRefreshProgress,
+    setData: setRefreshProgress,
+  } = useApi<RefreshAllProgress>('/admin/refresh-all/status')
   const [refreshing, setRefreshing] = useState(false)
   const [showRefreshModal, setShowRefreshModal] = useState(false)
   const [showRestartModal, setShowRestartModal] = useState(false)
   const [refreshSuccess, setRefreshSuccess] = useState(false)
 
   useEffect(() => {
-    if (refreshProgress?.status !== 'running') return
+    if (sseConnected || refreshProgress?.status !== 'running') return
     const timer = setInterval(() => {
       mutateRefreshProgress()
     }, 2000)
     return () => clearInterval(timer)
-  }, [refreshProgress?.status, mutateRefreshProgress])
+  }, [sseConnected, refreshProgress?.status, mutateRefreshProgress])
+
+  useEffect(() => {
+    const onSSE = (ev: Event) => {
+      const detail = (ev as CustomEvent<TrackarrSSEDetail>).detail
+      if (!detail) return
+      if (detail.type === 'refresh.progress') {
+        const data = detail.data
+        if (
+          data !== null &&
+          typeof data === 'object' &&
+          !Array.isArray(data) &&
+          typeof (data as Record<string, unknown>).status === 'string'
+        ) {
+          setRefreshProgress(data as RefreshAllProgress)
+        } else {
+          mutateRefreshProgress()
+        }
+        return
+      }
+      if (detail.type === 'counts.changed') {
+        mutateCounts()
+      }
+    }
+    window.addEventListener('trackarr:sse', onSSE)
+    return () => window.removeEventListener('trackarr:sse', onSSE)
+  }, [setRefreshProgress, mutateRefreshProgress, mutateCounts])
 
   const handleStartRefresh = async (restart = false) => {
     setRefreshing(true)

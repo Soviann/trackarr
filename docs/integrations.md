@@ -153,7 +153,7 @@ Manage your media library and track availability:
 - **Cyan Top Border**: Series is managed and monitored in **Sonarr**.
 - **Arr Icon Badges**: 18px indicator pills on search and list cards.
 - **Direct Arr Push**: Send titles directly to Radarr or Sonarr from the title detail sheet (**Actions ➔ More ➔ Send to Radarr/Sonarr**), or directly from unowned cards in the **Saga & Franchise Hub**.
-- **Prowlarr Releases**: View indexer releases on `/releases` with multi-indexer filtering, year filtering, library presence filtering, 1-click **+ Add** to Trackarr, and 1-tap **Add & Send to Radarr/Sonarr**.
+- **Prowlarr Releases**: View indexer releases on `/releases` with multi-indexer filtering, year filtering, library presence filtering, 1-click **+ Add** to Trackarr, and 1-tap **Add & Send to Radarr/Sonarr**. `ProwlarrService` bounds its in-memory release cache to 64 entries (`golang-lru/v2`), keeping a 10-minute TTL for default listings and a 2-minute TTL for search queries while removing expired entries on lookup.
 
 ### Webhook Notifications, Download Availability & Reconciliation (`/api/webhook/arr/{secret}`):
 - **Real-Time Availability**: Configure Trackarr's Arr webhook URL in Radarr & Sonarr (**Settings ➔ Connect ➔ Webhook**, trigger on *On Download*, *On Upgrade*, *On Movie Delete*, *On Movie File Delete*, *On Series Delete*, and *On Episode File Delete*).
@@ -192,7 +192,7 @@ Trackarr displays streaming badges directly on movie and series detail sheets, i
 
 Trackarr sends localized alerts (French or English, following `metadata_language`) in parallel across Web Push and optional external channels configured under **Admin ➔ Notifications (`/admin/notifications`)**:
 
-- **Web Push (VAPID)**: Browser and PWA push notifications with automatic key generation.
+- **Web Push (VAPID)**: Browser and PWA push notifications with automatic key generation. Payloads accept an optional `tag` via `notifications.WithTag` / `TagFromContext`, falling back to the semantic event name when it differs from the default `notification` event and omitting `tag` when empty. The service worker (`frontend/public/sw.js`) passes `data.tag || 'trackarr'` to group related notifications instead of collapsing every alert under one tag.
 - **ntfy** (primary): Sends `POST <server>/<topic>` with `Title`, `Click` (when `notif_public_url` is set), `Tags`, and optional Bearer token or Basic (`user:password`) authentication. Self-hosted LAN and localhost servers are supported.
 - **Generic JSON Webhook**: Sends `{event, title, body, url, timestamp}` JSON payloads (compatible with WhatsApp bridges, n8n, or custom receivers) with optional `X-Trackarr-Signature` (`sha256=...` HMAC-SHA256).
 - **Discord**: Posts formatted embeds with deep links when `notif_public_url` is configured.

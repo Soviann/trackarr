@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useState } from 'preact/hooks'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/preact'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/preact'
 import { TitleDetail, applyArrDeletedToTitle } from './TitleDetail'
 import { TitleDetailCastCrew } from '../components/TitleDetailCastCrew'
 import { useApi } from '../hooks/useApi'
@@ -2137,6 +2137,127 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
         expect(container.firstChild).toBeNull()
         unmount()
       }
+    })
+  })
+
+  describe('SSE title.mutated debounce and filtering', () => {
+    const dispatchSSE = (type: string, data: unknown = null) => {
+      window.dispatchEvent(new CustomEvent('trackarr:sse', { detail: { type, data } }))
+    }
+
+    let mutateMock: ReturnType<typeof vi.fn<() => void>>
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      mutateMock = vi.fn<() => void>()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: mockNormalSeries, loading: false, error: null, mutate: mutateMock, setData: vi.fn() }
+      })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('debounces matching title_id events and ignores unrelated single title_id events', () => {
+      render(<TitleDetail id="10" />)
+
+      act(() => {
+        dispatchSSE('title.mutated', { title_id: 99 })
+        vi.advanceTimersByTime(600)
+      })
+      expect(mutateMock).not.toHaveBeenCalled()
+
+      act(() => {
+        dispatchSSE('title.mutated', { title_id: 10 })
+        vi.advanceTimersByTime(300)
+        // Unrelated event must neither trigger nor delay the pending refresh
+        dispatchSSE('title.mutated', { title_id: 99 })
+        vi.advanceTimersByTime(200)
+      })
+      expect(mutateMock).toHaveBeenCalledTimes(1)
+
+      mutateMock.mockClear()
+      act(() => {
+        dispatchSSE('title.mutated', { title_id: '10' })
+        vi.advanceTimersByTime(250)
+        dispatchSSE('title.mutated', { title_id: 10 })
+        vi.advanceTimersByTime(499)
+      })
+      expect(mutateMock).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(mutateMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('refreshes on bulk, null, and empty object payloads and ignores non-matching objects', () => {
+      render(<TitleDetail id="10" />)
+
+      for (const payload of [{ bulk: true, count: 4 }, null, {}]) {
+        mutateMock.mockClear()
+        act(() => {
+          dispatchSSE('title.mutated', payload)
+          vi.advanceTimersByTime(500)
+        })
+        expect(mutateMock).toHaveBeenCalledTimes(1)
+      }
+
+      mutateMock.mockClear()
+      act(() => {
+        dispatchSSE('title.mutated', { source: 'library' })
+        dispatchSSE('counts.changed', { bulk: true })
+        vi.advanceTimersByTime(600)
+      })
+      expect(mutateMock).not.toHaveBeenCalled()
+    })
+
+    it('preserves hook order when transitioning from loading to loaded and clears timer on unmount', () => {
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: null, loading: true, error: null, mutate: mutateMock, setData: vi.fn() }
+      })
+
+      const { rerender, unmount } = render(<TitleDetail id="10" />)
+
+      // Transition from early loading return to full title render must not violate hook order
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: mockNormalSeries, loading: false, error: null, mutate: mutateMock, setData: vi.fn() }
+      })
+      rerender(<TitleDetail id="10" />)
+
+      act(() => {
+        dispatchSSE('title.mutated', { title_id: 10 })
+        vi.advanceTimersByTime(250)
+      })
+      act(() => {
+        unmount()
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(1000)
+        dispatchSSE('title.mutated', { title_id: 10 })
+        vi.advanceTimersByTime(1000)
+      })
+      expect(mutateMock).not.toHaveBeenCalled()
     })
   })
 })

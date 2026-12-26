@@ -100,6 +100,7 @@ func (w *TaskQueueWorker) handleEnrichment(ctx context.Context, task model.Task,
 	if err != nil {
 		return err
 	}
+	recordTaskTitleMutated(ctx, payload.TitleID)
 
 	merged, err := w.resolveAnimeSeason(ctx, result, payload, logger)
 	if err != nil {
@@ -343,6 +344,7 @@ func (w *TaskQueueWorker) attachSeason(ctx context.Context, payload EnrichmentPa
 		logger.Error("merge season into parent", "err", err)
 		return false, nil
 	}
+	recordTaskTitleMutated(ctx, parentID)
 
 	detail := fmt.Sprintf("%q attached as Season %d of %q", sourceName, chain.SeasonNumber, parentName)
 	if chain.PartNumber > 1 {
@@ -396,6 +398,7 @@ func (w *TaskQueueWorker) createParentAndAttach(ctx context.Context, result *mat
 		logger.Error("create root parent title", "err", err)
 		return false, nil
 	}
+	recordTaskTitleMutated(ctx, newID)
 
 	enrichPayload := EnrichmentPayload{
 		TitleID:   newID,

@@ -1845,3 +1845,164 @@ func TestProcessTask_JellyfinRatingPush_SharesCacheAndLimiter(t *testing.T) {
 		assert.Equal(t, int32(0), httpCalls.Load())
 	})
 }
+
+func TestTaskQueueWorker_SSEEvents(t *testing.T) {
+	ctx := context.Background()
+	broker := service.NewEventBroker()
+	defer broker.Close()
+	ch, unsub := broker.Subscribe()
+	defer unsub()
+
+	var nilWorker *service.TaskQueueWorker
+	nilWorker.SetEventBroker(broker)
+
+	setupWorker := func(t *testing.T, tmdb *matching.TMDBClient, dataDir string) (*sql.DB, *repository.TaskRepository, *service.TaskQueueWorker) {
+		t.Helper()
+		db := testutil.NewTestDB(t)
+		tasks := repository.NewTaskRepository(db)
+		titles := repository.NewTitleRepository(db)
+		settings := repository.NewSettingRepository(db)
+		pipeline := matching.NewPipeline(nil, nil, nil, nil, dataDir)
+		titleSvc := service.NewTitleService(db, titles, tasks, pipeline)
+		w := service.NewTaskQueueWorker(tasks, titles, pipeline, tmdb, nil, service.NewNoopNotifier(), settings, dataDir, titleSvc, db)
+		w.SetAPILimiter(service.NewAPILimiter(100, 100))
+		w.SetEventBroker(nil)
+		w.SetEventBroker(broker)
+		return db, tasks, w
+	}
+
+	t.Run("standalone ProcessTask enrichment emits single title.mutated and counts.changed", func(t *testing.T) {
+		db, tasks, worker := setupWorker(t, nil, t.TempDir())
+		id := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusPlanToWatch, MatchStatus: model.MatchStatusUnconfirmed,
+		}, []model.TitleName{{Name: "Enrich One", Language: "en", IsPrimary: true}})
+		raw, err := json.Marshal(service.EnrichmentPayload{
+			TitleID: id, TitleName: "Enrich One", Year: 2024, TitleType: model.TitleTypeMovie, TMDBID: 101,
+		})
+		require.NoError(t, err)
+		testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, string(raw), nil)
+		due, err := tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+
+		worker.ProcessTask(ctx, due[0])
+
+		evts := drainBrokerEvents(ch)
+		require.Len(t, evts, 2)
+		assert.Equal(t, "title.mutated", evts[0].Type)
+		d0 := parseEventPayload(t, evts[0])
+		assert.Equal(t, float64(id), d0["title_id"])
+		assert.Equal(t, "taskqueue", d0["source"])
+		assert.Equal(t, "counts.changed", evts[1].Type)
+		assert.Equal(t, "taskqueue", parseEventPayload(t, evts[1])["source"])
+	})
+
+	t.Run("processDueTasks coalesces distinct titles into one bulk title.mutated and one counts.changed", func(t *testing.T) {
+		db, _, worker := setupWorker(t, nil, t.TempDir())
+		id1 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusPlanToWatch, MatchStatus: model.MatchStatusUnconfirmed,
+		}, []model.TitleName{{Name: "Batch 1", Language: "en", IsPrimary: true}})
+		id2 := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeMovie, Year: 2024, Status: model.TitleStatusPlanToWatch, MatchStatus: model.MatchStatusUnconfirmed,
+		}, []model.TitleName{{Name: "Batch 2", Language: "en", IsPrimary: true}})
+
+		for _, tc := range []struct {
+			id   int64
+			name string
+			tmdb int64
+		}{
+			{id1, "Batch 1", 201},
+			{id2, "Batch 2", 202},
+		} {
+			raw, err := json.Marshal(service.EnrichmentPayload{
+				TitleID: tc.id, TitleName: tc.name, Year: 2024, TitleType: model.TitleTypeMovie, TMDBID: tc.tmdb,
+			})
+			require.NoError(t, err)
+			testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, string(raw), nil)
+		}
+
+		service.ProcessDueTasksForTest(worker, ctx)
+
+		evts := drainBrokerEvents(ch)
+		require.Len(t, evts, 2)
+		assert.Equal(t, "title.mutated", evts[0].Type)
+		d0 := parseEventPayload(t, evts[0])
+		assert.Equal(t, true, d0["bulk"])
+		assert.Equal(t, float64(2), d0["count"])
+		assert.Equal(t, "taskqueue", d0["source"])
+		assert.Equal(t, "counts.changed", evts[1].Type)
+		assert.Equal(t, "taskqueue", parseEventPayload(t, evts[1])["source"])
+	})
+
+	t.Run("processDueTasks deduplicates repeated title ID into single title.mutated", func(t *testing.T) {
+		dataDir := t.TempDir()
+		tmdbID := int64(1399)
+		tmdb := newTaskTMDBMock(t, tmdbID, "/dedup.jpg")
+		db, _, worker := setupWorker(t, tmdb, dataDir)
+		id := testutil.CreateTitle(t, db, &model.Title{
+			Type: model.TitleTypeSeries, Year: 2008, Status: model.TitleStatusWatching, MatchStatus: model.MatchStatusUnconfirmed, TMDBID: &tmdbID,
+		}, []model.TitleName{{Name: "Dedup Show", Language: "en", IsPrimary: true}})
+
+		enrichRaw, err := json.Marshal(service.EnrichmentPayload{
+			TitleID: id, TitleName: "Dedup Show", Year: 2008, TitleType: model.TitleTypeSeries, TMDBID: tmdbID,
+		})
+		require.NoError(t, err)
+		coverRaw, err := json.Marshal(service.CoverFetchPayload{
+			TitleID: id, TMDBID: tmdbID, TitleType: model.TitleTypeSeries,
+		})
+		require.NoError(t, err)
+		testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, string(enrichRaw), nil)
+		testutil.EnqueueTask(t, db, model.TaskTypeCoverFetch, string(coverRaw), nil)
+
+		service.ProcessDueTasksForTest(worker, ctx)
+
+		evts := drainBrokerEvents(ch)
+		require.Len(t, evts, 2)
+		assert.Equal(t, "title.mutated", evts[0].Type)
+		d0 := parseEventPayload(t, evts[0])
+		assert.Equal(t, float64(id), d0["title_id"])
+		assert.Nil(t, d0["bulk"])
+		assert.Equal(t, "counts.changed", evts[1].Type)
+	})
+
+	t.Run("failed non-dead task emits nothing; dead transition emits counts.changed only", func(t *testing.T) {
+		db, tasks, worker := setupWorker(t, nil, t.TempDir())
+		taskID := testutil.EnqueueTask(t, db, model.TaskTypeEnrichment, "{bad-json", nil)
+		due, err := tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+
+		// Non-dead failure -> zero events.
+		nonDead := due[0]
+		nonDead.Day = 1
+		nonDead.Attempts = 0
+		nonDead.MaxAttempts = 3
+		worker.ProcessTask(ctx, nonDead)
+		assert.Empty(t, drainBrokerEvents(ch))
+
+		// Dead transition -> counts.changed only.
+		_, err = db.Exec(`UPDATE task_queue SET status = 'pending', day = 7, attempts = 2, max_attempts = 3 WHERE id = ?`, taskID)
+		require.NoError(t, err)
+		deadTask, err := tasks.GetByID(taskID)
+		require.NoError(t, err)
+		worker.ProcessTask(ctx, *deadTask)
+
+		evts := drainBrokerEvents(ch)
+		require.Len(t, evts, 1)
+		assert.Equal(t, "counts.changed", evts[0].Type)
+		assert.Equal(t, "taskqueue", parseEventPayload(t, evts[0])["source"])
+	})
+
+	t.Run("cover_fetch no-op emits nothing", func(t *testing.T) {
+		db, tasks, worker := setupWorker(t, nil, t.TempDir())
+		raw, err := json.Marshal(service.CoverFetchPayload{TitleID: 1, TitleType: model.TitleTypeMovie})
+		require.NoError(t, err)
+		testutil.EnqueueTask(t, db, model.TaskTypeCoverFetch, string(raw), nil)
+		due, err := tasks.ListPending()
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+
+		worker.ProcessTask(ctx, due[0])
+		assert.Empty(t, drainBrokerEvents(ch))
+	})
+}

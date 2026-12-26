@@ -17,6 +17,12 @@ func SetPushHTTPClientForTest(c *http.Client) func() {
 	return func() { pushHTTPClient = prev }
 }
 
+// BuildPushPayloadForTest exposes buildPushPayload to the external test package
+// so optional tag resolution and JSON serialization can be asserted directly.
+func BuildPushPayloadForTest(ctx context.Context, title, body, url string) ([]byte, error) {
+	return buildPushPayload(ctx, title, body, url)
+}
+
 // BuildEnrichmentUpdateForTest exposes buildEnrichmentUpdate to the external
 // test package so its ID-lock and PreserveMatch behavior can be asserted.
 func BuildEnrichmentUpdateForTest(result *matching.MatchResult, payload EnrichmentPayload) repository.TitleUpdate {
@@ -67,4 +73,16 @@ func RefreshAniListSeasonScoresForTest(s *BackgroundService, ctx context.Context
 // external test package so per-title deduplication can be unit-tested directly.
 func RefreshAniListRelationsForTest(s *BackgroundService, ctx context.Context, title *repository.TitleLite, result *RefreshResult) {
 	s.refreshAniListRelations(ctx, title, result)
+}
+
+// ProcessDueTasksForTest exposes processDueTasks to the external test package
+// so batch SSE event coalescing can be asserted deterministically.
+func ProcessDueTasksForTest(w *TaskQueueWorker, ctx context.Context) {
+	w.processDueTasks(ctx)
+}
+
+// CatchUpExtendedCreditsBatchForTest exposes catchUpExtendedCreditsBatch to
+// the external test package so bulk SSE emission can be asserted directly.
+func CatchUpExtendedCreditsBatchForTest(s *BackgroundService, ctx context.Context, batchSize int) int {
+	return s.catchUpExtendedCreditsBatch(ctx, batchSize)
 }
