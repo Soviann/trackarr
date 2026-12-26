@@ -74,3 +74,15 @@ func RefreshAniListSeasonScoresForTest(s *BackgroundService, ctx context.Context
 func RefreshAniListRelationsForTest(s *BackgroundService, ctx context.Context, title *repository.TitleLite, result *RefreshResult) {
 	s.refreshAniListRelations(ctx, title, result)
 }
+
+// ProcessDueTasksForTest exposes processDueTasks to the external test package
+// so batch SSE event coalescing can be asserted deterministically.
+func ProcessDueTasksForTest(w *TaskQueueWorker, ctx context.Context) {
+	w.processDueTasks(ctx)
+}
+
+// CatchUpExtendedCreditsBatchForTest exposes catchUpExtendedCreditsBatch to
+// the external test package so bulk SSE emission can be asserted directly.
+func CatchUpExtendedCreditsBatchForTest(s *BackgroundService, ctx context.Context, batchSize int) int {
+	return s.catchUpExtendedCreditsBatch(ctx, batchSize)
+}

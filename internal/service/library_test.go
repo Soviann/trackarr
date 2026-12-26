@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/Soviann/trackarr/internal/service/matching"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -884,4 +887,161 @@ func TestLibraryService_HistoryMutations_DirtyCacheTagsOnCommitOnly(t *testing.T
 	calls = inv.takeAll()
 	require.Len(t, calls, 1)
 	assert.ElementsMatch(t, []string{database.TagTitles, database.TagStats, database.TagCalendar}, calls[0])
+}
+
+func drainBrokerEvents(ch <-chan service.ServerEvent) []service.ServerEvent {
+	var events []service.ServerEvent
+	for {
+		select {
+		case evt, ok := <-ch:
+			if !ok {
+				return events
+			}
+			events = append(events, evt)
+		default:
+			return events
+		}
+	}
+}
+
+func parseEventPayload(t *testing.T, evt service.ServerEvent) map[string]any {
+	t.Helper()
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(evt.Payload, &data))
+	return data
+}
+
+func TestLibraryService_SSEEvents(t *testing.T) {
+	ctx := context.Background()
+	broker := service.NewEventBroker()
+	defer broker.Close()
+	ch, unsub := broker.Subscribe()
+	defer unsub()
+
+	// Nil receiver and nil broker must not panic.
+	var nilSvc *service.LibraryService
+	nilSvc.SetEventBroker(broker)
+
+	libSvc, db := setupLibraryService(t)
+	libSvc.SetEventBroker(nil)
+	libSvc.SetEventBroker(broker)
+
+	rt := 25
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+		Runtime:     &rt,
+	}, []model.TitleName{{Name: "SSE Show", Language: "en", IsPrimary: true}})
+	s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+	ep1 := testutil.SeedEpisode(t, db, s1.ID, 1, "2024-01-01", false)
+	ep2 := testutil.SeedEpisode(t, db, s1.ID, 2, "2024-01-08", false)
+
+	assertLibraryEvent := func(wantTitleID int64) {
+		t.Helper()
+		evts := drainBrokerEvents(ch)
+		require.Len(t, evts, 1)
+		assert.Equal(t, "title.mutated", evts[0].Type)
+		data := parseEventPayload(t, evts[0])
+		assert.Equal(t, float64(wantTitleID), data["title_id"])
+		assert.Equal(t, "library", data["source"])
+	}
+
+	// Inner tx method must NOT emit directly.
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		_, _, _, err := libSvc.ToggleEpisodeWatched(ctx, tx, seriesID, ep1.ID)
+		return err
+	}))
+	assert.Empty(t, drainBrokerEvents(ch))
+
+	// ToggleEpisodeWatchedTx emits on commit and stays silent on error.
+	_, _, _, err := libSvc.ToggleEpisodeWatchedTx(ctx, seriesID, 999999)
+	require.Error(t, err)
+	assert.Empty(t, drainBrokerEvents(ch))
+
+	_, _, _, err = libSvc.ToggleEpisodeWatchedTx(ctx, seriesID, ep1.ID)
+	require.NoError(t, err)
+	assertLibraryEvent(seriesID)
+
+	// MarkEpisodesWatchedTx & MarkEpisodesUnwatchedTx
+	_, _, err = libSvc.MarkEpisodesWatchedTx(ctx, seriesID, []int64{ep1.ID, ep2.ID}, []int64{s1.ID}, model.WatchEventSourceManual, nil)
+	require.NoError(t, err)
+	assertLibraryEvent(seriesID)
+
+	_, err = libSvc.MarkEpisodesUnwatchedTx(ctx, seriesID, []int64{ep2.ID}, []int64{s1.ID})
+	require.NoError(t, err)
+	assertLibraryEvent(seriesID)
+
+	// Movie rewatch/update/delete/restore + failed rewatch emits nothing.
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2024,
+		Status:      model.TitleStatusCompleted,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "SSE Movie", Language: "en", IsPrimary: true}})
+
+	_, err = libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{Scope: "season"})
+	require.Error(t, err)
+	assert.Empty(t, drainBrokerEvents(ch))
+
+	_, err = libSvc.RecordRewatchTx(ctx, movieID, service.RewatchRequest{WatchedAt: "2026-04-01"})
+	require.NoError(t, err)
+	assertLibraryEvent(movieID)
+
+	events, err := repository.NewWatchEventRepository(db).ListByTitle(movieID)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+
+	_, err = libSvc.UpdateWatchEventDateTx(ctx, movieID, events[0].ID, "2026-04-02")
+	require.NoError(t, err)
+	assertLibraryEvent(movieID)
+
+	delRes, err := libSvc.DeleteWatchEventTx(ctx, movieID, events[0].ID)
+	require.NoError(t, err)
+	assertLibraryEvent(movieID)
+
+	_, err = libSvc.RestoreWatchEventTx(ctx, movieID, service.RestoreWatchEventRequest{
+		Source:    string(delRes.DeletedEvent.Source),
+		CreatedAt: delRes.DeletedEvent.CreatedAt.Format(time.RFC3339),
+	})
+	require.NoError(t, err)
+	assertLibraryEvent(movieID)
+
+	// CheckAutoComplete emits only when completed == true and tx commits.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tv/7001", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      7001,
+			"name":    "AutoComplete Show",
+			"status":  "Ended",
+			"seasons": []map[string]any{{"season_number": 1, "episode_count": 2}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	tmdb := matching.NewTMDBClient("test-key")
+	tmdb.SetBaseURL(srv.URL)
+	pipeline := matching.NewPipeline(tmdb, nil, nil, nil, t.TempDir())
+	autoSvc := service.NewLibraryService(
+		db,
+		repository.NewTitleRepository(db),
+		repository.NewSeasonRepository(db),
+		repository.NewEpisodeRepository(db),
+		repository.NewWatchEventRepository(db),
+		repository.NewSettingRepository(db),
+		service.NewNoopNotifier(),
+		nil,
+		pipeline,
+	)
+	autoSvc.SetEventBroker(broker)
+
+	// Not the final episode -> no event.
+	require.NoError(t, autoSvc.CheckAutoComplete(ctx, db, seriesID, 7001, 1, 1))
+	assert.Empty(t, drainBrokerEvents(ch))
+
+	// Final episode of ended series -> commits and emits title.mutated.
+	require.NoError(t, autoSvc.CheckAutoComplete(ctx, db, seriesID, 7001, 1, 2))
+	assertLibraryEvent(seriesID)
 }

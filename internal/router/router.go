@@ -28,10 +28,10 @@ func New(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distF
 }
 
 func NewWithNotifier(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher) *chi.Mux {
-	return NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, shutdownWG, sharedPush, sharedDispatcher, nil)
+	return NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, shutdownWG, sharedPush, sharedDispatcher, nil, nil)
 }
 
-func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher, scheduler *service.Scheduler, apiLimiter ...*service.APILimiter) *chi.Mux {
+func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.DB, distFS embed.FS, bgSvc *service.BackgroundService, pipeline *matching.Pipeline, shutdownWG *sync.WaitGroup, sharedPush *service.PushService, sharedDispatcher *notifications.Dispatcher, scheduler *service.Scheduler, eventBroker *service.EventBroker, apiLimiter ...*service.APILimiter) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Capture raw socket peer IP before RealIP overwrites RemoteAddr from X-Forwarded-For / X-Real-IP.
@@ -86,10 +86,17 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	}
 	backfillSvc := service.NewBackfillService(writeDB, tmdbClient)
 
+	if eventBroker == nil {
+		eventBroker = service.NewEventBroker()
+	}
+	if bgSvc != nil {
+		bgSvc.SetEventBroker(eventBroker)
+	}
+
 	titleSvc := service.NewTitleService(writeDB, titleRepo, taskRepo, pipeline)
 	libSvc := service.NewLibraryService(writeDB, titleRepo, seasonRepo, episodeRepo, eventRepo, settingRepo, pushSvc, backfillSvc, pipeline)
+	libSvc.SetEventBroker(eventBroker)
 
-	eventBroker := service.NewEventBroker()
 	playbackHub := service.NewPlaybackHubService()
 	playbackHub.SetEventBroker(eventBroker)
 	playbackHandler := handler.NewPlaybackHandler(playbackHub)
@@ -137,6 +144,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	releasesHandler := handler.NewReleasesHandler(writeDB, prowlarrSvc, titleRepo, taskRepo)
 	covers := handler.NewCoverHandler(cfg.DataDir)
 	arrWebhookSvc := service.NewArrWebhookService(writeDB, titleRepo, settingRepo, pushSvc)
+	arrWebhookSvc.SetEventBroker(eventBroker)
 	webhooks := handler.NewWebhookHandler(jellyfinSvc, plexSvc, arrWebhookSvc, cfg.JellyfinWebhookSecret, cfg.PlexWebhookSecret, cfg.ArrWebhookSecret, cfg.WebhookSecret)
 	push := handler.NewPushHandler(pushSvc)
 	anilistAuth := handler.NewAniListAuthHandler(writeDB, settingRepo, cfg.AniListClientID)

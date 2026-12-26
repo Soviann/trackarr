@@ -87,6 +87,60 @@ type AniListPusher interface {
 	PushMovieState(ctx context.Context, titleID int64) error
 }
 
+type taskOutcomeKey struct{}
+
+type taskOutcome struct {
+	titleIDs      map[int64]struct{}
+	bulkCount     int
+	countsChanged bool
+}
+
+func withTaskOutcome(ctx context.Context) (context.Context, *taskOutcome) {
+	out := &taskOutcome{}
+	return context.WithValue(ctx, taskOutcomeKey{}, out), out
+}
+
+func recordTaskTitleMutated(ctx context.Context, titleID int64) {
+	out, ok := ctx.Value(taskOutcomeKey{}).(*taskOutcome)
+	if !ok || out == nil {
+		return
+	}
+	if titleID > 0 {
+		if out.titleIDs == nil {
+			out.titleIDs = make(map[int64]struct{})
+		}
+		out.titleIDs[titleID] = struct{}{}
+		return
+	}
+	out.bulkCount++
+}
+
+func recordTaskBulkTitleMutated(ctx context.Context, count int) {
+	if count <= 0 {
+		return
+	}
+	out, ok := ctx.Value(taskOutcomeKey{}).(*taskOutcome)
+	if !ok || out == nil {
+		return
+	}
+	out.bulkCount += count
+}
+
+func (o *taskOutcome) merge(other taskOutcome) {
+	if len(other.titleIDs) > 0 {
+		if o.titleIDs == nil {
+			o.titleIDs = make(map[int64]struct{}, len(other.titleIDs))
+		}
+		for id := range other.titleIDs {
+			o.titleIDs[id] = struct{}{}
+		}
+	}
+	o.bulkCount += other.bulkCount
+	if other.countsChanged {
+		o.countsChanged = true
+	}
+}
+
 // TaskHandlerFunc processes a specific task type.
 type TaskHandlerFunc func(ctx context.Context, task model.Task, logger *slog.Logger) error
 
@@ -112,6 +166,8 @@ type TaskQueueWorker struct {
 	shutdownWG    *sync.WaitGroup // optional — joined on shutdown so the worker loop can finish its poll
 	arrSvc        *ArrService     // optional — configured via SetArrService
 	jellyfinCache *cache.Cache    // shared short-TTL Jellyfin item cache for consecutive rating pushes
+	brokerMu      sync.RWMutex
+	eventBroker   *EventBroker
 	handlers      map[model.TaskType]TaskHandlerFunc
 }
 
@@ -254,6 +310,58 @@ func (w *TaskQueueWorker) SetJellyfinCache(c *cache.Cache) {
 	w.jellyfinCache = c
 }
 
+// SetEventBroker attaches an optional SSE broker to broadcast post-commit
+// coalesced task mutation and admin-count change events.
+func (w *TaskQueueWorker) SetEventBroker(b *EventBroker) {
+	if w == nil {
+		return
+	}
+	w.brokerMu.Lock()
+	w.eventBroker = b
+	w.brokerMu.Unlock()
+}
+
+func (w *TaskQueueWorker) getEventBroker() *EventBroker {
+	if w == nil {
+		return nil
+	}
+	w.brokerMu.RLock()
+	b := w.eventBroker
+	w.brokerMu.RUnlock()
+	return b
+}
+
+func (w *TaskQueueWorker) publishOutcome(out taskOutcome) {
+	broker := w.getEventBroker()
+	if broker == nil {
+		return
+	}
+	total := len(out.titleIDs) + out.bulkCount
+	if total > 0 {
+		if len(out.titleIDs) == 1 && out.bulkCount == 0 {
+			var singleID int64
+			for id := range out.titleIDs {
+				singleID = id
+			}
+			broker.Publish("title.mutated", map[string]any{
+				"title_id": singleID,
+				"source":   "taskqueue",
+			})
+		} else {
+			broker.Publish("title.mutated", map[string]any{
+				"bulk":   true,
+				"count":  total,
+				"source": "taskqueue",
+			})
+		}
+	}
+	if out.countsChanged {
+		broker.Publish("counts.changed", map[string]any{
+			"source": "taskqueue",
+		})
+	}
+}
+
 // Start launches the worker loop. It polls for due tasks every 30 seconds.
 func (w *TaskQueueWorker) Start(ctx context.Context) {
 	// Rescue stuck tasks from previous crashes
@@ -336,18 +444,25 @@ func (w *TaskQueueWorker) processDueTasks(ctx context.Context) {
 		return
 	}
 
+	var batch taskOutcome
 	for _, task := range tasks {
 		if time.Now().Before(w.pausedUntil) {
 			break
 		}
 		_ = w.limiter.Wait(ctx)
 		taskCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		w.ProcessTask(taskCtx, task)
+		out := w.processTask(taskCtx, task)
 		cancel()
+		batch.merge(out)
 	}
+	w.publishOutcome(batch)
 }
 
 func (w *TaskQueueWorker) ProcessTask(ctx context.Context, task model.Task) {
+	w.publishOutcome(w.processTask(ctx, task))
+}
+
+func (w *TaskQueueWorker) processTask(ctx context.Context, task model.Task) taskOutcome {
 	logger := w.log.With(
 		"taskID", task.ID,
 		"type", task.TaskType,
@@ -369,10 +484,11 @@ func (w *TaskQueueWorker) ProcessTask(ctx context.Context, task model.Task) {
 			return repository.NewTaskWriter(tx).Delete(bookkeepCtx, task.ID)
 		})
 		cancel()
-		return
+		return taskOutcome{}
 	}
 
-	err := handler(ctx, task, logger)
+	taskCtx, outcome := withTaskOutcome(ctx)
+	err := handler(taskCtx, task, logger)
 
 	if err != nil {
 		retryAfter := matching.ExtractRetryAfter(err)
@@ -392,19 +508,19 @@ func (w *TaskQueueWorker) ProcessTask(ctx context.Context, task model.Task) {
 		// canceled (e.g. HTTP client disconnected) and leaving the row in
 		// 'running' would let a retry deadlock start-up's ResetRunning.
 		bookkeepCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if failErr := database.WithTxContext(bookkeepCtx, w.writeDB, func(tx *sql.Tx) error {
+		failErr := database.WithTxContext(bookkeepCtx, w.writeDB, func(tx *sql.Tx) error {
 			return repository.NewTaskWriter(tx).Fail(bookkeepCtx, task.ID, err.Error(), nextRunAt)
-		}); failErr != nil {
-			logger.Error("mark task failed", "err", failErr)
-		}
+		})
 		cancel()
-
-		// Check if task just died (day 7 + last attempt)
-		if task.Day >= 7 && task.Attempts+1 >= task.MaxAttempts {
+		if failErr != nil {
+			logger.Error("mark task failed", "err", failErr)
+		} else if task.Day >= 7 && task.Attempts+1 >= task.MaxAttempts {
+			// Check if task just died (day 7 + last attempt)
+			outcome.countsChanged = true
 			w.notifyDeadTask(ctx, task, logger)
 		}
 
-		return
+		return *outcome
 	}
 	// Complete must run on a fresh context for the same reason as Fail above.
 	bookkeepCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -413,7 +529,10 @@ func (w *TaskQueueWorker) ProcessTask(ctx context.Context, task model.Task) {
 		return repository.NewTaskWriter(tx).Complete(bookkeepCtx, task.ID)
 	}); err != nil {
 		logger.Error("mark task complete", "err", err)
+	} else if task.TaskType == model.TaskTypeEnrichment {
+		outcome.countsChanged = true
 	}
+	return *outcome
 }
 
 // Merge runs outside the persistence tx: it opens its own tx and may

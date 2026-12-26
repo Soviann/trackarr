@@ -44,10 +44,11 @@ func (s *BackgroundService) StartRefreshAllJob(serverCtx context.Context, forceR
 	}
 
 	s.refreshMu.Lock()
-	defer s.refreshMu.Unlock()
 
 	if s.refreshProgress.Status == RefreshStatusRunning {
-		return s.refreshProgress, errors.New("refresh already in progress")
+		prog := s.refreshProgress
+		s.refreshMu.Unlock()
+		return prog, errors.New("refresh already in progress")
 	}
 
 	// Load persisted state if empty or idle
@@ -75,6 +76,7 @@ func (s *BackgroundService) StartRefreshAllJob(serverCtx context.Context, forceR
 	jobCtx, cancel := context.WithCancel(serverCtx)
 	s.refreshCancel = cancel
 
+	started := make(chan struct{})
 	if s.shutdownWG != nil {
 		s.shutdownWG.Add(1)
 	}
@@ -89,11 +91,20 @@ func (s *BackgroundService) StartRefreshAllJob(serverCtx context.Context, forceR
 				log.Printf("background: refresh all job panicked: %v", rec)
 			}
 		}()
+		<-started
 		s.runRefreshAllLoop(jobCtx)
 	}()
 
-	s.saveRefreshJobProgress(serverCtx, s.refreshProgress)
-	return s.refreshProgress, nil
+	snapshot := s.refreshProgress
+	saved := s.saveRefreshJobProgress(serverCtx, snapshot)
+	broker := s.eventBroker
+	s.refreshMu.Unlock()
+
+	if saved {
+		broker.Publish("refresh.progress", snapshot)
+	}
+	close(started)
+	return snapshot, nil
 }
 
 // CancelRefreshAllJob interrupts the currently running metadata refresh job.
@@ -103,7 +114,6 @@ func (s *BackgroundService) CancelRefreshAllJob() (RefreshJobProgress, error) {
 	}
 
 	s.refreshMu.Lock()
-	defer s.refreshMu.Unlock()
 
 	if s.refreshProgress.Status == "" {
 		s.refreshProgress = s.loadRefreshJobProgress()
@@ -113,7 +123,9 @@ func (s *BackgroundService) CancelRefreshAllJob() (RefreshJobProgress, error) {
 		if s.refreshProgress.Status == "" {
 			s.refreshProgress.Status = RefreshStatusIdle
 		}
-		return s.refreshProgress, nil
+		prog := s.refreshProgress
+		s.refreshMu.Unlock()
+		return prog, nil
 	}
 
 	if s.refreshCancel != nil {
@@ -123,8 +135,15 @@ func (s *BackgroundService) CancelRefreshAllJob() (RefreshJobProgress, error) {
 	s.refreshProgress.Status = RefreshStatusPaused
 	now := time.Now().UTC()
 	s.refreshProgress.UpdatedAt = &now
-	s.saveRefreshJobProgress(context.Background(), s.refreshProgress)
-	return s.refreshProgress, nil
+	snapshot := s.refreshProgress
+	saved := s.saveRefreshJobProgress(context.Background(), snapshot)
+	broker := s.eventBroker
+	s.refreshMu.Unlock()
+
+	if saved {
+		broker.Publish("refresh.progress", snapshot)
+	}
+	return snapshot, nil
 }
 
 // GetRefreshAllProgress returns the current progress of the metadata refresh job.
@@ -164,30 +183,42 @@ func (s *BackgroundService) loadRefreshJobProgress() RefreshJobProgress {
 	return p
 }
 
-func (s *BackgroundService) saveRefreshJobProgress(ctx context.Context, p RefreshJobProgress) {
+func (s *BackgroundService) saveRefreshJobProgress(ctx context.Context, p RefreshJobProgress) bool {
 	if s.settings == nil || s.writeDB == nil {
-		return
+		return false
 	}
 	data, err := json.Marshal(p)
 	if err != nil {
-		return
+		return false
 	}
-	_ = database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
+	err = database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
 		return repository.NewSettingWriter(tx).Set(ctx, repository.SettingKeyRefreshJobProgress, string(data))
 	})
+	return err == nil
 }
 
 func (s *BackgroundService) runRefreshAllLoop(jobCtx context.Context) {
+	if jobCtx.Err() != nil {
+		return
+	}
 	titles, err := s.titles.ListAllForRefresh(jobCtx)
 	if err != nil {
+		if jobCtx.Err() != nil {
+			return
+		}
 		log.Printf("background: list titles for refresh all: %v", err)
 		s.refreshMu.Lock()
 		s.refreshProgress.Status = RefreshStatusFailed
 		s.refreshProgress.LastError = fmt.Sprintf("failed to list titles: %v", err)
 		now := time.Now().UTC()
 		s.refreshProgress.UpdatedAt = &now
-		s.saveRefreshJobProgress(context.Background(), s.refreshProgress)
+		snapshot := s.refreshProgress
+		saved := s.saveRefreshJobProgress(context.Background(), snapshot)
+		broker := s.eventBroker
 		s.refreshMu.Unlock()
+		if saved {
+			broker.Publish("refresh.progress", snapshot)
+		}
 		return
 	}
 
@@ -210,14 +241,27 @@ func (s *BackgroundService) runRefreshAllLoop(jobCtx context.Context) {
 	s.refreshProgress.ProcessedTitles = startIndex
 	s.refreshMu.Unlock()
 
+	processed := 0
 	for i := startIndex; i < total; i++ {
 		if err := jobCtx.Err(); err != nil {
 			s.refreshMu.Lock()
 			s.refreshProgress.Status = RefreshStatusPaused
 			now := time.Now().UTC()
 			s.refreshProgress.UpdatedAt = &now
-			s.saveRefreshJobProgress(context.Background(), s.refreshProgress)
+			snapshot := s.refreshProgress
+			saved := s.saveRefreshJobProgress(context.Background(), snapshot)
+			broker := s.eventBroker
 			s.refreshMu.Unlock()
+			if processed > 0 {
+				broker.Publish("title.mutated", map[string]any{
+					"bulk":   true,
+					"count":  processed,
+					"source": "background",
+				})
+			}
+			if saved {
+				broker.Publish("refresh.progress", snapshot)
+			}
 			return
 		}
 
@@ -240,6 +284,7 @@ func (s *BackgroundService) runRefreshAllLoop(jobCtx context.Context) {
 				return repository.NewTitleWriter(tx).MarkRefreshed(context.Background(), title.ID, time.Now().UTC())
 			})
 		}
+		processed++
 
 		_ = s.limiter.Wait(jobCtx)
 
@@ -249,8 +294,13 @@ func (s *BackgroundService) runRefreshAllLoop(jobCtx context.Context) {
 			s.refreshProgress.ProcessedTitles = i + 1
 			now := time.Now().UTC()
 			s.refreshProgress.UpdatedAt = &now
-			s.saveRefreshJobProgress(context.Background(), s.refreshProgress)
+			snapshot := s.refreshProgress
+			saved := s.saveRefreshJobProgress(context.Background(), snapshot)
+			broker := s.eventBroker
 			s.refreshMu.Unlock()
+			if saved {
+				broker.Publish("refresh.progress", snapshot)
+			}
 		}
 	}
 
@@ -262,6 +312,18 @@ func (s *BackgroundService) runRefreshAllLoop(jobCtx context.Context) {
 	now := time.Now().UTC()
 	s.refreshProgress.CompletedAt = &now
 	s.refreshProgress.UpdatedAt = &now
-	s.saveRefreshJobProgress(context.Background(), s.refreshProgress)
+	snapshot := s.refreshProgress
+	saved := s.saveRefreshJobProgress(context.Background(), snapshot)
+	broker := s.eventBroker
 	s.refreshMu.Unlock()
+	if processed > 0 {
+		broker.Publish("title.mutated", map[string]any{
+			"bulk":   true,
+			"count":  processed,
+			"source": "background",
+		})
+	}
+	if saved {
+		broker.Publish("refresh.progress", snapshot)
+	}
 }

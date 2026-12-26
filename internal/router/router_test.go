@@ -870,7 +870,7 @@ func TestDiscoverRoutes_AuthAndBehavior(t *testing.T) {
 
 	cfg := &config.Config{JWTSecret: testRouterJWTSecret, MetadataLanguage: "fr"}
 	limiter := service.NewAPILimiter(100, 10)
-	mux := router.NewWithDeps(ctx, cfg, db, db, embed.FS{}, nil, pipeline, nil, nil, nil, nil, limiter)
+	mux := router.NewWithDeps(ctx, cfg, db, db, embed.FS{}, nil, pipeline, nil, nil, nil, nil, nil, limiter)
 
 	apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
 	_, readToken, err := apiKeySvc.CreateKey(ctx, "Library Read Key", []string{model.ScopeLibraryRead})

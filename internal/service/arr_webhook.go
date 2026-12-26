@@ -14,10 +14,26 @@ import (
 )
 
 type ArrWebhookService struct {
-	writeDB   *sql.DB
-	titleRepo *repository.TitleRepository
-	settings  *repository.SettingRepository
-	push      PushNotifier
+	writeDB     *sql.DB
+	titleRepo   *repository.TitleRepository
+	settings    *repository.SettingRepository
+	push        PushNotifier
+	eventBroker *EventBroker
+}
+
+// SetEventBroker attaches an optional SSE broker to broadcast post-commit webhook mutations.
+func (s *ArrWebhookService) SetEventBroker(b *EventBroker) {
+	if s == nil {
+		return
+	}
+	s.eventBroker = b
+}
+
+func (s *ArrWebhookService) publishTitleMutated(titleID int64) {
+	s.eventBroker.Publish("title.mutated", map[string]any{
+		"title_id": titleID,
+		"source":   "arr_webhook",
+	})
 }
 
 func NewArrWebhookService(
@@ -127,6 +143,7 @@ func (s *ArrWebhookService) processRadarrDelete(ctx context.Context, movie *mode
 	if err != nil {
 		return fmt.Errorf("process radarr delete: %w", err)
 	}
+	s.publishTitleMutated(targetTitle.ID)
 	return nil
 }
 
@@ -136,6 +153,7 @@ func (s *ArrWebhookService) processSonarrEpisodeFileDelete(ctx context.Context, 
 		return nil
 	}
 
+	targeted := false
 	err := database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
 		ew := repository.NewEpisodeWriter(tx)
 		for _, ep := range episodes {
@@ -143,12 +161,16 @@ func (s *ArrWebhookService) processSonarrEpisodeFileDelete(ctx context.Context, 
 				if err := ew.ClearDownloadedBySeasonAndEpisode(ctx, targetTitle.ID, ep.SeasonNumber, ep.EpisodeNumber); err != nil {
 					return err
 				}
+				targeted = true
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("process sonarr episode file delete: %w", err)
+	}
+	if targeted {
+		s.publishTitleMutated(targetTitle.ID)
 	}
 	return nil
 }
@@ -172,6 +194,7 @@ func (s *ArrWebhookService) processSonarrSeriesDelete(ctx context.Context, serie
 	if err != nil {
 		return fmt.Errorf("process sonarr series delete: %w", err)
 	}
+	s.publishTitleMutated(targetTitle.ID)
 	return nil
 }
 
@@ -199,6 +222,7 @@ func (s *ArrWebhookService) processRadarrDownload(ctx context.Context, movie *mo
 	if err != nil {
 		return fmt.Errorf("process radarr download: %w", err)
 	}
+	s.publishTitleMutated(targetTitle.ID)
 
 	// Post-commit side effect: send notification if enabled
 	if s.push != nil && IsNotificationEnabled(s.settings, NotifMediaDownloaded) {
@@ -226,6 +250,7 @@ func (s *ArrWebhookService) processSonarrDownload(ctx context.Context, series *m
 	}
 
 	now := time.Now().UTC()
+	mutated := false
 	err = database.WithTxContext(ctx, s.writeDB, func(tx *sql.Tx) error {
 		tw := repository.NewTitleWriter(tx)
 		ew := repository.NewEpisodeWriter(tx)
@@ -234,19 +259,25 @@ func (s *ArrWebhookService) processSonarrDownload(ctx context.Context, series *m
 			if err := tw.Update(ctx, targetTitle.ID, repository.TitleUpdate{SonarrID: &series.ID}); err != nil {
 				return err
 			}
+			mutated = true
 		}
 
 		for _, ep := range episodes {
 			if ep.SeasonNumber >= 0 && ep.EpisodeNumber > 0 {
 				if _, err := ew.MarkDownloadedBySeasonAndEpisode(ctx, targetTitle.ID, ep.SeasonNumber, ep.EpisodeNumber, now); err != nil {
 					log.Printf("arr webhook: mark episode downloaded error (title %d S%dE%d): %v", targetTitle.ID, ep.SeasonNumber, ep.EpisodeNumber, err)
+					continue
 				}
+				mutated = true
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("process sonarr download: %w", err)
+	}
+	if mutated {
+		s.publishTitleMutated(targetTitle.ID)
 	}
 
 	// Post-commit side effect: send notification if enabled
