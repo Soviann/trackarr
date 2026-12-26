@@ -50,7 +50,7 @@ graph TD
 1. **Shared Rate Limiting (`APILimiter`)**: Background refresh, cover downloads, and task queue workers share a single 2 requests/second token bucket (burst 1) to avoid triggering provider 429 rate limits across parallel goroutines.
 2. **Crash-Safe Queue Persistence**: All tasks are stored in SQLite (`task_queue`). Stuck tasks in `running` state are automatically rescued at startup (`ResetRunning`).
 3. **Graceful Shutdown (`shutdownWG`)**: On `SIGINT`/`SIGTERM`, the HTTP server shuts down while `cmd/serve.go` awaits in-flight worker iterations (up to 10s timeout) before closing the SQLite database, preventing database-locked panics and half-written transactions.
-4. **Shared SSE `EventBroker` (Post-Commit Only)**: `cmd/serve.go` creates one `service.EventBroker` (closed with `defer eventBroker.Close()`) and wires it through `router.NewWithDeps` and `SetEventBroker` into `PlaybackHubService`, `EventStreamHandler`, `LibraryService`, `ArrWebhookService`, `BackgroundService`, and `TaskQueueWorker`. Events are published only after SQLite write transactions commit and outside service mutexes. Failed transactions and no-ops emit nothing.
+4. **Shared SSE `EventBroker` (Post-Commit Only)**: `cmd/serve.go` creates one `service.EventBroker` (closed with `defer eventBroker.Close()`) and wires it through `router.NewWithDeps` and `SetEventBroker`/`WithEventPublisher` into `PlaybackHubService`, `EventStreamHandler`, `LibraryService`, `ArrWebhookService`, `BackgroundService`, `TaskQueueWorker`, `notifications.Dispatcher`, and `NotificationHandler`. Events are published only after SQLite write transactions commit and outside service mutexes. Failed transactions and no-ops emit nothing.
 
 ---
 
@@ -124,6 +124,10 @@ stateDiagram-v2
 
 > **Daily Automated Backups**: During `Scheduler.RunMaintenance` (at 04:30), `WriteAutomatedBackups` also writes compressed `.db.gz` and `.json.gz` snapshots to `<dataDir>/backups/` with a 7-day rolling retention.
 
+> **Quiet Hours Digest Ticker (`Scheduler.startQuietHoursTicker`)**: When configured via `SetNotificationDigest(notifDispatcher)`, `Scheduler.Start` runs a 1-minute ticker (panic-recovering, tracked by `shutdownWG`, excluded from `runnableSchedulerJobs` and `jobHistory`) calling `Dispatcher.ProcessQuietHoursDigest(ctx)` (guarded by `digestMu.TryLock()`). Outside the configured Quiet Hours window, it reads deferred `notification_log` rows, optionally sends a localized `EventMorningDigest` alert via `dispatchNow`, clears `deferred = 0` with status `sent`/`failed`/`skipped` (avoiding 1-minute retry loops on broken channels), and publishes `notification.read` SSE.
+
+> **Download Notification Coalescer (`notifications.Coalescer`)**: `cmd/serve.go` configures a 15-second sliding-window coalescer (`DefaultCoalesceWindow`) over `notifDispatcher.SendImmediate`. `ArrWebhookService` attaches `media_downloaded:<titleID>` tags and `DownloadMeta` so burst episode packs sum into one localized series alert and duplicate movie `Download`/`Upgrade` events collapse into one movie alert. Generation-guarded timers prevent stale callbacks, and dispatches run outside the coalescer mutex with a fresh `context.Background()`.
+
 ---
 
 ## 🛑 3. Graceful Shutdown Protocol
@@ -133,10 +137,11 @@ To avoid SQLite corruption, `database is locked` panics, and orphaned `running` 
 1. **Signal Interception**: `cmd/serve.go` captures `os.Interrupt` and `syscall.SIGTERM`.
 2. **HTTP Drain**: The HTTP listener stops accepting new connections (`srv.Shutdown` with a 5-second context).
 3. **Goroutine Barrier (`shutdownWG`)**:
-   - `Scheduler.Start` decrements the wait group when its current loop concludes.
+   - `Scheduler.Start` (including the daily maintenance loop and 1-minute quiet-hours digest ticker) decrements the wait group when its current loop concludes.
    - `TaskQueueWorker.Start` decrements the wait group when its current polling pass finishes.
    - Async webhook enrichment routines registered on the wait group finish their database transactions.
-4. **Database Close**: `writeDB.Close()` and `readDB.Close()` are called strictly **after** `shutdownWG.Wait()` resolves (or upon a 10-second safety timeout).
+4. **Coalescer Drain (`coalescer.Flush`)**: After `srv.Shutdown` and `shutdownWG.Wait()` finish, `cmd/serve.go` calls `coalescer.Flush(flushCtx)` with a fresh 5-second timeout context to stop pending timers, dispatch remaining buffered download notifications, and wait for in-flight timer dispatches while `eventBroker` and SQLite remain open.
+5. **Broker & Database Close**: Deferred `eventBroker.Close()`, `readDB.Close()`, and `writeDB.Close()` execute strictly **after** `coalescer.Flush` returns.
 
 ---
 

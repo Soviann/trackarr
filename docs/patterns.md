@@ -65,6 +65,7 @@
 | `APIKey` | `internal/model/api_key.go` | Machine-to-machine authentication credential (`ID`, `Name`, `KeyHash`, `KeyPrefix`, `Scopes`, `CreatedAt`, `LastUsedAt`, `RevokedAt`). |
 | `JellyfinExclusion` | `internal/model/jellyfin_exclusion.go` | Ignored Jellyfin item exclusion (`ID`, `ExternalSourceID`, `TitleName`, `TitleType`, `TMDBID`, `IMDbID`, `CreatedAt`). |
 | `TitleShare` / `PublicSharedTitle` | `internal/model/share.go` | Revocable public share link (`ID`, `TitleID`, `TokenHash`, `TokenPrefix`, `CreatedAt`, `RevokedAt`) and strict whitelist public DTO. |
+| `NotificationLog` | `internal/model/notification_log.go` | In-app notification center entry (`ID`, `Event`, `Title`, `Body`, `URL`, `Status`, `Deferred`, `ReadAt`, `CreatedAt`) and `NotificationStatus*` constants. |
 
 ### Repositories (`internal/repository/`)
 
@@ -72,6 +73,7 @@
 |---|---|---|
 | `JellyfinExclusion` | `Get`, `IsExcluded`, `List` | `Create`, `Delete` |
 | `Share` | `GetActiveByTokenHash`, `GetActiveByTitleID`, `ListActiveWithTitle` | `Create`, `RevokeByID`, `RevokeByTitleID` |
+| `NotificationLog` | `ListRecent` (clamped `1..100`), `CountUnread`, `ListDeferred`, `Exists` | `Create` (auto-prunes to 100 newest rows, no `MarkTxDirty`), `MarkRead`, `MarkAllRead`, `ResolveDeferred` (500-ID chunking) |
 | `Title` | `GetByID` (computes `watch_count`, hydrates `episodes.downloaded_at`), `List` (supports `Person` & `PersonRole` filtering via `title_credits`), `ListAll`, `ListRatedTitles`, `ListTitlesNeedingCreditsCatchUp`, `ListByTMDBIDs` (500-ID chunked lookup with light relation hydration), `ListByPersonNames` (500-name chunked `title_credits.name_norm` lookup without pagination cap), `ListContinueWatching` (with saga smart next-up continuity resolution), `FindByExternalID`, `FindByNameAndType` (exact year, guarded on year=0), `ListOriginCountries`, `HasWatchedEpisodes`, `HasUnwatchedEpisodes`, search in `title_search.go` (SQLite FTS5 trigram fallback `title_names_trigram_fts`) | `Create`, `Update` (supports `FirstWatchedAt` / `LastWatchedAt` set & clear), `UpdateLastWatchedAt`, `MarkRefreshed`, `UpdateCreditsCatchUp`, `MarkCreditsRefreshed`, `WatchStatsRecalc`, `WatchTimestampsRecalc`, `ReplaceNames`, `AddMissingNames`, `Merge`, `Delete`, `BatchDelete`, `BatchStatus` (each mutating credit path maintains `title_credits` via `syncCreditsTx`; startup `BackfillTitleCredits`) |
 | `APIKey` | `List`, `GetByHash`, `GetByID` | `Create`, `Revoke`, `Delete`, `UpdateLastUsedAt` |
 | `TitleRelation` | `GetByTitleID`, `GetBySeasonID` | `UpsertBatch`, `DeleteForTitle` |
@@ -98,15 +100,16 @@
 | `TitleService` | `internal/service/title.go` | Title CRUD, matching orchestration, rematching, merges | `docs/dev/matching-pipeline.md` |
 | `Pipeline` | `internal/service/matching/pipeline.go` | Multi-source media matching pipeline with AI candidate disambiguation/verification, TMDB person/TV external IDs (`tmdb_person.go`), and rate-limited TMDB recommendations/trending discovery (`tmdb_discovery.go`, `RateLimiter` preserved across `SetTMDB`) | `docs/dev/matching-pipeline.md` |
 | `LibraryService` | `internal/service/library.go` | User scrobbles, auto-completion, rating prompts, notifications, manual rewatches, watch-event editing, deletion & undo restore; post-commit `title.mutated` SSE (`SetEventBroker`) | `docs/dev/database-model.md` |
-| `notifications.Dispatcher` | `internal/service/notifications/` | Concurrent multi-channel notification router (Web Push, ntfy, Generic JSON Webhook with HMAC-SHA256, Discord, Gotify, Telegram) with 5s timeout, URL/redirect SSRF validation, `WithTag`/`TagFromContext` context helpers, and FR/EN templates (`internal/service/notif_i18n.go`) | `docs/integrations.md` |
+| `notifications.Dispatcher` | `internal/service/notifications/` | Concurrent multi-channel router (Web Push, ntfy, Generic JSON Webhook with HMAC-SHA256, Discord, Gotify, Telegram) with 5s timeout, URL/redirect SSRF validation, `SanitizeNotificationURL`, `WithTag`/`TagFromContext`/`WithDownloadMeta`, `WithLogDB`/`WithEventPublisher`/`WithClock`/`SetCoalescer`, `SendImmediate`, Quiet Hours deferral (`quiet_hours.go`), `TryLock`-guarded `ProcessQuietHoursDigest`, post-commit `notification.created`/`notification.read` SSE, and FR/EN templates (`internal/service/notif_i18n.go`) | `docs/integrations.md` |
+| `notifications.Coalescer` | `internal/service/notifications/coalescer.go` | 15s sliding-window per-title coalescer for `EventMediaDownloaded` (generation-guarded timers, movie deduplication, series episode summing, localized FR/EN burst formatting, `Start`, race-safe `Flush`) | `docs/background-jobs.md` |
 | `PushService` | `internal/service/push.go` | Web Push VAPID delivery (`buildPushPayload` emits optional `tag` from `TagFromContext` or non-default `EventFromContext`; omitted when empty; consumed as `data.tag \|\| 'trackarr'` in `frontend/public/sw.js`) | `docs/integrations.md` |
-| `EventBroker` | `internal/service/event_broker.go` | Shared SSE pub/sub broker (`cmd/serve.go` -> `router.NewWithDeps` -> `PlaybackHubService`, `EventStreamHandler`, `LibraryService`, `ArrWebhookService`, `BackgroundService`, `TaskQueueWorker`; closed via `defer eventBroker.Close()`) | `docs/background-jobs.md` |
+| `EventBroker` | `internal/service/event_broker.go` | Shared SSE pub/sub broker (`cmd/serve.go` -> `router.NewWithDeps` -> `PlaybackHubService`, `EventStreamHandler`, `LibraryService`, `ArrWebhookService`, `BackgroundService`, `TaskQueueWorker`, `notifications.Dispatcher`, `NotificationHandler`; closed via `defer eventBroker.Close()`) | `docs/background-jobs.md` |
 | `PlaybackHubService` | `internal/service/playback_hub.go` | In-memory singleton managing active media playback sessions with thread-safe RWMutex and 4h TTL | `docs/patterns.md` |
 | `JellyfinService` | `internal/service/jellyfin.go` | Jellyfin webhook ingestion (`PlaybackStop` scrobbles, `PlaybackStart` live sessions with auto-create, `UserDataSaved` rating sync & `ItemAdded` movie/series auto-add) | `docs/integrations.md` |
 | `JellyfinSyncService` | `internal/service/jellyfin_client.go`, `jellyfin_ratings.go`, `jellyfin_unwatched.go`, `jellyfin_catchup.go` | Outbound rating synchronization (with direct `external_source_id`/`AnyProviderIdEquals` resolution and short-TTL cache), scheduled/manual inbound unwatched movie & series sync, and manual idempotent watched-media catchup via Jellyfin REST API | `docs/integrations.md` |
 | `PlexService` | `internal/service/plex.go` | Plex webhook ingestion (`media.scrobble`, `media.rate`, `media.play`, `media.resume`, `media.stop`) | `docs/integrations.md` |
 | `ArrService` | `internal/service/arr_client.go`, `arr_title.go`, `arr_reconcile.go`, `arr_activity.go` | Radarr/Sonarr proxy, push, live Arr status/seasons, season monitoring toggle, search trigger, deletion/exclusion cleanup, deduplicated NAS `disk_space[]`, and queue item removal | `docs/dev/arr-integration.md` |
-| `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, push alerts, and emit post-commit `title.mutated` SSE (`SetEventBroker`, skipping no-ops) | `docs/integrations.md` |
+| `ArrWebhookService` | `internal/service/arr_webhook.go` | Process Radarr/Sonarr download, upgrade, and delete events, update `downloaded_at`, attach `media_downloaded:<titleID>` tag + `DownloadMeta` for coalescing, push alerts, and emit post-commit `title.mutated` SSE (`SetEventBroker`, skipping no-ops) | `docs/integrations.md` |
 | `AniListPushService` | `internal/service/anilist_push.go` | AniList GraphQL state push (per season part / movie) and shared post-commit `flagAniListTokenInvalid` expiry alert (`EventAniListTokenExpired`) | `docs/dev/anilist-sync.md` |
 | `AniListSyncService` | `internal/service/anilist_sync.go` | AniList mapping coverage, deduplicated bulk outbound push (`PushAllToAniList`), and manual idempotent inbound list sync (`SyncInboundFromAniList`, dry-run by default) | `docs/dev/anilist-sync.md` |
 | `BackfillService` | `internal/service/backfill.go` | Episode metadata backfilling (opens isolated writeDB tx) | `docs/dev/database-model.md` |
@@ -116,7 +119,7 @@
 | `APILimiter` | `internal/service/ratelimiter.go` | Global 2 rps token bucket for external APIs | `docs/patterns.md` |
 | `CalendarService` | `internal/service/calendar.go` | RFC 5545 iCalendar generation (with configurable same-day episode grouping via `ical_group_same_day`), token rotation & range queries | `docs/user-guide.md` |
 | `BackgroundService` / `MetadataSyncService` | `internal/service/background.go` | Title metadata enrichment, synchronization (TMDB, AniList, TVDB), incremental extended credits catch-up (`CatchUpExtendedCredits`), and post-commit SSE (`refresh.progress`, bulk/single `title.mutated` via `SetEventBroker`) | `docs/background-jobs.md` |
-| `Scheduler` | `internal/service/scheduler.go` | Periodic cron orchestrator (Jellyfin unwatched movie & series sync, daily refresh, extended credits catch-up, cover maintenance, automated backups, wrapped checks) + allowlisted manual `RunJobNow` | `docs/background-jobs.md` |
+| `Scheduler` | `internal/service/scheduler.go` | Periodic cron orchestrator (Jellyfin unwatched movie & series sync, daily refresh, extended credits catch-up, cover maintenance, automated backups, wrapped checks, 1-minute quiet-hours digest ticker via `SetNotificationDigest`) + allowlisted manual `RunJobNow` | `docs/background-jobs.md` |
 | `SeasonAuditService` | `internal/service/seasonaudit.go` | Generalized duplicate movie/series and split anime season detection with direct or season-offset merge engine | `docs/dev/database-model.md` |
 | `SimklImporter` | `internal/service/simkl.go` | Simkl backup archive parser and database populator | `docs/deployment.md` |
 | `TaskQueueWorker` | `internal/service/taskqueue.go` | Asynchronous task execution engine with priority ordering (interactive pushes ahead of bulk enrichment), shared short-TTL Jellyfin item cache, and batch-coalesced post-commit SSE (`title.mutated`, `counts.changed` via `SetEventBroker`) | `docs/background-jobs.md` |
@@ -152,7 +155,7 @@
 | GET | `/covers/{filename}` | `covers.Serve` | Legacy top-level cover route without `/api` prefix |
 | GET | `/api/titles` | `titles.List` | Paginated library list with filters (including `person` and `role`) and search |
 | GET | `/api/playback/active` | `playbackHandler.GetActivePlayback` | Active playback session (204 No Content if idle, 200 OK with session payload) |
-| GET | `/api/events` | `eventStreamHandler.ServeSSE` | Real-time Server-Sent Events stream (`playback.changed`, `title.mutated`, `refresh.progress`, `counts.changed`) |
+| GET | `/api/events` | `eventStreamHandler.ServeSSE` | Real-time Server-Sent Events stream (`playback.changed`, `title.mutated`, `refresh.progress`, `counts.changed`, `notification.created`, `notification.read`) |
 | POST | `/api/auth/sessions/revoke-all` | `auth.RevokeAllSessions` | Increment `token_version` to revoke all active JWT cookies (blocked if proxy auth active) |
 | GET/POST/DELETE | `/api/auth/passkeys*` | `passkeys.*` | WebAuthn Passkey registration, login, listing & removal (blocked if proxy auth active) |
 | GET/POST/DELETE | `/api/admin/backups*` | `admin.*AutomatedBackup*` | List, run, download, delete & dry-run restore automated daily backups |
@@ -195,6 +198,9 @@
 | PUT | `/api/titles/{titleID}/seasons/{seasonID}/anilist/order` | `seasonExternal.ReorderAniList` | Reorder AniList parts |
 | POST | `/api/push/subscribe` | `push.Subscribe` | Register Web Push subscription |
 | DELETE | `/api/push/subscribe` | `push.Unsubscribe` | Remove Web Push subscription |
+| GET | `/api/notifications` | `notificationsHandler.List` | List recent in-app notification log entries (`limit` clamped `1..100`) and `unread_count` (`JWTAuth`) |
+| POST | `/api/notifications/read-all` | `notificationsHandler.MarkAllRead` | Mark all unread notifications read and broadcast `notification.read` SSE (`JWTAuth`, registered before `/{id}/read`) |
+| POST | `/api/notifications/{id}/read` | `notificationsHandler.MarkRead` | Idempotently mark one notification read (`400`/`404`) and broadcast `notification.read` SSE when changed (`JWTAuth`) |
 | GET | `/api/stats` | `stats.Get` | Library metrics, genre/cast & crew distributions (`top_actors`, `top_directors`, `top_writers`, `top_composers`) & insight cards with timeframe, year and media type filters |
 | GET | `/api/stats/wrapped` | `stats.GetWrapped` | Annual retrospective metrics, top favorites/releases & Gemini AI persona |
 | GET | `/api/stats/wrapped/archives` | `stats.GetWrappedArchives` | List all archived Wrapped snapshots for gallery display |
@@ -230,8 +236,8 @@
 | POST | `/api/admin/arr/reconcile` | `arr.ReconcileLibrary` | Enqueue Radarr/Sonarr library & episode availability reconciliation |
 | GET | `/api/admin/auth-settings` | `auth.GetAuthSettings` | Get auth mode, trusted proxy status, and configuration state |
 | PUT | `/api/admin/auth-settings` | `auth.UpdateAuthSettings` | Update auth mode (`google`, `password`, `hybrid`) |
-| GET | `/api/admin/system-settings` | `adminSettings.GetSystemSettings` | Read current system configuration (including `app_version`), masked secrets and webhook URLs |
-| PUT | `/api/admin/system-settings` | `adminSettings.UpdateSystemSettings` | Update configuration in SQLite & trigger client hot-reload |
+| GET | `/api/admin/system-settings` | `adminSettings.GetSystemSettings` | Read current system configuration (including `app_version`, Quiet Hours defaults), masked secrets and webhook URLs |
+| PUT | `/api/admin/system-settings` | `adminSettings.UpdateSystemSettings` | Update configuration in SQLite (validates `notif_quiet_start`/`notif_quiet_end` `HH:MM` and `notif_quiet_enabled`/`notif_morning_digest` booleans) & trigger client hot-reload |
 | POST | `/api/admin/system-settings/test/tmdb` | `adminSettings.TestTMDB` | Test TMDB connection |
 | POST | `/api/admin/system-settings/test/tvdb` | `adminSettings.TestTVDB` | Test TVDB connection |
 | POST | `/api/admin/system-settings/test/gemini` | `adminSettings.TestGemini` | Test Gemini AI connection |
@@ -310,7 +316,7 @@
 |---|---|---|
 | `Navbar` | `components/Navbar.tsx` | 5-tab bottom navigation bar (`Collection`, `Explore`, `Calendar`, `Stats`, `Admin`) with localized labels, safe-area hit targets, and accessible ARIA attributes |
 | `AdminHeader` | `components/AdminHeader.tsx` | Reusable sticky header for admin pages with 34px circular back button, deterministic navigation, title, optional badge slot, and action children slot |
-| `Sidebar` | `components/Sidebar.tsx` | Desktop collapsible lateral navigation sidebar (≥ 1024px) with Trackarr branding, vertical navigation tabs, active state indicators, and collapse/expand toggle |
+| `Sidebar` | `components/Sidebar.tsx` | Desktop collapsible lateral navigation sidebar (≥ 1024px) with Trackarr branding, vertical navigation tabs, active state indicators, `NotificationBell` utility row (when `onOpenNotifications` is provided), and collapse/expand toggle |
 | `navItems` | `components/navItems.tsx` | 5-tab definitions (`navTabs`), SVG icons, and contextual active tab routing (`getActiveTab`) |
 | `ActionDrawer` | `components/ActionDrawer.tsx` | Slide-up drawer exposing management actions for titles and seasons with GPU-accelerated translateY transitions, 38px docked handle elevated via `--live-playback-height` over active playback, and overscroll containment |
 | `SectionCards` | `components/SectionCards.tsx` | 3-column hub cards header on Library page with poster slices backdrop and editorial titles |
@@ -371,6 +377,10 @@
 | `SwipeActions`| `components/SwipeActions.tsx` | Swipeable item revealing action buttons with zero-reflow CSS Grid row collapse and GPU slide-out exit animation |
 | `ErrorBanner` | `components/ErrorBanner.tsx` | Dismissible alert banner for API and network errors |
 | `ErrorBoundary` | `components/ErrorBoundary.tsx` | React error boundary with error recovery fallback |
+| `NotificationBell` | `components/NotificationBell.tsx` | Bell trigger with `header` (mobile `< 1024px`, 44×44px) and `sidebar` (desktop `>= 1024px`, expanded/collapsed) variants, `99+` unread badge cap, and unread count in `aria-label` |
+| `NotificationSheet` | `components/NotificationSheet.tsx` | `BottomSheet` notification center showing recent alerts, unread pill, guarded *Mark all read*, loading/error/empty states, status/deferred badges, and `isSafeInternalURL` navigation guard |
+| `NotificationBellProvider` | `context/NotificationContext.tsx` | Context supplying `{ unreadCount, open }` to `Library` with safe default for standalone tests |
+| `useNotifications` | `hooks/useNotifications.ts` | Fetches `/notifications?limit=50`, defensively parses array/undefined responses, refreshes on `notification.created`/`notification.read` SSE, guards stale requests, and exposes `markRead`/`markAllRead` |
 | `proxyAuth` | `utils/proxyAuth.ts` | Reactive trusted-proxy auth state, `sessionStorage`-guarded reload helper, and `403` event dispatcher |
 | `typeIcons` | `components/typeIcons.tsx` | Reusable SVG icon helpers for media types (movie, series, anime) |
 
@@ -386,7 +396,7 @@
 
 | Route | Page Component | File | Description / Layout |
 |---|---|---|---|
-| `/` | `Library` | `pages/Library.tsx` | Main library fluid grid (2-8 columns), custom filters, bottom navigation, and 500ms debounced `title.mutated` SSE refresh (invalidates store and force-refreshes loaded strips) |
+| `/` | `Library` | `pages/Library.tsx` | Main library fluid grid (2-8 columns), mobile header `NotificationBell` (`< 1024px`, shown even when proxy logout is hidden), custom filters, bottom navigation, and 500ms debounced `title.mutated` SSE refresh (invalidates store and force-refreshes loaded strips) |
 | `/releases` | `Releases` | `pages/Releases.tsx` | Prowlarr releases feed with multi-indexer filters and 1-click addition |
 | `/continue-watching` | `ContinueWatching` | `pages/ContinueWatching.tsx` | In-progress titles, quick watch buttons, unwatched episodes tracking, and 500ms debounced `title.mutated` SSE refresh |
 | `/calendar` | `Calendar` | `pages/Calendar.tsx` | Multi-view calendar (month, week, list) and iCal feed subscription |
@@ -409,7 +419,7 @@
 | `/admin/diagnostics` | `AdminDiagnostics` | `pages/AdminDiagnostics.tsx` | Diagnostics Center: live `*arr` queue/health with cancel/blocklist removal, NAS disk space gauges, manual *Run* buttons for allowlisted scheduler jobs, SQLite/WAL storage, cache metrics, backups & recent browser errors |
 | `/admin/shares` | `AdminShares` | `pages/AdminShares.tsx` | Centralized management of active public share links with copy URL and 1-click revoke |
 | `/s/:token` | `PublicShare` | `pages/PublicShare.tsx` | Standalone unauthenticated single-title share view (no app nav, OpenGraph meta tags via `SPAHandlerWithShare`) |
-| `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |
+| `/admin/notifications` | `AdminNotifications` | `pages/AdminNotifications.tsx` | Notifications & External Channels: VAPID keys & subject, Web Push test, trigger switches, Quiet Hours controls (enable, morning digest, start/end `HH:MM`, local-timezone note via `/api/admin/system-settings` with `quietDirty` tracking), and collapsible External Channels (`ntfy` primary, Generic JSON Webhook, Discord, Gotify, Telegram) with per-channel **Send Test** |
 | `/admin/jellyfin` | `AdminJellyfin` | `pages/AdminJellyfin.tsx` | Media Servers & Webhooks: Jellyfin & Plex webhook secrets/URLs/last scrobble stats, Jellyfin API settings, connection test, outbound rating sync, manual unwatched media sync (movies & series), manual watched-media catchup with mandatory dry-run preview `BottomSheet`, *Ignored Jellyfin Titles* exclusions management (`GET`/`DELETE /api/admin/jellyfin/exclusions`), and setup guides |
 | `/admin/anilist` | `AdminAniList` | `pages/AdminAniList.tsx` | AniList OAuth integration (840px): connection status, expired warning banner, mapping coverage card with `/title/:id` links, manual bulk resync, inbound import/catch-up with mandatory dry-run `BottomSheet`, disconnect confirmation modal, and sticky AdminHeader |
 | `/admin/season-audit` | `AdminSeasonAudit` | `pages/AdminSeasonAudit.tsx` | Generalized duplicate & season audit: movie/series & match-status badges, responsive visual diff connectors (1200px), direct duplicate merge vs split-season modal drawer, and sticky AdminHeader |
