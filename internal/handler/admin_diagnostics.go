@@ -1,16 +1,20 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Soviann/trackarr/internal/cache"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/go-chi/chi/v5"
 )
 
 // SetDiagnosticsDeps wires optional runtime dependencies used by the diagnostics endpoint.
@@ -131,5 +135,35 @@ func (h *AdminHandler) Diagnostics(w http.ResponseWriter, r *http.Request) error
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+// RunSchedulerJob triggers an allowlisted scheduler job asynchronously.
+func (h *AdminHandler) RunSchedulerJob(w http.ResponseWriter, r *http.Request) error {
+	if h.scheduler == nil {
+		return httputil.NewAPIError(http.StatusServiceUnavailable, "Scheduler unavailable")
+	}
+
+	job := strings.TrimSpace(chi.URLParam(r, "job"))
+	ctx := h.serverCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if err := h.scheduler.RunJobNow(ctx, job); err != nil {
+		switch {
+		case errors.Is(err, service.ErrUnknownSchedulerJob):
+			return httputil.BadRequest("Unknown or non-runnable scheduler job")
+		case errors.Is(err, service.ErrSchedulerJobRunning):
+			return httputil.NewAPIError(http.StatusConflict, "Scheduler job is already running")
+		default:
+			return httputil.InternalError("Failed to trigger scheduler job", err)
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{
+		"job":    job,
+		"status": "started",
+	})
 	return nil
 }

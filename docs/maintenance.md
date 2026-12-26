@@ -114,10 +114,10 @@ Trackarr embeds a thread-safe (`sync.RWMutex`) in-memory read cache (`internal/c
 
 ## 6. Diagnostics Center (`/admin/diagnostics`)
 
-The **Diagnostics Center** (`GET /api/admin/diagnostics` + `GET /api/arr/activity`) gives a live snapshot of Trackarr's internal health without requiring SSH or container logs:
+The **Diagnostics Center** (`GET /api/admin/diagnostics` + `GET /api/arr/activity`) gives a live snapshot of Trackarr's internal health without SSH or container logs, along with targeted controls to act on issues:
 - **SQLite & Storage**: Main database and WAL journal sizes, `PRAGMA page_count` / `freelist_count`, cached cover count/bytes, and recent automated backups in `<dataDir>/backups/`.
 - **In-Memory Read Cache**: Live entry count, capacity, hits, misses, evictions, invalidations, and hit rate (`cache.Stats()`).
-- **Scheduled Jobs**: Last run timestamp, duration, status (`ok` / `error`), summary, and last error for each background job (`Scheduler.JobStatuses()`).
+- **Scheduled Jobs**: Last run timestamp, duration, status (`ok`, `error`, or `skipped`), summary, and last error (`Scheduler.JobStatuses()`). The five allowlisted jobs (`covers_fetch`, `extended_credits`, `jellyfin_unwatched`, `maintenance`, `metadata_refresh`) stay visible before their first run with a *Never run* badge and a *Run* button (`POST /api/admin/scheduler/{job}/run`, cookie/trusted-proxy `JWTAuth` only, `202` when started, `409` alert if already running). Other jobs such as `covers_cleanup` remain read-only.
 - **Recent Browser Errors**: Bounded in-memory ring buffer of the last 50 sanitized frontend errors reported via `/api/client-errors`.
-- **Live `*arr` Queue & Health**: Reachability, `/api/v3/health` warnings, and active Radarr/Sonarr downloads reconciled to local Trackarr titles.
+- **Live `*arr` Queue, Health & NAS Disk Space**: Reachability, `/api/v3/health` warnings, deduplicated mount gauges from `/api/v3/diskspace` (amber warning below 15% free, red critical below 5%), and active Radarr/Sonarr downloads reconciled to local Trackarr titles. Each queue item has a *Remove* button that opens a confirmation drawer (`DELETE /api/arr/queue/{app}/{queueID}`, `arr:write`) with *remove from download client* enabled by default and *blocklist* disabled by default.
 

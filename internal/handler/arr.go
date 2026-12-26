@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/model"
@@ -343,5 +344,79 @@ func (h *ArrHandler) GetActivity(w http.ResponseWriter, r *http.Request) error {
 		return httputil.InternalError("Failed to fetch Arr activity", err)
 	}
 	httputil.WriteJSON(w, http.StatusOK, res)
+	return nil
+}
+
+type arrQueueDeleteRequest struct {
+	RemoveFromClient *bool `json:"remove_from_client"`
+	Blocklist        *bool `json:"blocklist"`
+}
+
+// RemoveQueueItem deletes an item from the Radarr or Sonarr download queue.
+func (h *ArrHandler) RemoveQueueItem(w http.ResponseWriter, r *http.Request) error {
+	if h.arrSvc == nil {
+		return httputil.NewAPIError(http.StatusServiceUnavailable, "Arr service unavailable")
+	}
+
+	app := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "app")))
+	if app != "radarr" && app != "sonarr" {
+		return httputil.BadRequest("Invalid arr app")
+	}
+
+	queueID, err := httputil.ParseIDParam(r, "queueID")
+	if err != nil || queueID <= 0 {
+		return httputil.BadRequest("Invalid queue ID")
+	}
+
+	removeFromClient := true
+	blocklist := false
+
+	q := r.URL.Query()
+	if q.Has("remove_from_client") {
+		v, err := strconv.ParseBool(q.Get("remove_from_client"))
+		if err != nil {
+			return httputil.BadRequest("Invalid remove_from_client parameter")
+		}
+		removeFromClient = v
+	}
+	if q.Has("blocklist") {
+		v, err := strconv.ParseBool(q.Get("blocklist"))
+		if err != nil {
+			return httputil.BadRequest("Invalid blocklist parameter")
+		}
+		blocklist = v
+	}
+
+	if r.Body != nil && r.Body != http.NoBody {
+		var req arrQueueDeleteRequest
+		if err := httputil.ReadJSON(r, &req, 4096); err != nil && !errors.Is(err, io.EOF) {
+			return httputil.BadRequest("Invalid JSON")
+		}
+		if req.RemoveFromClient != nil {
+			removeFromClient = *req.RemoveFromClient
+		}
+		if req.Blocklist != nil {
+			blocklist = *req.Blocklist
+		}
+	}
+
+	if err := h.arrSvc.RemoveQueueItem(r.Context(), app, queueID, removeFromClient, blocklist); err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidArrApp):
+			return httputil.BadRequest("Invalid arr app")
+		case errors.Is(err, service.ErrInvalidArrQueueID):
+			return httputil.BadRequest("Invalid queue ID")
+		case errors.Is(err, service.ErrArrNotConfigured):
+			return httputil.NewAPIError(http.StatusServiceUnavailable, "Arr service unavailable")
+		case errors.Is(err, service.ErrArrQueueItemNotFound):
+			return httputil.NotFound("Queue item not found")
+		default:
+			return httputil.InternalError("Failed to remove queue item", err)
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{
+		"status": "ok",
+	})
 	return nil
 }

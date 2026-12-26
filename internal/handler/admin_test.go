@@ -3,26 +3,32 @@ package handler_test
 import (
 	"context"
 	"database/sql"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Soviann/trackarr/internal/cache"
+	"github.com/Soviann/trackarr/internal/config"
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
+	"github.com/Soviann/trackarr/internal/router"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -685,4 +691,216 @@ func TestAdminHandler_Diagnostics(t *testing.T) {
 	assert.Equal(t, "maintenance", payload.Scheduler[0].Job)
 	require.Len(t, payload.ClientErrors, 1)
 	assert.Equal(t, "boom", payload.ClientErrors[0].Message)
+}
+
+type blockingCoverSyncer struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingCoverSyncer) FetchMissingCovers(_ context.Context) int {
+	b.once.Do(func() { close(b.started) })
+	<-b.release
+	return 1
+}
+
+func (b *blockingCoverSyncer) CleanupUnusedCovers(_ context.Context, _ time.Weekday) {}
+
+func TestAdminHandler_RunSchedulerJob(t *testing.T) {
+	t.Run("nil scheduler returns 503", func(t *testing.T) {
+		h := setupAdminHandler(t)
+		r := chi.NewRouter()
+		r.Post("/api/admin/scheduler/{job}/run", httputil.WrapHandler(h.RunSchedulerJob))
+
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/maintenance/run", nil)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	})
+
+	t.Run("rejects unknown and non-allowlisted covers_cleanup with 400", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		sched := service.NewScheduler(db, nil, nil, nil, nil)
+		h := handler.NewAdminHandler(context.Background(), db, repository.NewTaskRepository(db), repository.NewTitleRepository(db), repository.NewSettingRepository(db), nil, nil)
+		h.SetDiagnosticsDeps("", nil, sched, nil)
+
+		r := chi.NewRouter()
+		r.Post("/api/admin/scheduler/{job}/run", httputil.WrapHandler(h.RunSchedulerJob))
+
+		for _, job := range []string{"unknown_job", "covers_cleanup"} {
+			req := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/"+job+"/run", nil)
+			rr := httptest.NewRecorder()
+			r.ServeHTTP(rr, req)
+
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			var errResp map[string]string
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &errResp))
+			assert.Equal(t, "Unknown or non-runnable scheduler job", errResp["error"])
+		}
+	})
+
+	t.Run("nominal 202 response, nil serverCtx fallback, and single shutdownWG count", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		var wg sync.WaitGroup
+		sched := service.NewScheduler(db, nil, nil, nil, nil)
+		sched.SetShutdownWG(&wg)
+
+		h := handler.NewAdminHandler(nil, db, repository.NewTaskRepository(db), repository.NewTitleRepository(db), repository.NewSettingRepository(db), nil, nil)
+		h.SetShutdownWG(&wg)
+		h.SetDiagnosticsDeps("", nil, sched, nil)
+
+		r := chi.NewRouter()
+		r.Post("/api/admin/scheduler/{job}/run", httputil.WrapHandler(h.RunSchedulerJob))
+
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/maintenance/run", nil)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusAccepted, rr.Code)
+		var resp map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+		assert.Equal(t, map[string]string{"job": "maintenance", "status": "started"}, resp)
+
+		wg.Wait()
+		statuses := sched.JobStatuses()
+		require.Len(t, statuses, 1)
+		assert.Equal(t, service.SchedulerJobMaintenance, statuses[0].Job)
+	})
+
+	t.Run("concurrent execution returns 409 conflict", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		var wg sync.WaitGroup
+		covers := &blockingCoverSyncer{
+			started: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		sched := service.NewScheduler(db, nil, covers, nil, nil)
+		sched.SetShutdownWG(&wg)
+
+		h := handler.NewAdminHandler(context.Background(), db, repository.NewTaskRepository(db), repository.NewTitleRepository(db), repository.NewSettingRepository(db), nil, nil)
+		h.SetShutdownWG(&wg)
+		h.SetDiagnosticsDeps("", nil, sched, nil)
+
+		r := chi.NewRouter()
+		r.Post("/api/admin/scheduler/{job}/run", httputil.WrapHandler(h.RunSchedulerJob))
+
+		req1 := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/covers_fetch/run", nil)
+		rr1 := httptest.NewRecorder()
+		r.ServeHTTP(rr1, req1)
+		require.Equal(t, http.StatusAccepted, rr1.Code)
+
+		<-covers.started
+
+		req2 := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/covers_fetch/run", nil)
+		rr2 := httptest.NewRecorder()
+		r.ServeHTTP(rr2, req2)
+		assert.Equal(t, http.StatusConflict, rr2.Code)
+		var errResp map[string]string
+		require.NoError(t, json.Unmarshal(rr2.Body.Bytes(), &errResp))
+		assert.Equal(t, "Scheduler job is already running", errResp["error"])
+
+		close(covers.release)
+		wg.Wait()
+	})
+
+	t.Run("router auth matrix rejects API keys even with all scopes", func(t *testing.T) {
+		const testJWTSecret = "router-test-jwt-secret"
+		_, loopbackNet, err := net.ParseCIDR("127.0.0.1/32")
+		require.NoError(t, err)
+
+		cases := []struct {
+			name           string
+			authMode       string
+			expectedStatus int
+			expectStarted  bool
+		}{
+			{
+				name:           "unauthenticated returns 401",
+				authMode:       "none",
+				expectedStatus: http.StatusUnauthorized,
+			},
+			{
+				name:           "API key with all scopes via Bearer returns 401",
+				authMode:       "bearer_all_scopes",
+				expectedStatus: http.StatusUnauthorized,
+			},
+			{
+				name:           "API key with all scopes via X-Api-Key returns 401",
+				authMode:       "x_api_key_all_scopes",
+				expectedStatus: http.StatusUnauthorized,
+			},
+			{
+				name:           "interactive JWT cookie returns 202",
+				authMode:       "cookie",
+				expectedStatus: http.StatusAccepted,
+				expectStarted:  true,
+			},
+			{
+				name:           "trusted proxy session returns 202",
+				authMode:       "trusted_proxy",
+				expectedStatus: http.StatusAccepted,
+				expectStarted:  true,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				db := testutil.NewTestDB(t)
+				t.Cleanup(func() { database.SetInvalidator(nil) })
+
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+
+				var wg sync.WaitGroup
+				sched := service.NewScheduler(db, nil, nil, nil, nil)
+				sched.SetShutdownWG(&wg)
+
+				cfg := &config.Config{
+					JWTSecret:                 testJWTSecret,
+					TrustedProxyHeader:        "X-Forwarded-Email",
+					TrustedProxyCIDRs:         []net.IPNet{*loopbackNet},
+					TrustedProxyAllowedEmails: []string{"admin@example.com"},
+				}
+				mux := router.NewWithDeps(ctx, cfg, db, db, embed.FS{}, nil, nil, &wg, nil, nil, sched, nil)
+
+				req := httptest.NewRequest(http.MethodPost, "/api/admin/scheduler/maintenance/run", nil)
+				switch tc.authMode {
+				case "bearer_all_scopes", "x_api_key_all_scopes":
+					apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+					_, rawToken, keyErr := apiKeySvc.CreateKey(ctx, "All Scopes Key", model.AllScopes)
+					require.NoError(t, keyErr)
+					if tc.authMode == "bearer_all_scopes" {
+						req.Header.Set("Authorization", "Bearer "+rawToken)
+					} else {
+						req.Header.Set("X-Api-Key", rawToken)
+					}
+				case "cookie":
+					token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"email": "admin@example.com"})
+					signed, signErr := token.SignedString([]byte(testJWTSecret))
+					require.NoError(t, signErr)
+					req.AddCookie(&http.Cookie{Name: "token", Value: signed})
+				case "trusted_proxy":
+					req.RemoteAddr = "127.0.0.1:4321"
+					req.Header.Set("X-Forwarded-Email", "admin@example.com")
+				}
+
+				rr := httptest.NewRecorder()
+				mux.ServeHTTP(rr, req)
+
+				assert.Equal(t, tc.expectedStatus, rr.Code)
+				wg.Wait()
+
+				if tc.expectStarted {
+					var resp map[string]string
+					require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+					assert.Equal(t, map[string]string{"job": "maintenance", "status": "started"}, resp)
+					assert.Len(t, sched.JobStatuses(), 1)
+				} else {
+					assert.Empty(t, sched.JobStatuses())
+				}
+			})
+		}
+	})
 }

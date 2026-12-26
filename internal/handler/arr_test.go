@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1901,6 +1902,545 @@ func TestArrHandler_SearchTitleArr(t *testing.T) {
 					assert.Equal(t, 1, commandCalls)
 				} else {
 					assert.Equal(t, 0, commandCalls)
+					if tc.expectedStatus == http.StatusForbidden {
+						assert.Contains(t, rr.Body.String(), "insufficient_scope")
+						assert.Contains(t, rr.Body.String(), model.ScopeArrWrite)
+					}
+				}
+			})
+		}
+	})
+}
+
+func TestArrHandler_GetActivity(t *testing.T) {
+	t.Run("nil service returns 503", func(t *testing.T) {
+		h := handler.NewArrHandler(nil, nil, nil)
+		r := chi.NewRouter()
+		r.Get("/api/arr/activity", httputil.WrapHandler(h.GetActivity))
+
+		req := httptest.NewRequest(http.MethodGet, "/api/arr/activity", nil)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	})
+
+	t.Run("unconfigured service returns non-nil empty disk_space array", func(t *testing.T) {
+		db := testutil.NewTestDB(t)
+		arrSvc := service.NewArrService(&config.Config{}, repository.NewSettingRepository(db), repository.NewTitleRepository(db), db)
+		h := handler.NewArrHandler(arrSvc, repository.NewTitleRepository(db), db)
+
+		r := chi.NewRouter()
+		r.Get("/api/arr/activity", httputil.WrapHandler(h.GetActivity))
+
+		req := httptest.NewRequest(http.MethodGet, "/api/arr/activity", nil)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Contains(t, rr.Body.String(), `"disk_space":[]`)
+	})
+
+	t.Run("configured upstream returns deduplicated disk_space", func(t *testing.T) {
+		arrServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v3/queue":
+				_, _ = w.Write([]byte(`{"records":[]}`))
+			case "/api/v3/health":
+				_, _ = w.Write([]byte(`[]`))
+			case "/api/v3/diskspace":
+				_, _ = w.Write([]byte(`[{"path":"/volume1/media/","label":"Media","freeSpace":200,"totalSpace":1000}]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer arrServer.Close()
+
+		db := testutil.NewTestDB(t)
+		arrSvc := service.NewArrService(&config.Config{
+			RadarrURL:    arrServer.URL,
+			RadarrAPIKey: "r-key",
+			SonarrURL:    arrServer.URL,
+			SonarrAPIKey: "s-key",
+		}, repository.NewSettingRepository(db), repository.NewTitleRepository(db), db)
+		h := handler.NewArrHandler(arrSvc, repository.NewTitleRepository(db), db)
+
+		r := chi.NewRouter()
+		r.Get("/api/arr/activity", httputil.WrapHandler(h.GetActivity))
+
+		req := httptest.NewRequest(http.MethodGet, "/api/arr/activity", nil)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		var resp service.ArrActivityResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+		require.Len(t, resp.DiskSpace, 1)
+		assert.Equal(t, "/volume1/media", resp.DiskSpace[0].Path)
+		assert.Equal(t, "Media", resp.DiskSpace[0].Label)
+		assert.Equal(t, []string{"radarr", "sonarr"}, resp.DiskSpace[0].Sources)
+		assert.Equal(t, float64(20), resp.DiskSpace[0].FreePct)
+	})
+}
+
+func TestArrHandler_RemoveQueueItem(t *testing.T) {
+	t.Run("nominal defaults, query params, JSON precedence, and cache invalidation", func(t *testing.T) {
+		cases := []struct {
+			name          string
+			appParam      string
+			queueID       string
+			query         string
+			body          string
+			nilBody       bool
+			arrStatus     int
+			expectedApp   string
+			expectedQuery string
+		}{
+			{
+				name:          "nil body and no query uses defaults",
+				appParam:      "radarr",
+				queueID:       "42",
+				nilBody:       true,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "radarr",
+				expectedQuery: "/api/v3/queue/42?removeFromClient=true&blocklist=false",
+			},
+			{
+				name:          "empty string body uses defaults",
+				appParam:      "sonarr",
+				queueID:       "7",
+				body:          "",
+				arrStatus:     http.StatusNoContent,
+				expectedApp:   "sonarr",
+				expectedQuery: "/api/v3/queue/7?removeFromClient=true&blocklist=false",
+			},
+			{
+				name:          "empty JSON object uses defaults",
+				appParam:      "radarr",
+				queueID:       "9",
+				body:          `{}`,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "radarr",
+				expectedQuery: "/api/v3/queue/9?removeFromClient=true&blocklist=false",
+			},
+			{
+				name:          "uppercase and whitespace-padded app is normalized",
+				appParam:      "%20SONARR%20",
+				queueID:       "11",
+				nilBody:       true,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "sonarr",
+				expectedQuery: "/api/v3/queue/11?removeFromClient=true&blocklist=false",
+			},
+			{
+				name:          "query params override defaults",
+				appParam:      "radarr",
+				queueID:       "12",
+				query:         "?remove_from_client=false&blocklist=true",
+				nilBody:       true,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "radarr",
+				expectedQuery: "/api/v3/queue/12?removeFromClient=false&blocklist=true",
+			},
+			{
+				name:          "JSON body overrides defaults",
+				appParam:      "sonarr",
+				queueID:       "13",
+				body:          `{"remove_from_client":false,"blocklist":true}`,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "sonarr",
+				expectedQuery: "/api/v3/queue/13?removeFromClient=false&blocklist=true",
+			},
+			{
+				name:          "partial JSON overrides only specified query field",
+				appParam:      "radarr",
+				queueID:       "14",
+				query:         "?remove_from_client=true&blocklist=true",
+				body:          `{"remove_from_client":false}`,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "radarr",
+				expectedQuery: "/api/v3/queue/14?removeFromClient=false&blocklist=true",
+			},
+			{
+				name:          "full JSON overrides both query params",
+				appParam:      "radarr",
+				queueID:       "15",
+				query:         "?remove_from_client=false&blocklist=false",
+				body:          `{"remove_from_client":true,"blocklist":true}`,
+				arrStatus:     http.StatusOK,
+				expectedApp:   "radarr",
+				expectedQuery: "/api/v3/queue/15?removeFromClient=true&blocklist=true",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var (
+					queueFetches atomic.Int32
+					deleteCalls  atomic.Int32
+					deletedURI   string
+					deletedKey   string
+				)
+				arrServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.Method == http.MethodGet && r.URL.Path == "/api/v3/queue":
+						queueFetches.Add(1)
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(`{"records":[]}`))
+					case r.Method == http.MethodGet && r.URL.Path == "/api/v3/health":
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(`[]`))
+					case r.Method == http.MethodGet && r.URL.Path == "/api/v3/diskspace":
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(`[]`))
+					case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v3/queue/"):
+						deleteCalls.Add(1)
+						deletedURI = r.URL.String()
+						deletedKey = r.Header.Get("X-Api-Key")
+						w.WriteHeader(tc.arrStatus)
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer arrServer.Close()
+
+				db := testutil.NewTestDB(t)
+				titlesRepo := repository.NewTitleRepository(db)
+				arrSvc := service.NewArrService(&config.Config{
+					RadarrURL:    arrServer.URL,
+					RadarrAPIKey: "radarr-key",
+					SonarrURL:    arrServer.URL,
+					SonarrAPIKey: "sonarr-key",
+				}, repository.NewSettingRepository(db), titlesRepo, db)
+				h := handler.NewArrHandler(arrSvc, titlesRepo, db)
+
+				r := chi.NewRouter()
+				r.Get("/api/arr/activity", httputil.WrapHandler(h.GetActivity))
+				r.Delete("/api/arr/queue/{app}/{queueID}", httputil.WrapHandler(h.RemoveQueueItem))
+
+				// Warm the activity cache once.
+				warmRR := httptest.NewRecorder()
+				r.ServeHTTP(warmRR, httptest.NewRequest(http.MethodGet, "/api/arr/activity", nil))
+				require.Equal(t, http.StatusOK, warmRR.Code)
+				initialFetches := queueFetches.Load()
+				require.Equal(t, int32(2), initialFetches)
+
+				target := fmt.Sprintf("/api/arr/queue/%s/%s%s", tc.appParam, tc.queueID, tc.query)
+				var req *http.Request
+				if tc.nilBody {
+					req = httptest.NewRequest(http.MethodDelete, target, nil)
+				} else {
+					req = httptest.NewRequest(http.MethodDelete, target, strings.NewReader(tc.body))
+				}
+				rr := httptest.NewRecorder()
+				r.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusOK, rr.Code)
+				var resp map[string]string
+				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+				assert.Equal(t, map[string]string{"status": "ok"}, resp)
+				assert.Equal(t, int32(1), deleteCalls.Load())
+				assert.Equal(t, tc.expectedQuery, deletedURI)
+				assert.Equal(t, tc.expectedApp+"-key", deletedKey)
+
+				// Cache must be invalidated so the next activity read refetches upstream.
+				afterRR := httptest.NewRecorder()
+				r.ServeHTTP(afterRR, httptest.NewRequest(http.MethodGet, "/api/arr/activity", nil))
+				require.Equal(t, http.StatusOK, afterRR.Code)
+				assert.Equal(t, initialFetches+2, queueFetches.Load())
+			})
+		}
+	})
+
+	t.Run("errors and validation", func(t *testing.T) {
+		t.Run("nil service returns 503", func(t *testing.T) {
+			h := handler.NewArrHandler(nil, nil, nil)
+			r := chi.NewRouter()
+			r.Delete("/api/arr/queue/{app}/{queueID}", httputil.WrapHandler(h.RemoveQueueItem))
+
+			req := httptest.NewRequest(http.MethodDelete, "/api/arr/queue/radarr/1", nil)
+			rr := httptest.NewRecorder()
+			r.ServeHTTP(rr, req)
+
+			assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+		})
+
+		cases := []struct {
+			name           string
+			appParam       string
+			queueID        string
+			query          string
+			body           string
+			unconfigured   bool
+			closeServer    bool
+			arrStatus      int
+			arrBody        string
+			expectedStatus int
+			expectUpstream bool
+			exactError     string
+		}{
+			{
+				name:           "invalid app returns 400",
+				appParam:       "prowlarr",
+				queueID:        "10",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "non-numeric queueID returns 400",
+				appParam:       "radarr",
+				queueID:        "abc",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "zero queueID returns 400",
+				appParam:       "radarr",
+				queueID:        "0",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "negative queueID returns 400",
+				appParam:       "sonarr",
+				queueID:        "-5",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "invalid remove_from_client query param returns 400",
+				appParam:       "radarr",
+				queueID:        "10",
+				query:          "?remove_from_client=maybe",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "empty remove_from_client query param returns 400",
+				appParam:       "radarr",
+				queueID:        "10",
+				query:          "?remove_from_client=",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "invalid blocklist query param returns 400",
+				appParam:       "sonarr",
+				queueID:        "10",
+				query:          "?blocklist=2",
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "malformed JSON body returns 400",
+				appParam:       "radarr",
+				queueID:        "10",
+				body:           `{invalid`,
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "wrong-typed JSON body returns 400",
+				appParam:       "radarr",
+				queueID:        "10",
+				body:           `{"blocklist":"yes"}`,
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "oversized JSON body returns 400",
+				appParam:       "radarr",
+				queueID:        "10",
+				body:           `{"remove_from_client":false,"pad":"` + strings.Repeat("a", 5000) + `"}`,
+				expectedStatus: http.StatusBadRequest,
+			},
+			{
+				name:           "unconfigured app returns 503",
+				appParam:       "radarr",
+				queueID:        "10",
+				unconfigured:   true,
+				expectedStatus: http.StatusServiceUnavailable,
+			},
+			{
+				name:           "upstream 404 returns 404",
+				appParam:       "radarr",
+				queueID:        "404",
+				arrStatus:      http.StatusNotFound,
+				arrBody:        `{"message":"missing queue item"}`,
+				expectedStatus: http.StatusNotFound,
+				expectUpstream: true,
+			},
+			{
+				name:           "upstream 500 returns sanitized 500",
+				appParam:       "sonarr",
+				queueID:        "500",
+				arrStatus:      http.StatusInternalServerError,
+				arrBody:        `{"message":"upstream secret boom","apiKey":"super-secret-key","path":"/volume1/private"}`,
+				expectedStatus: http.StatusInternalServerError,
+				expectUpstream: true,
+				exactError:     "Failed to remove queue item",
+			},
+			{
+				name:           "upstream network failure returns sanitized 500",
+				appParam:       "radarr",
+				queueID:        "503",
+				closeServer:    true,
+				expectedStatus: http.StatusInternalServerError,
+				exactError:     "Failed to remove queue item",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var deleteCalls atomic.Int32
+				arrServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodDelete {
+						deleteCalls.Add(1)
+						w.WriteHeader(tc.arrStatus)
+						_, _ = w.Write([]byte(tc.arrBody))
+						return
+					}
+					http.NotFound(w, r)
+				}))
+				defer arrServer.Close()
+				if tc.closeServer {
+					arrServer.Close()
+				}
+
+				db := testutil.NewTestDB(t)
+				titlesRepo := repository.NewTitleRepository(db)
+				cfg := &config.Config{}
+				if !tc.unconfigured {
+					cfg.RadarrURL = arrServer.URL
+					cfg.RadarrAPIKey = "super-secret-key"
+					cfg.SonarrURL = arrServer.URL
+					cfg.SonarrAPIKey = "super-secret-key"
+				}
+				arrSvc := service.NewArrService(cfg, repository.NewSettingRepository(db), titlesRepo, db)
+				h := handler.NewArrHandler(arrSvc, titlesRepo, db)
+
+				r := chi.NewRouter()
+				r.Delete("/api/arr/queue/{app}/{queueID}", httputil.WrapHandler(h.RemoveQueueItem))
+
+				target := fmt.Sprintf("/api/arr/queue/%s/%s%s", tc.appParam, tc.queueID, tc.query)
+				var req *http.Request
+				if tc.body != "" {
+					req = httptest.NewRequest(http.MethodDelete, target, strings.NewReader(tc.body))
+				} else {
+					req = httptest.NewRequest(http.MethodDelete, target, nil)
+				}
+				rr := httptest.NewRecorder()
+				r.ServeHTTP(rr, req)
+
+				assert.Equal(t, tc.expectedStatus, rr.Code)
+				if tc.expectUpstream {
+					assert.Equal(t, int32(1), deleteCalls.Load())
+				} else {
+					assert.Equal(t, int32(0), deleteCalls.Load())
+				}
+				if tc.exactError != "" {
+					var errResp map[string]string
+					require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &errResp))
+					assert.Equal(t, map[string]string{"error": tc.exactError}, errResp)
+					assert.NotContains(t, rr.Body.String(), arrServer.URL)
+					assert.NotContains(t, rr.Body.String(), "super-secret-key")
+					assert.NotContains(t, rr.Body.String(), "upstream secret boom")
+					assert.NotContains(t, rr.Body.String(), "/volume1/private")
+				}
+			})
+		}
+	})
+
+	t.Run("router auth and scope matrix", func(t *testing.T) {
+		const testJWTSecret = "router-test-jwt-secret"
+
+		cases := []struct {
+			name           string
+			authMode       string
+			scopes         []string
+			expectedStatus int
+			expectDeleted  bool
+		}{
+			{
+				name:           "unauthenticated returns 401",
+				authMode:       "none",
+				expectedStatus: http.StatusUnauthorized,
+			},
+			{
+				name:           "API key with arr:read only returns 403",
+				authMode:       "bearer",
+				scopes:         []string{model.ScopeArrRead, model.ScopeLibraryWrite},
+				expectedStatus: http.StatusForbidden,
+			},
+			{
+				name:           "API key with arr:write via Bearer succeeds",
+				authMode:       "bearer",
+				scopes:         []string{model.ScopeArrWrite},
+				expectedStatus: http.StatusOK,
+				expectDeleted:  true,
+			},
+			{
+				name:           "API key with arr:write via X-Api-Key succeeds",
+				authMode:       "x_api_key",
+				scopes:         []string{model.ScopeArrWrite},
+				expectedStatus: http.StatusOK,
+				expectDeleted:  true,
+			},
+			{
+				name:           "interactive JWT cookie succeeds",
+				authMode:       "cookie",
+				expectedStatus: http.StatusOK,
+				expectDeleted:  true,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var deleteCalls atomic.Int32
+				arrServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodDelete && r.URL.Path == "/api/v3/queue/42" {
+						deleteCalls.Add(1)
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+					http.NotFound(w, r)
+				}))
+				defer arrServer.Close()
+
+				db := testutil.NewTestDB(t)
+				t.Cleanup(func() { database.SetInvalidator(nil) })
+
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+
+				cfg := &config.Config{
+					JWTSecret:    testJWTSecret,
+					RadarrURL:    arrServer.URL,
+					RadarrAPIKey: "radarr-key",
+				}
+				mux := router.New(ctx, cfg, db, db, embed.FS{}, nil, nil, nil)
+
+				req := httptest.NewRequest(http.MethodDelete, "/api/arr/queue/radarr/42", strings.NewReader(`{"blocklist":true}`))
+				switch tc.authMode {
+				case "bearer", "x_api_key":
+					apiKeySvc := service.NewAPIKeyService(db, repository.NewAPIKeyRepository(db))
+					_, rawToken, err := apiKeySvc.CreateKey(ctx, "Test Key", tc.scopes)
+					require.NoError(t, err)
+					if tc.authMode == "bearer" {
+						req.Header.Set("Authorization", "Bearer "+rawToken)
+					} else {
+						req.Header.Set("X-Api-Key", rawToken)
+					}
+				case "cookie":
+					token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"email": "admin@example.com"})
+					signed, err := token.SignedString([]byte(testJWTSecret))
+					require.NoError(t, err)
+					req.AddCookie(&http.Cookie{Name: "token", Value: signed})
+				}
+
+				rr := httptest.NewRecorder()
+				mux.ServeHTTP(rr, req)
+
+				assert.Equal(t, tc.expectedStatus, rr.Code)
+				if tc.expectDeleted {
+					assert.Equal(t, int32(1), deleteCalls.Load())
+					var resp map[string]string
+					require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+					assert.Equal(t, map[string]string{"status": "ok"}, resp)
+				} else {
+					assert.Equal(t, int32(0), deleteCalls.Load())
 					if tc.expectedStatus == http.StatusForbidden {
 						assert.Contains(t, rr.Body.String(), "insufficient_scope")
 						assert.Contains(t, rr.Body.String(), model.ScopeArrWrite)

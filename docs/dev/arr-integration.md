@@ -5,13 +5,13 @@
 ---
 
 ## Architecture & Source Files
-- Service & Proxy: `internal/service/arr.go` (`ArrService`)
+- Service & Proxy: `internal/service/arr_client.go`, `internal/service/arr_title.go`, `internal/service/arr_reconcile.go`, `internal/service/arr_activity.go` (`ArrService`)
 - Webhook Processor: `internal/service/arr_webhook.go` (`ArrWebhookService`)
 - Background Worker: `internal/service/background_arr.go` (`handleArrPush`, `handleSonarrDelete`, `handleArrReconcile`)
 - HTTP Handler: `internal/handler/arr.go` (`ArrHandler`)
 - Router Endpoints: `internal/router/router.go` (`/api/arr/*`, `/api/admin/arr`)
 - Frontend Components: `frontend/src/components/ArrBadge.tsx`, `frontend/src/components/ArrPushSheet.tsx`, `frontend/src/components/TypeBadge.tsx`
-- Frontend Pages: `frontend/src/pages/AdminArr.tsx`
+- Frontend Pages: `frontend/src/pages/AdminArr.tsx`, `frontend/src/pages/AdminDiagnostics.tsx`
 
 ## Configuration Sources
 Settings are loaded with fallback priority:
@@ -118,9 +118,16 @@ When opening `ArrPushSheet`:
   - Processes deletion events (`MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, `SeriesDelete`) to clear `downloaded_at` (and `radarr_id` / `sonarr_id` on full item deletion).
 - **Manual Reconciliation (`POST /api/admin/arr/reconcile`)**:
   - Enqueues `TaskTypeArrReconcile` to reconcile Radarr/Sonarr library links and episode/movie `downloaded_at` availability against live Arr state on demand from `/admin/arr`.
-- **Live Queue & Health (`GET /api/arr/activity` / `ArrService.GetActiveQueue`)**:
-  - Requires `model.ScopeArrRead`. Queries `/api/v3/queue` (`pageSize=50`, `includeUnknownMovieItems=false` / `includeUnknownSeriesItems=false`) and `/api/v3/health` on configured Radarr and Sonarr instances in parallel (4s per-app timeout, 15s in-memory cache, graceful per-app degradation).
+- **Live Queue, Health & Disk Space (`GET /api/arr/activity` / `ArrService.GetActiveQueue`)**:
+  - Requires `model.ScopeArrRead`. Queries `/api/v3/queue` (`pageSize=50`, `includeUnknownMovieItems=false` / `includeUnknownSeriesItems=false`), `/api/v3/health`, and `/api/v3/diskspace` on configured Radarr and Sonarr instances in parallel (4s per-app timeout, 15s in-memory cache, graceful per-app degradation).
+  - `/api/v3/diskspace` failures never mark a reachable app as unreachable or overwrite its health/queue error; decoded disk entries are kept even if queue or health fails.
+  - Shared mount paths are deduplicated across apps after trimming whitespace and trailing slashes (preserving `"/"`, skipping empty paths). Duplicates merge sorted unique `sources`, prefer entries with `total_bytes > 0` (keeping the first complete entry), backfill empty `label`, and clamp `free_pct` to `[0, 100]` (`0` when `total_bytes <= 0`). `disk_space` is always serialized as a JSON array (`[]` when empty) and deep-cloned (including `sources`) on cache store and hit.
   - Reconciles active queue items to local `title_id` via `radarr_id`/`sonarr_id` with `tmdb_id`/`tvdb_id` fallback, surfacing progress, size, ETA, and errors in `/admin/diagnostics` and as an active download banner in `ArrPushSheet`.
+- **Queue Item Removal (`DELETE /api/arr/queue/{app}/{queueID}` / `ArrService.RemoveQueueItem`)**:
+  - Requires `model.ScopeArrWrite` (`401` unauthenticated, `403` `insufficient_scope` for `arr:read`-only keys). Accepts `{app}` (`radarr` or `sonarr`, case-insensitive) and positive `{queueID}` (`400` otherwise).
+  - Defaults `remove_from_client = true` and `blocklist = false`. Optional query parameters are parsed with `strconv.ParseBool`, and optional JSON body fields (4,096-byte limit) override query parameters and defaults (`400` on invalid bools, malformed JSON, or wrong types).
+  - Calls `DELETE /api/v3/queue/{queueID}?removeFromClient={bool}&blocklist={bool}` with a 10s timeout (`arrQueueDeleteTimeout`). Upstream `200`/`204` clears `activityCache` via `InvalidateActivityCache()` and returns `200 {"status":"ok"}`. Upstream `404` returns `404` without invalidating the cache; missing configuration returns `503`; other upstream or transport failures return a sanitized error without exposing the URL, API key, or raw response body.
+  - `/admin/diagnostics` exposes a **Remove** button on each queue card opening `ConfirmationDrawer` (with both checkboxes rendered in its `children` slot, reset to `remove_from_client = true` and `blocklist = false` on open). Failures display an inline alert and keep the drawer open for retry; success refreshes `/api/arr/activity`.
 
 
 

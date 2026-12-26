@@ -888,10 +888,20 @@ export interface ArrQueueItem {
   error_message?: string
 }
 
+export interface ArrDiskSpace {
+  path: string
+  label?: string
+  free_bytes: number
+  total_bytes: number
+  free_pct: number
+  sources: string[]
+}
+
 export interface ArrActivityResponse {
   radarr: ArrAppStatus
   sonarr: ArrAppStatus
   queue: ArrQueueItem[]
+  disk_space?: ArrDiskSpace[]
   fetched_at: string
 }
 

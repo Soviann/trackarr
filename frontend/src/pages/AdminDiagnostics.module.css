@@ -111,6 +111,16 @@
   color: var(--ink-dim);
 }
 
+.badgeWarn {
+  background: color-mix(in srgb, var(--status-warn) 16%, transparent);
+  color: var(--status-warn);
+}
+
+.badgeCrit {
+  background: color-mix(in srgb, var(--status-crit) 16%, transparent);
+  color: var(--status-crit);
+}
+
 .healthList {
   display: flex;
   flex-direction: column;
@@ -192,6 +202,13 @@
   word-break: break-word;
 }
 
+.queueActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .linkBtn {
   background: transparent;
   border: 1px solid var(--border-strong);
@@ -201,6 +218,135 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.removeBtn {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--status-crit) 45%, transparent);
+  color: var(--status-crit);
+  border-radius: var(--radius-button);
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.removeBtn:hover {
+  background: color-mix(in srgb, var(--status-crit) 12%, transparent);
+}
+
+.diskGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-sm);
+}
+
+.diskCard {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  padding: var(--space-sm) var(--space-md);
+}
+
+.diskCardWarn {
+  border-color: color-mix(in srgb, var(--status-warn) 45%, transparent);
+}
+
+.diskCardCrit {
+  border-color: color-mix(in srgb, var(--status-crit) 55%, transparent);
+}
+
+.diskHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.diskTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diskLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.diskPath {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--ink-dim);
+  word-break: break-all;
+}
+
+.diskSources {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.diskTrack {
+  height: 8px;
+  background: var(--bg-surface);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  margin: 10px 0 8px;
+}
+
+.diskFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 0.2s ease;
+}
+
+.diskFillNormal {
+  background: var(--accent);
+}
+
+.diskFillWarn {
+  background: var(--status-warn);
+}
+
+.diskFillCrit {
+  background: var(--status-crit);
+}
+
+.diskMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+
+.diskMetaRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diskPct {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.diskPctWarn {
+  color: var(--status-warn);
+}
+
+.diskPctCrit {
+  color: var(--status-crit);
 }
 
 .queueSub {
@@ -284,6 +430,99 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
+}
+
+.jobHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.runJobBtn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  border-radius: var(--radius-button);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.runJobBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.runJobBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.jobFeedback {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-button);
+  margin-bottom: var(--space-sm);
+  font-size: 13px;
+}
+
+.jobFeedbackSuccess {
+  background: color-mix(in srgb, var(--status-ok) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-ok) 40%, transparent);
+  color: var(--status-ok);
+}
+
+.jobFeedbackWarning {
+  background: color-mix(in srgb, var(--status-warn) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-warn) 40%, transparent);
+  color: var(--status-warn);
+}
+
+.jobFeedbackError {
+  background: color-mix(in srgb, var(--status-crit) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-crit) 40%, transparent);
+  color: var(--status-crit);
+}
+
+.drawerOptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 40px;
+  padding: 6px var(--space-sm);
+  border-radius: var(--radius-button);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.inlineError {
+  background: color-mix(in srgb, var(--status-crit) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-crit) 45%, transparent);
+  color: var(--status-crit);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-button);
+  font-size: 13px;
 }
 
 .rowTitle {
