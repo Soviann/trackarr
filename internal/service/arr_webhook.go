@@ -233,6 +233,12 @@ func (s *ArrWebhookService) processRadarrDownload(ctx context.Context, movie *mo
 		body := FormatMovieDownloaded(s.settings, name)
 		link := fmt.Sprintf("/title/%d", targetTitle.ID)
 		notifCtx := notifications.WithEvent(ctx, notifications.EventMediaDownloaded)
+		notifCtx = notifications.WithTag(notifCtx, fmt.Sprintf("media_downloaded:%d", targetTitle.ID))
+		notifCtx = notifications.WithDownloadMeta(notifCtx, notifications.DownloadMeta{
+			TitleID:   targetTitle.ID,
+			TitleName: name,
+			IsMovie:   true,
+		})
 		if pushErr := s.push.SendNotification(notifCtx, "Trackarr", body, link); pushErr != nil {
 			log.Printf("arr webhook: send notification error: %v", pushErr)
 		}
@@ -294,6 +300,13 @@ func (s *ArrWebhookService) processSonarrDownload(ctx context.Context, series *m
 		}
 		link := fmt.Sprintf("/title/%d", targetTitle.ID)
 		notifCtx := notifications.WithEvent(ctx, notifications.EventMediaDownloaded)
+		notifCtx = notifications.WithTag(notifCtx, fmt.Sprintf("media_downloaded:%d", targetTitle.ID))
+		notifCtx = notifications.WithDownloadMeta(notifCtx, notifications.DownloadMeta{
+			TitleID:      targetTitle.ID,
+			TitleName:    name,
+			EpisodeCount: len(episodes),
+			IsMovie:      false,
+		})
 		if pushErr := s.push.SendNotification(notifCtx, "Trackarr", body, link); pushErr != nil {
 			log.Printf("arr webhook: send notification error: %v", pushErr)
 		}

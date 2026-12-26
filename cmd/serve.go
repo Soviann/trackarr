@@ -104,6 +104,9 @@ func Serve(distFS embed.FS) error {
 		log.Printf("warning: TVDB_API_KEY not set, TVDB enrichment disabled")
 	}
 
+	eventBroker := service.NewEventBroker()
+	defer eventBroker.Close()
+
 	vapidPub, vapidPriv, vapidSub, _ := service.EnsureVAPIDKeys(ctx, writeDB, settingRepo, cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
 	var realPushSvc *service.PushService
 	var webPushBackend notifications.WebPushBackend
@@ -113,7 +116,19 @@ func Serve(distFS embed.FS) error {
 	} else {
 		webPushBackend = service.NewNoopNotifier()
 	}
-	notifDispatcher := notifications.NewDispatcher(repository.NewSettingRepository(readDB), webPushBackend)
+	settingReadRepo := repository.NewSettingRepository(readDB)
+	notifDispatcher := notifications.NewDispatcher(
+		settingReadRepo,
+		webPushBackend,
+		notifications.WithLogDB(writeDB),
+		notifications.WithEventPublisher(eventBroker.Publish),
+	)
+	coalescer := notifications.NewCoalescer(
+		notifDispatcher.SendImmediate,
+		settingReadRepo,
+		notifications.DefaultCoalesceWindow,
+	)
+	notifDispatcher.SetCoalescer(coalescer)
 	var pushSvc service.PushNotifier = notifDispatcher
 
 	titleSvc := service.NewTitleService(writeDB, titleRepo, taskRepo, pipeline)
@@ -132,9 +147,6 @@ func Serve(distFS embed.FS) error {
 	if pipeline != nil {
 		pipeline.SetRateLimiter(externalAPILimiter)
 	}
-
-	eventBroker := service.NewEventBroker()
-	defer eventBroker.Close()
 
 	coverSvc := service.NewCoverService(writeDB, titleRepo, tmdbClient, anilistClient, cfg.DataDir)
 	coverSvc.SetAPILimiter(externalAPILimiter)
@@ -162,6 +174,7 @@ func Serve(distFS embed.FS) error {
 	jfSyncSvc := service.NewJellyfinSyncService(writeDB, service.JellyfinSyncConfig{}, slog.Default())
 	jfSyncSvc.SetAPILimiter(externalAPILimiter)
 	scheduler.SetJellyfinMediaSyncer(jfSyncSvc)
+	scheduler.SetNotificationDigest(notifDispatcher)
 	scheduler.SetShutdownWG(&shutdownWG)
 	if !cfg.DisableBackgroundTasks {
 		scheduler.Start(ctx, 24*time.Hour)
@@ -262,6 +275,11 @@ func Serve(distFS embed.FS) error {
 		case <-time.After(10 * time.Second):
 			log.Printf("shutdown: background goroutines did not finish within 10s, closing DB anyway")
 		}
+		// Flush remaining coalesced download alerts after HTTP requests and
+		// background workers have stopped, while eventBroker and DBs remain open.
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		coalescer.Flush(flushCtx)
+		flushCancel()
 		return nil
 	}
 }

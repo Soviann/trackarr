@@ -70,9 +70,21 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 		}
 	}
 
+	if eventBroker == nil {
+		eventBroker = service.NewEventBroker()
+	}
+	if bgSvc != nil {
+		bgSvc.SetEventBroker(eventBroker)
+	}
+
 	notifDispatcher := sharedDispatcher
 	if notifDispatcher == nil {
-		notifDispatcher = notifications.NewDispatcher(settingReadRepo, webPushBackend)
+		notifDispatcher = notifications.NewDispatcher(
+			settingReadRepo,
+			webPushBackend,
+			notifications.WithLogDB(writeDB),
+			notifications.WithEventPublisher(eventBroker.Publish),
+		)
 		if bgSvc != nil {
 			bgSvc.SetPushNotifier(notifDispatcher)
 		}
@@ -85,13 +97,6 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 		tmdbClient = pipeline.TMDB()
 	}
 	backfillSvc := service.NewBackfillService(writeDB, tmdbClient)
-
-	if eventBroker == nil {
-		eventBroker = service.NewEventBroker()
-	}
-	if bgSvc != nil {
-		bgSvc.SetEventBroker(eventBroker)
-	}
 
 	titleSvc := service.NewTitleService(writeDB, titleRepo, taskRepo, pipeline)
 	libSvc := service.NewLibraryService(writeDB, titleRepo, seasonRepo, episodeRepo, eventRepo, settingRepo, pushSvc, backfillSvc, pipeline)

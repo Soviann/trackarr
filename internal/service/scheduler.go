@@ -74,9 +74,17 @@ type JellyfinMovieSyncer interface {
 	SyncUnwatchedMovies(ctx context.Context) (JellyfinMovieSyncSummary, error)
 }
 
+const quietHoursTickInterval = time.Minute
+
 // JellyfinMediaSyncer defines the generalized unwatched Jellyfin media (movies and series) sync method.
 type JellyfinMediaSyncer interface {
 	SyncUnwatchedMedia(ctx context.Context) (JellyfinMovieSyncSummary, error)
+}
+
+// NotificationDigestProcessor defines periodic Quiet Hours digest processing
+// invoked by the Scheduler.
+type NotificationDigestProcessor interface {
+	ProcessQuietHoursDigest(ctx context.Context) error
 }
 
 // SchedulerJobStatus captures the latest execution telemetry for a scheduled job.
@@ -101,6 +109,7 @@ type Scheduler struct {
 	backupSvc           *BackupService
 	jellyfinSyncer      JellyfinMovieSyncer
 	jellyfinMediaSyncer JellyfinMediaSyncer
+	notifDigest         NotificationDigestProcessor
 	dataDir             string
 	shutdownWG          *sync.WaitGroup
 	histMu              sync.RWMutex
@@ -151,6 +160,14 @@ func (s *Scheduler) SetExtendedCreditsCatchUpper(catchUpper ExtendedCreditsCatch
 		return
 	}
 	s.creditsCatchUpper = catchUpper
+}
+
+// SetNotificationDigest configures periodic Quiet Hours deferred-notification digest processing.
+func (s *Scheduler) SetNotificationDigest(p NotificationDigestProcessor) {
+	if s == nil {
+		return
+	}
+	s.notifDigest = p
 }
 
 // NewScheduler creates a new background job scheduler.
@@ -326,6 +343,7 @@ func (s *Scheduler) Start(ctx context.Context, interval time.Duration) {
 	}
 
 	s.startDailyMaintenance(ctx)
+	s.startQuietHoursTicker(ctx, quietHoursTickInterval)
 
 	if s.shutdownWG != nil {
 		s.shutdownWG.Add(1)
@@ -390,6 +408,55 @@ func (s *Scheduler) startDailyMaintenance(ctx context.Context) {
 				return
 			case <-timer.C:
 				s.RunMaintenance(ctx)
+			}
+		}
+	}()
+}
+
+func (s *Scheduler) startQuietHoursTicker(ctx context.Context, interval time.Duration) {
+	if s == nil || s.notifDigest == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = quietHoursTickInterval
+	}
+	if s.shutdownWG != nil {
+		s.shutdownWG.Add(1)
+	}
+	go func() {
+		if s.shutdownWG != nil {
+			defer s.shutdownWG.Done()
+		}
+		// Outer loop restarts the ticker after a panic so a single bad tick
+		// cannot silently stop morning digest delivery.
+		for {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("scheduler: panic in quiet hours ticker: %v", r)
+					}
+				}()
+
+				ticker := time.NewTicker(interval)
+				defer ticker.Stop()
+
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						if ctx.Err() != nil {
+							return
+						}
+						if err := s.notifDigest.ProcessQuietHoursDigest(ctx); err != nil {
+							log.Printf("scheduler: quiet hours digest error: %v", err)
+						}
+					}
+				}
+			}()
+
+			if ctx.Err() != nil {
+				return
 			}
 		}
 	}()

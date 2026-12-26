@@ -82,6 +82,8 @@ func TestScheduler_NilSafe(t *testing.T) {
 	s.SetJellyfinMovieSyncer(nil)
 	s.SetJellyfinMediaSyncer(nil)
 	s.SetExtendedCreditsCatchUpper(nil)
+	s.SetNotificationDigest(nil)
+	s.startQuietHoursTicker(context.Background(), time.Millisecond)
 	s.Start(context.Background(), time.Second)
 	s.syncJellyfinMovies(context.Background())
 	s.catchUpExtendedCredits(context.Background())
@@ -881,4 +883,96 @@ func TestScheduler_RunJobNow_PanicRecoveryReleasesLockAndWG(t *testing.T) {
 	require.Len(t, statuses, 1)
 	assert.Equal(t, "ok", statuses[0].Status)
 	assert.Empty(t, statuses[0].LastError)
+}
+
+type fakeNotificationDigest struct {
+	calls     atomic.Int32
+	onProcess func(call int32) error
+}
+
+func (f *fakeNotificationDigest) ProcessQuietHoursDigest(_ context.Context) error {
+	n := f.calls.Add(1)
+	if f.onProcess != nil {
+		return f.onProcess(n)
+	}
+	return nil
+}
+
+func TestScheduler_QuietHoursTicker(t *testing.T) {
+	t.Run("not exposed in manual runnable allowlist", func(t *testing.T) {
+		assert.False(t, IsRunnableSchedulerJob("quiet_hours_digest"))
+		assert.False(t, IsRunnableSchedulerJob("morning_digest"))
+	})
+
+	t.Run("invokes digest processor on ticks, survives errors and panics, and exits via shutdownWG", func(t *testing.T) {
+		thirdTick := make(chan struct{})
+		var closeOnce sync.Once
+		digest := &fakeNotificationDigest{
+			onProcess: func(call int32) error {
+				switch call {
+				case 1:
+					return fmt.Errorf("transient digest failure")
+				case 2:
+					panic("digest boom")
+				default:
+					closeOnce.Do(func() { close(thirdTick) })
+					return nil
+				}
+			},
+		}
+
+		sched := NewScheduler(nil, nil, nil, nil, nil)
+		sched.SetNotificationDigest(digest)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		sched.SetShutdownWG(&wg)
+
+		sched.startQuietHoursTicker(ctx, 10*time.Millisecond)
+
+		select {
+		case <-thirdTick:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected at least 3 digest ticks after error and panic, got %d", digest.calls.Load())
+		}
+
+		cancel()
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("shutdownWG did not drain after context cancellation")
+		}
+		assert.GreaterOrEqual(t, digest.calls.Load(), int32(3))
+		assert.Empty(t, sched.JobStatuses(), "quiet hours ticker must not pollute job history")
+	})
+
+	t.Run("Start tracks quiet hours ticker in shutdownWG and cancels cleanly", func(t *testing.T) {
+		digest := &fakeNotificationDigest{}
+		sched := NewScheduler(nil, nil, nil, nil, nil)
+		sched.SetNotificationDigest(digest)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		sched.SetShutdownWG(&wg)
+
+		sched.Start(ctx, time.Hour)
+		cancel()
+
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Start did not stop quiet hours ticker on context cancellation")
+		}
+		assert.Equal(t, int32(0), digest.calls.Load())
+	})
 }

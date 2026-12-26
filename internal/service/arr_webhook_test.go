@@ -3,16 +3,37 @@ package service_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type capturedPushCall struct {
+	ctx   context.Context
+	title string
+	body  string
+	url   string
+}
+
+type ctxCapturingPushNotifier struct {
+	calls []capturedPushCall
+}
+
+func (f *ctxCapturingPushNotifier) Subscribe(_ context.Context, _ string) error { return nil }
+func (f *ctxCapturingPushNotifier) Unsubscribe(_ context.Context) error         { return nil }
+func (f *ctxCapturingPushNotifier) HasSubscription() bool                       { return true }
+func (f *ctxCapturingPushNotifier) SendNotification(ctx context.Context, title, body, url string) error {
+	f.calls = append(f.calls, capturedPushCall{ctx: ctx, title: title, body: body, url: url})
+	return nil
+}
 
 func TestArrWebhookService_RadarrDownload_Nominal(t *testing.T) {
 	db := testutil.NewTestDB(t)
@@ -448,4 +469,104 @@ func TestArrWebhookService_SSEEvents(t *testing.T) {
 		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
 	}))
 	assertWebhookEvent(seriesID)
+}
+
+func TestArrWebhookService_DownloadNotificationContextMetadata(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleRepo := repository.NewTitleRepository(db)
+	settingRepo := repository.NewSettingRepository(db)
+	push := &ctxCapturingPushNotifier{}
+	svc := service.NewArrWebhookService(db, titleRepo, settingRepo, push)
+	ctx := context.Background()
+
+	// Seed movie
+	movieTMDB := int64(701)
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2025,
+		TMDBID:      &movieTMDB,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Interstellar", Language: "en", IsPrimary: true}})
+
+	// Seed series with two episodes
+	seriesTVDB := int64(702)
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2025,
+		TVDBID:      &seriesTVDB,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Andor", Language: "en", IsPrimary: true}})
+	s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+	testutil.SeedEpisode(t, db, s1.ID, 1, "2025-01-01", false)
+	testutil.SeedEpisode(t, db, s1.ID, 2, "2025-01-08", false)
+
+	// Movie Download + Upgrade share event, tag, and IsMovie metadata
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Movie:     &model.ArrMoviePayload{ID: 10, Title: "Fallback", TMDBID: movieTMDB},
+	}))
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Upgrade",
+		Movie:     &model.ArrMoviePayload{ID: 10, Title: "Fallback", TMDBID: movieTMDB},
+	}))
+
+	// Series single-episode and multi-episode Download
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Series:    &model.ArrSeriesPayload{ID: 20, Title: "Fallback Series", TVDBID: seriesTVDB},
+		Episodes:  []model.ArrEpisodePayload{{SeasonNumber: 1, EpisodeNumber: 1}},
+	}))
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Series:    &model.ArrSeriesPayload{ID: 20, Title: "Fallback Series", TVDBID: seriesTVDB},
+		Episodes: []model.ArrEpisodePayload{
+			{SeasonNumber: 1, EpisodeNumber: 1},
+			{SeasonNumber: 1, EpisodeNumber: 2},
+		},
+	}))
+
+	require.Len(t, push.calls, 4)
+
+	for _, idx := range []int{0, 1} {
+		call := push.calls[idx]
+		assert.Equal(t, notifications.EventMediaDownloaded, notifications.EventFromContext(call.ctx))
+		assert.Equal(t, fmt.Sprintf("media_downloaded:%d", movieID), notifications.TagFromContext(call.ctx))
+		meta, ok := notifications.DownloadMetaFromContext(call.ctx)
+		require.True(t, ok)
+		assert.Equal(t, notifications.DownloadMeta{
+			TitleID:      movieID,
+			TitleName:    "Interstellar",
+			EpisodeCount: 0,
+			IsMovie:      true,
+		}, meta)
+		assert.Equal(t, fmt.Sprintf("/title/%d", movieID), call.url)
+	}
+
+	singleSeriesCall := push.calls[2]
+	assert.Equal(t, notifications.EventMediaDownloaded, notifications.EventFromContext(singleSeriesCall.ctx))
+	assert.Equal(t, fmt.Sprintf("media_downloaded:%d", seriesID), notifications.TagFromContext(singleSeriesCall.ctx))
+	singleMeta, ok := notifications.DownloadMetaFromContext(singleSeriesCall.ctx)
+	require.True(t, ok)
+	assert.Equal(t, notifications.DownloadMeta{
+		TitleID:      seriesID,
+		TitleName:    "Andor",
+		EpisodeCount: 1,
+		IsMovie:      false,
+	}, singleMeta)
+	assert.Equal(t, fmt.Sprintf("/title/%d", seriesID), singleSeriesCall.url)
+
+	multiSeriesCall := push.calls[3]
+	assert.Equal(t, notifications.EventMediaDownloaded, notifications.EventFromContext(multiSeriesCall.ctx))
+	assert.Equal(t, fmt.Sprintf("media_downloaded:%d", seriesID), notifications.TagFromContext(multiSeriesCall.ctx))
+	multiMeta, ok := notifications.DownloadMetaFromContext(multiSeriesCall.ctx)
+	require.True(t, ok)
+	assert.Equal(t, notifications.DownloadMeta{
+		TitleID:      seriesID,
+		TitleName:    "Andor",
+		EpisodeCount: 2,
+		IsMovie:      false,
+	}, multiMeta)
+	assert.Equal(t, fmt.Sprintf("/title/%d", seriesID), multiSeriesCall.url)
 }
