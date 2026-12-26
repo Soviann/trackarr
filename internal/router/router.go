@@ -327,6 +327,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 			r.Post("/admin/season-audit/accept", httputil.WrapHandler(seasonAudit.Accept))
 			r.Post("/admin/season-audit/dismiss", httputil.WrapHandler(seasonAudit.Dismiss))
 			r.Get("/admin/diagnostics", httputil.WrapHandler(admin.Diagnostics))
+			r.Post("/admin/scheduler/{job}/run", httputil.WrapHandler(admin.RunSchedulerJob))
 			r.Get("/admin/shares", httputil.WrapHandler(shareHandler.ListAdminShares))
 			r.Delete("/admin/shares/{id}", httputil.WrapHandler(shareHandler.RevokeAdminShare))
 
@@ -431,6 +432,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 				r.With(mw.RequireScope(model.ScopeArrWrite)).Post("/title/{id}/search", httputil.WrapHandler(arr.SearchTitleArr))
 				r.With(mw.RequireScope(model.ScopeArrWrite)).Post("/push/{id}", httputil.WrapHandler(arr.PushToArr))
 				r.With(mw.RequireScope(model.ScopeArrWrite)).Post("/queue/{id}/push", httputil.WrapHandler(arr.PushToArr))
+				r.With(mw.RequireScope(model.ScopeArrWrite)).Delete("/queue/{app}/{queueID}", httputil.WrapHandler(arr.RemoveQueueItem))
 			})
 		})
 	})
