@@ -40,6 +40,24 @@ interface SystemNotifSettingsResponse {
   notif_telegram_bot_token?: string
   notif_telegram_chat_id?: string
   notif_telegram_configured?: boolean
+  notif_quiet_enabled?: boolean
+  notif_quiet_start?: string
+  notif_quiet_end?: string
+  notif_morning_digest?: boolean
+}
+
+interface QuietHoursState {
+  notif_quiet_enabled: boolean
+  notif_quiet_start: string
+  notif_quiet_end: string
+  notif_morning_digest: boolean
+}
+
+const DEFAULT_QUIET_STATE: QuietHoursState = {
+  notif_quiet_enabled: false,
+  notif_quiet_start: '23:00',
+  notif_quiet_end: '08:00',
+  notif_morning_digest: true,
 }
 
 interface ExternalChannelState {
@@ -101,6 +119,8 @@ export function AdminNotifications({ path: _path }: { path?: string }): JSX.Elem
   const [external, setExternal] = useState<ExternalChannelState>(DEFAULT_EXTERNAL_STATE)
   const [externalDirty, setExternalDirty] = useState(false)
   const [externalOpen, setExternalOpen] = useState(false)
+  const [quiet, setQuiet] = useState<QuietHoursState>(DEFAULT_QUIET_STATE)
+  const [quietDirty, setQuietDirty] = useState(false)
   const [testResults, setTestResults] = useState<Partial<Record<ChannelId, ChannelTestResult>>>({})
 
   const [saving, setSaving] = useState(false)
@@ -139,6 +159,13 @@ export function AdminNotifications({ path: _path }: { path?: string }): JSX.Elem
         notif_telegram_chat_id: fetchedSys.notif_telegram_chat_id || '',
       })
       setExternalDirty(false)
+      setQuiet({
+        notif_quiet_enabled: Boolean(fetchedSys.notif_quiet_enabled),
+        notif_quiet_start: fetchedSys.notif_quiet_start || DEFAULT_QUIET_STATE.notif_quiet_start,
+        notif_quiet_end: fetchedSys.notif_quiet_end || DEFAULT_QUIET_STATE.notif_quiet_end,
+        notif_morning_digest: fetchedSys.notif_morning_digest !== false,
+      })
+      setQuietDirty(false)
     }
   }, [fetchedSys])
 
@@ -168,6 +195,31 @@ export function AdminNotifications({ path: _path }: { path?: string }): JSX.Elem
   const updateExternalField = <K extends keyof ExternalChannelState>(key: K, value: ExternalChannelState[K]) => {
     setExternal((prev) => ({ ...prev, [key]: value }))
     setExternalDirty(true)
+  }
+
+  const updateQuietField = <K extends keyof QuietHoursState>(key: K, value: QuietHoursState[K]) => {
+    setQuiet((prev) => ({ ...prev, [key]: value }))
+    setQuietDirty(true)
+  }
+
+  const toggleQuietSetting = async (key: 'notif_quiet_enabled' | 'notif_morning_digest') => {
+    if (saving) return
+    const prevVal = quiet[key]
+    const nextVal = !prevVal
+    setQuiet((prev) => ({ ...prev, [key]: nextVal }))
+    setSaving(true)
+    setErrorMsg(null)
+    try {
+      await apiFetch('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ [key]: nextVal ? 'true' : 'false' }),
+      })
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+      setQuiet((prev) => ({ ...prev, [key]: prevVal }))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const toggleExternalChannel = async (
@@ -219,6 +271,12 @@ export function AdminNotifications({ path: _path }: { path?: string }): JSX.Elem
         payload.notif_telegram_enabled = external.notif_telegram_enabled ? 'true' : 'false'
         payload.notif_telegram_bot_token = external.notif_telegram_bot_token
         payload.notif_telegram_chat_id = external.notif_telegram_chat_id
+      }
+      if (quietDirty) {
+        payload.notif_quiet_enabled = quiet.notif_quiet_enabled ? 'true' : 'false'
+        payload.notif_quiet_start = quiet.notif_quiet_start
+        payload.notif_quiet_end = quiet.notif_quiet_end
+        payload.notif_morning_digest = quiet.notif_morning_digest ? 'true' : 'false'
       }
 
       await apiFetch('/admin/system-settings', {
@@ -544,7 +602,89 @@ export function AdminNotifications({ path: _path }: { path?: string }): JSX.Elem
               </div>
             )}
 
-            {/* 3. EXTERNAL CHANNELS (COLLAPSIBLE) */}
+            {/* 3. QUIET HOURS */}
+            <div className={s.section}>
+              <div className={s.sectionHeader}>
+                <div className={s.sectionHeaderContent}>
+                  <h2 className={s.sectionTitle}>
+                    <span>{t('notificationsSettings.quietTitle')}</span>
+                  </h2>
+                  <p className={s.sectionDesc}>{t('notificationsSettings.quietDesc')}</p>
+                </div>
+              </div>
+
+              <div className={s.triggersList}>
+                <div className={s.triggerItem}>
+                  <div className={s.triggerInfo}>
+                    <div className={s.triggerLabel}>{t('notificationsSettings.quietEnableLabel')}</div>
+                    <div className={s.triggerDesc}>{t('notificationsSettings.quietEnableDesc')}</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={quiet.notif_quiet_enabled}
+                    className={quiet.notif_quiet_enabled ? s.toggleOn : s.toggleOff}
+                    onClick={() => void toggleQuietSetting('notif_quiet_enabled')}
+                    disabled={saving}
+                    aria-label={t('notificationsSettings.quietEnableLabel')}
+                  >
+                    <span className={s.toggleKnob} />
+                  </button>
+                </div>
+
+                <div className={s.triggerItem}>
+                  <div className={s.triggerInfo}>
+                    <div className={s.triggerLabel}>{t('notificationsSettings.quietMorningDigestLabel')}</div>
+                    <div className={s.triggerDesc}>{t('notificationsSettings.quietMorningDigestDesc')}</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={quiet.notif_morning_digest}
+                    className={quiet.notif_morning_digest ? s.toggleOn : s.toggleOff}
+                    onClick={() => void toggleQuietSetting('notif_morning_digest')}
+                    disabled={saving}
+                    aria-label={t('notificationsSettings.quietMorningDigestLabel')}
+                  >
+                    <span className={s.toggleKnob} />
+                  </button>
+                </div>
+              </div>
+
+              <div className={s.cardBody}>
+                <div className={s.quietTimesGrid}>
+                  <div className={s.fieldGroup}>
+                    <label htmlFor="notif_quiet_start" className={s.label}>
+                      <span>{t('notificationsSettings.quietStartLabel')}</span>
+                    </label>
+                    <input
+                      id="notif_quiet_start"
+                      name="notif_quiet_start"
+                      type="time"
+                      value={quiet.notif_quiet_start}
+                      onInput={(e) => updateQuietField('notif_quiet_start', (e.target as HTMLInputElement).value)}
+                      className={`${s.input} ${s.inputCode}`}
+                    />
+                  </div>
+                  <div className={s.fieldGroup}>
+                    <label htmlFor="notif_quiet_end" className={s.label}>
+                      <span>{t('notificationsSettings.quietEndLabel')}</span>
+                    </label>
+                    <input
+                      id="notif_quiet_end"
+                      name="notif_quiet_end"
+                      type="time"
+                      value={quiet.notif_quiet_end}
+                      onInput={(e) => updateQuietField('notif_quiet_end', (e.target as HTMLInputElement).value)}
+                      className={`${s.input} ${s.inputCode}`}
+                    />
+                  </div>
+                </div>
+                <p className={s.quietNote}>{t('notificationsSettings.quietTimezoneNote')}</p>
+              </div>
+            </div>
+
+            {/* 4. EXTERNAL CHANNELS (COLLAPSIBLE) */}
             <div className={s.section}>
               <button
                 type="button"

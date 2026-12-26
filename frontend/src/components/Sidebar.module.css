@@ -158,6 +158,11 @@
     background: var(--accent);
   }
 
+  .utilitySection {
+    padding: 0 var(--space-sm) var(--space-xs);
+    flex-shrink: 0;
+  }
+
   .footer {
     padding: var(--space-sm);
     border-top: 1px solid var(--border);

@@ -279,4 +279,96 @@ describe('AdminNotifications Page', () => {
       })
     })
   })
+
+  it('renders Quiet Hours defaults, toggles switches, and saves Quiet Hours window', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === '/admin/notifications') return mockNotifPrefs
+      if (url === '/admin/system-settings' && !opts?.method) return mockSysSettings
+      return {}
+    })
+
+    render(<AdminNotifications />)
+
+    expect(await screen.findByText('Quiet Hours')).toBeTruthy()
+    expect(screen.getByText(/server local timezone/i)).toBeTruthy()
+
+    const quietSwitch = screen.getByRole('switch', { name: 'Enable Quiet Hours' })
+    const digestSwitch = screen.getByRole('switch', { name: 'Send morning digest' })
+    const startInput = screen.getByLabelText('Start time') as HTMLInputElement
+    const endInput = screen.getByLabelText('End time') as HTMLInputElement
+
+    expect(quietSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(digestSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(startInput.value).toBe('23:00')
+    expect(endInput.value).toBe('08:00')
+
+    fireEvent.click(quietSwitch)
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ notif_quiet_enabled: 'true' }),
+      })
+    })
+    expect(quietSwitch.getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(digestSwitch)
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ notif_morning_digest: 'false' }),
+      })
+    })
+    expect(digestSwitch.getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.input(startInput, { target: { value: '22:30' } })
+    fireEvent.input(endInput, { target: { value: '07:15' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }))
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith('/admin/system-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          vapid_public_key: 'BMockPublicKey1234567890abcdef',
+          vapid_subject: 'mailto:admin@trackarr.local',
+          notif_quiet_enabled: 'true',
+          notif_quiet_start: '22:30',
+          notif_quiet_end: '07:15',
+          notif_morning_digest: 'false',
+        }),
+      })
+    })
+  })
+
+  it('reverts Quiet Hours toggle and shows error banner on failed update', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === '/admin/notifications') return mockNotifPrefs
+      if (url === '/admin/system-settings' && !opts?.method) {
+        return {
+          ...mockSysSettings,
+          notif_quiet_enabled: true,
+          notif_quiet_start: '22:00',
+          notif_quiet_end: '07:00',
+          notif_morning_digest: false,
+        }
+      }
+      if (url === '/admin/system-settings' && opts?.method === 'PUT') {
+        throw new Error('Invalid quiet hours time')
+      }
+      return {}
+    })
+
+    render(<AdminNotifications />)
+
+    const quietSwitch = await screen.findByRole('switch', { name: 'Enable Quiet Hours' })
+    expect(quietSwitch.getAttribute('aria-checked')).toBe('true')
+    expect((screen.getByRole('switch', { name: 'Send morning digest' })).getAttribute('aria-checked')).toBe('false')
+    expect((screen.getByLabelText('Start time') as HTMLInputElement).value).toBe('22:00')
+    expect((screen.getByLabelText('End time') as HTMLInputElement).value).toBe('07:00')
+
+    fireEvent.click(quietSwitch)
+    await waitFor(() => {
+      expect(screen.getByText('Invalid quiet hours time')).toBeTruthy()
+    })
+    expect(quietSwitch.getAttribute('aria-checked')).toBe('true')
+  })
 })

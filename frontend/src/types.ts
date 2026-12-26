@@ -1051,5 +1051,24 @@ export interface BatchCreateResult {
   items: BatchCreateResultItem[]
 }
 
+export type NotificationLogStatus = 'sent' | 'failed' | 'skipped' | 'deferred'
+
+export interface NotificationLogItem {
+  id: number
+  event: string
+  title: string
+  body: string
+  url: string
+  status: NotificationLogStatus
+  deferred: boolean
+  read_at: string | null
+  created_at: string
+}
+
+export interface NotificationsResponse {
+  items: NotificationLogItem[]
+  unread_count: number
+}
+
 
 

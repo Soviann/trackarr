@@ -1,0 +1,269 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: max(var(--space-lg), env(safe-area-inset-bottom));
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+}
+
+.titleGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.unreadPill {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-wash);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
+}
+
+.markAllBtn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-button);
+  background: var(--bg-elev2);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+
+.markAllBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.markAllBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.closeBtn:hover {
+  background: var(--bg-elev2);
+  color: var(--ink);
+}
+
+.markAllBtn:focus-visible,
+.closeBtn:focus-visible,
+.rowInteractive:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.errorWrap {
+  padding: var(--space-md) var(--space-lg) 0;
+}
+
+.body {
+  padding: var(--space-sm) 0 0;
+}
+
+.stateBox {
+  padding: var(--space-xxl) var(--space-lg);
+  text-align: center;
+  color: var(--ink-dim);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+}
+
+.emptyTitle {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: var(--space-xs);
+}
+
+.emptyDesc {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--ink-dim);
+  line-height: 1.45;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.listItem {
+  border-bottom: 1px solid var(--border);
+}
+
+.listItem:last-child {
+  border-bottom: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: var(--space-md) var(--space-lg);
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.rowInteractive {
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.rowInteractive:hover {
+  background: var(--bg-elev2);
+}
+
+.rowUnread {
+  background: color-mix(in srgb, var(--accent-wash) 70%, transparent);
+}
+
+.rowTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.rowTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  flex: 1;
+}
+
+.unreadDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.rowTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.rowBody {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--ink-dim);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.rowFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.timestamp {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+.openHint {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.statusBadge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.statusSent {
+  background: rgba(76, 175, 80, 0.14);
+  color: var(--status-ok);
+  border: 1px solid rgba(76, 175, 80, 0.3);
+}
+
+.statusDeferred {
+  background: rgba(232, 169, 37, 0.14);
+  color: var(--status-warn);
+  border: 1px solid rgba(232, 169, 37, 0.3);
+}
+
+.statusFailed {
+  background: rgba(235, 87, 87, 0.14);
+  color: var(--status-crit);
+  border: 1px solid rgba(235, 87, 87, 0.3);
+}
+
+.statusSkipped {
+  background: var(--bg-elev2);
+  color: var(--ink-mute);
+  border: 1px solid var(--border-strong);
+}

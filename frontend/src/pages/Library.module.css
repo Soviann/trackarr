@@ -68,6 +68,13 @@
   letter-spacing: -0.01em;
 }
 
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
+}
+
 .logoutBtn {
   background: none;
   border: none;

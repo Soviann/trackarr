@@ -23,6 +23,9 @@ import { PersonTitles } from './pages/PersonTitles'
 import { usePush } from './hooks/usePush'
 import { useActivePlayback } from './hooks/useActivePlayback'
 import { useEventStream } from './hooks/useEventStream'
+import { useNotifications } from './hooks/useNotifications'
+import { NotificationBellProvider } from './context/NotificationContext'
+import { NotificationSheet } from './components/NotificationSheet'
 
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
@@ -378,8 +381,18 @@ export function App() {
 
   const isDesktop = useIsDesktop()
   const sse = useEventStream(isAuthed)
+  const notifications = useNotifications(isAuthed)
   const playback = useActivePlayback(isAuthed, sse.connected)
   const [playbackDrawerOpen, setPlaybackDrawerOpen] = useState(false)
+  const [notificationSheetOpen, setNotificationSheetOpen] = useState(false)
+
+  useEffect(() => {
+    if (!isAuthed) setNotificationSheetOpen(false)
+  }, [isAuthed])
+
+  const openNotifications = useCallback(() => {
+    setNotificationSheetOpen(true)
+  }, [])
 
   const handleToggleFilterDrawer = useCallback(() => {
     setFilterDrawerOpen((prev) => !prev)
@@ -435,24 +448,27 @@ export function App() {
   return (
     <ErrorBoundary>
       <UndoProvider>
-        <div
-          className={clsx(
-            s.root,
-            playback.session && s.withPlayback,
-            sidebarCollapsed && s.rootSidebarCollapsed,
-            !hideNavbar && s.withNavbar,
-            isSearch && s.withSearchBar
-          )}
-          style={playback.session ? ({ '--live-playback-height': '44px' } as any) : undefined}
-        >
-          {!hideNavbar && (
-            <Sidebar
-              currentPath={currentPath}
-              onNavigate={navigate}
-              collapsed={sidebarCollapsed}
-              onToggleCollapse={handleToggleSidebar}
-            />
-          )}
+        <NotificationBellProvider unreadCount={notifications.unreadCount} open={openNotifications}>
+          <div
+            className={clsx(
+              s.root,
+              playback.session && s.withPlayback,
+              sidebarCollapsed && s.rootSidebarCollapsed,
+              !hideNavbar && s.withNavbar,
+              isSearch && s.withSearchBar
+            )}
+            style={playback.session ? ({ '--live-playback-height': '44px' } as any) : undefined}
+          >
+            {!hideNavbar && (
+              <Sidebar
+                currentPath={currentPath}
+                onNavigate={navigate}
+                collapsed={sidebarCollapsed}
+                onToggleCollapse={handleToggleSidebar}
+                unreadNotifications={notifications.unreadCount}
+                onOpenNotifications={openNotifications}
+              />
+            )}
           <main className={s.main} id="main-content">
             <Suspense fallback={null}>
               <Router onChange={handleRoute}>
@@ -516,12 +532,27 @@ export function App() {
               above={above}
             />
           )}
-          {paletteOpen && (
-            <Suspense fallback={null}>
-              <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-            </Suspense>
-          )}
-        </div>
+            {paletteOpen && (
+              <Suspense fallback={null}>
+                <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+              </Suspense>
+            )}
+            {isAuthed && (
+              <NotificationSheet
+                open={notificationSheetOpen}
+                onClose={() => setNotificationSheetOpen(false)}
+                items={notifications.items}
+                unreadCount={notifications.unreadCount}
+                loading={notifications.loading}
+                error={notifications.error}
+                markingAll={notifications.markingAll}
+                onRefresh={notifications.refresh}
+                onMarkRead={notifications.markRead}
+                onMarkAllRead={notifications.markAllRead}
+              />
+            )}
+          </div>
+        </NotificationBellProvider>
       </UndoProvider>
     </ErrorBoundary>
   )
