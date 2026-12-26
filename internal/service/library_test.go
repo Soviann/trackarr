@@ -162,6 +162,84 @@ func TestMarkEpisodesWatched_EnqueuesDistinctSeasonPushes(t *testing.T) {
 	assert.True(t, gotSeasons[s2], "s2 push missing")
 }
 
+// Batch watches exceeding 500 episodes chunk distinctSeasonIDs cleanly, close
+// each chunk cursor before issuing the next query, and deduplicate seasons
+// appearing across chunk boundaries so only one AniList push is enqueued per season.
+func TestMarkEpisodesWatched_ChunkedDistinctSeasonPushes(t *testing.T) {
+	libSvc, db := setupLibraryService(t)
+	titleID := testutil.InsertTitle(t, db, "Long Anime", true)
+	s1 := testutil.InsertSeason(t, db, titleID, 1)
+	s2 := testutil.InsertSeason(t, db, titleID, 2)
+	s3 := testutil.InsertSeason(t, db, titleID, 3)
+
+	seedSeasonEps := func(seasonID int64, count int) []int64 {
+		entries := make([]repository.EpisodeUpsert, count)
+		for i := range count {
+			entries[i] = repository.EpisodeUpsert{EpisodeNumber: i + 1, AirDate: "2024-01-01"}
+		}
+		testutil.UpsertEpisodesBatch(t, db, seasonID, entries)
+		eps, err := repository.NewEpisodeRepository(db).GetBySeasonID(seasonID)
+		require.NoError(t, err)
+		require.Len(t, eps, count)
+		ids := make([]int64, count)
+		for i, ep := range eps {
+			ids[i] = ep.ID
+		}
+		return ids
+	}
+
+	s1IDs := seedSeasonEps(s1, 300)
+	s2IDs := seedSeasonEps(s2, 300)
+	s3IDs := seedSeasonEps(s3, 10)
+
+	// Chunk 1 (indices 0..499): s1[0:250] + s2[0:250].
+	// Chunk 2 (indices 500..609): s1[250:300] + s2[250:300] + s3[0:10].
+	// s1 and s2 straddle the chunk boundary so deduplication is exercised.
+	var batchIDs []int64
+	batchIDs = append(batchIDs, s1IDs[:250]...)
+	batchIDs = append(batchIDs, s2IDs[:250]...)
+	batchIDs = append(batchIDs, s1IDs[250:]...)
+	batchIDs = append(batchIDs, s2IDs[250:]...)
+	batchIDs = append(batchIDs, s3IDs...)
+	require.Len(t, batchIDs, 610)
+
+	ctx := context.Background()
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		_, _, err := libSvc.MarkEpisodesWatched(ctx, tx, titleID, batchIDs, nil, model.WatchEventSourceManual, nil)
+		return err
+	}))
+
+	tasks := collectPendingTasks(t, db)
+	require.Len(t, tasks, 3, "expected exactly one push per distinct season across chunks")
+
+	gotSeasons := map[int64]bool{}
+	for _, task := range tasks {
+		assert.Equal(t, model.TaskTypeAniListPushSeason, task.TaskType)
+		var payload service.AniListPushSeasonPayload
+		require.NoError(t, json.Unmarshal([]byte(task.Payload), &payload))
+		gotSeasons[payload.SeasonID] = true
+	}
+	assert.True(t, gotSeasons[s1], "s1 push missing")
+	assert.True(t, gotSeasons[s2], "s2 push missing")
+	assert.True(t, gotSeasons[s3], "s3 push missing")
+
+	// Verify MarkEpisodesUnwatched also chunks and deduplicates across boundaries.
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		_, err := libSvc.MarkEpisodesUnwatched(ctx, tx, titleID, batchIDs, nil)
+		return err
+	}))
+
+	tasksAfterUnwatch := collectPendingTasks(t, db)
+	require.Len(t, tasksAfterUnwatch, 6, "expected 3 additional deduplicated pushes on unwatch")
+	unwatchCounts := map[int64]int{}
+	for _, task := range tasksAfterUnwatch {
+		var payload service.AniListPushSeasonPayload
+		require.NoError(t, json.Unmarshal([]byte(task.Payload), &payload))
+		unwatchCounts[payload.SeasonID]++
+	}
+	assert.Equal(t, map[int64]int{s1: 2, s2: 2, s3: 2}, unwatchCounts)
+}
+
 // Anime movies scrobbled via Plex reach MarkMovieWatched, never the PATCH
 // handler. The movie push must be enqueued from the library layer.
 func TestMarkMovieWatched_AnimeMovie_EnqueuesMoviePush(t *testing.T) {

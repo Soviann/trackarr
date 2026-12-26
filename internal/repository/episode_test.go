@@ -100,6 +100,82 @@ func TestEpisodeRepository_BatchMarkWatched_PreservesFirstWatchedAt(t *testing.T
 	assert.WithinDuration(t, rewatch, *episodes[0].LastWatchedAt, time.Second, "last_watched_at must update on rewatch")
 }
 
+func TestEpisodeWriter_BatchMarkWatchedAndUnwatched_Chunked(t *testing.T) {
+	ctx := context.Background()
+	db := setupTestDB(t)
+	episodeRepo := repository.NewEpisodeRepository(db)
+
+	titleID := testutil.CreateTitle(t, db, &model.Title{
+		Type: model.TitleTypeSeries, Year: 2024, Status: model.TitleStatusWatching, MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "Long Show", Language: "en", IsPrimary: true}})
+	season := testutil.GetOrCreateSeason(t, db, titleID, 1)
+
+	const total = 600
+	entries := make([]repository.EpisodeUpsert, total)
+	for i := range total {
+		entries[i] = repository.EpisodeUpsert{
+			EpisodeNumber: i + 1,
+			AirDate:       "2024-01-01",
+		}
+	}
+	testutil.UpsertEpisodesBatch(t, db, season.ID, entries)
+
+	eps, err := episodeRepo.GetBySeasonID(season.ID)
+	require.NoError(t, err)
+	require.Len(t, eps, total)
+
+	ids := make([]int64, total)
+	for i, ep := range eps {
+		ids[i] = ep.ID
+	}
+
+	// Empty slices are no-ops.
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		w := repository.NewEpisodeWriter(tx)
+		require.NoError(t, w.BatchMarkWatched(ctx, nil, time.Now().UTC()))
+		return w.BatchMarkUnwatched(ctx, []int64{})
+	}))
+
+	// Pre-mark one episode in chunk 1 (index 0) and one in chunk 2 (index 599) to verify first_watched_at preservation across chunks.
+	first := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
+	testutil.BatchMarkEpisodesWatched(t, db, []int64{ids[0], ids[total-1]}, first)
+
+	// Mark all 600 watched across two 500-ID chunks.
+	rewatch := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		return repository.NewEpisodeWriter(tx).BatchMarkWatched(ctx, ids, rewatch)
+	}))
+
+	afterWatch, err := episodeRepo.GetBySeasonID(season.ID)
+	require.NoError(t, err)
+	require.Len(t, afterWatch, total)
+	for i, ep := range afterWatch {
+		assert.True(t, ep.Watched, "episode index %d should be watched", i)
+		require.NotNil(t, ep.FirstWatchedAt)
+		require.NotNil(t, ep.LastWatchedAt)
+		if i == 0 || i == total-1 {
+			assert.WithinDuration(t, first, *ep.FirstWatchedAt, time.Second, "episode index %d must preserve first_watched_at", i)
+		} else {
+			assert.WithinDuration(t, rewatch, *ep.FirstWatchedAt, time.Second, "episode index %d should set first_watched_at", i)
+		}
+		assert.WithinDuration(t, rewatch, *ep.LastWatchedAt, time.Second, "episode index %d should update last_watched_at", i)
+	}
+
+	// Mark all 600 unwatched across two 500-ID chunks.
+	require.NoError(t, database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		return repository.NewEpisodeWriter(tx).BatchMarkUnwatched(ctx, ids)
+	}))
+
+	afterUnwatch, err := episodeRepo.GetBySeasonID(season.ID)
+	require.NoError(t, err)
+	require.Len(t, afterUnwatch, total)
+	for i, ep := range afterUnwatch {
+		assert.False(t, ep.Watched, "episode index %d should be unwatched", i)
+		assert.Nil(t, ep.FirstWatchedAt, "episode index %d should clear first_watched_at", i)
+		assert.Nil(t, ep.LastWatchedAt, "episode index %d should clear last_watched_at", i)
+	}
+}
+
 func TestSettingRepository_SetAndGet(t *testing.T) {
 	db := setupTestDB(t)
 	repo := repository.NewSettingRepository(db)

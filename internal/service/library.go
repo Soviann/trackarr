@@ -519,28 +519,46 @@ func distinctSeasonIDs(ctx context.Context, tx *sql.Tx, episodeIDs []int64) []in
 	if len(episodeIDs) == 0 {
 		return nil
 	}
-	placeholders := make([]string, len(episodeIDs))
-	args := make([]any, len(episodeIDs))
-	for i, id := range episodeIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	query := fmt.Sprintf(`SELECT DISTINCT season_id FROM episodes WHERE id IN (%s)`, strings.Join(placeholders, ","))
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		log.Printf("library: query distinct season ids: %v", err)
-		return nil
-	}
-	defer rows.Close()
-
+	const chunkSize = 500
+	seen := make(map[int64]struct{})
 	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			log.Printf("library: scan distinct season id: %v", err)
+	for start := 0; start < len(episodeIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(episodeIDs) {
+			end = len(episodeIDs)
+		}
+		chunk := episodeIDs[start:end]
+
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		query := fmt.Sprintf(`SELECT DISTINCT season_id FROM episodes WHERE id IN (%s)`, strings.Join(placeholders, ","))
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			log.Printf("library: query distinct season ids: %v", err)
 			continue
 		}
-		ids = append(ids, id)
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				log.Printf("library: scan distinct season id: %v", err)
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			log.Printf("library: iterate distinct season ids: %v", err)
+		}
+		if err := rows.Close(); err != nil {
+			log.Printf("library: close distinct season ids rows: %v", err)
+		}
 	}
 	return ids
 }

@@ -310,6 +310,123 @@ func TestEpisodeHandler_ClearsPlaybackHubOnWatch(t *testing.T) {
 	assert.Nil(t, hub.GetActiveSession())
 }
 
+func TestEpisodeHandler_BatchMarkWatched_BodySizeBoundary(t *testing.T) {
+	h, db := setupEpisodeHandler(t)
+
+	titleID := testutil.InsertTitle(t, db, "Body Size Show", false)
+	s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+	ep1 := testutil.SeedEpisode(t, db, s1.ID, 1, "2024-01-01", false)
+	ep2 := testutil.SeedEpisode(t, db, s1.ID, 2, "2024-01-08", false)
+
+	r := chi.NewRouter()
+	r.Post("/titles/{titleID}/episodes/batch-watch", httputil.WrapHandler(h.BatchMarkWatched))
+
+	// Exact 32768-byte valid JSON succeeds (closing '}' at byte 32767).
+	prefix1 := fmt.Sprintf(`{"episode_ids":[%d],"watched":true`, ep1.ID)
+	exact := prefix1 + strings.Repeat(" ", 32768-len(prefix1)-1) + "}"
+	require.Len(t, exact, 32768)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/titles/%d/episodes/batch-watch", titleID), strings.NewReader(exact))
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var ep1Watched bool
+	require.NoError(t, db.QueryRow(`SELECT watched FROM episodes WHERE id = ?`, ep1.ID).Scan(&ep1Watched))
+	assert.True(t, ep1Watched)
+
+	// 32769-byte JSON with closing '}' past byte 32768 returns 400 Bad Request.
+	prefix2 := fmt.Sprintf(`{"episode_ids":[%d],"watched":true`, ep2.ID)
+	over := prefix2 + strings.Repeat(" ", 32768-len(prefix2)) + "}"
+	require.Len(t, over, 32769)
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/titles/%d/episodes/batch-watch", titleID), strings.NewReader(over))
+	rr = httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Invalid request")
+
+	var ep2Watched bool
+	require.NoError(t, db.QueryRow(`SELECT watched FROM episodes WHERE id = ?`, ep2.ID).Scan(&ep2Watched))
+	assert.False(t, ep2Watched)
+}
+
+func TestEpisodeHandler_BatchMarkWatched_IDCapAndEmpty(t *testing.T) {
+	h, db := setupEpisodeHandler(t)
+	epRepo := repository.NewEpisodeRepository(db)
+
+	titleID := testutil.InsertTitle(t, db, "Cap Show", false)
+	s1 := testutil.GetOrCreateSeason(t, db, titleID, 1)
+
+	const totalEpisodes = 2001
+	entries := make([]repository.EpisodeUpsert, totalEpisodes)
+	for i := range totalEpisodes {
+		entries[i] = repository.EpisodeUpsert{
+			EpisodeNumber: i + 1,
+			Name:          fmt.Sprintf("Ep %d", i+1),
+			AirDate:       "2024-01-01",
+		}
+	}
+	testutil.UpsertEpisodesBatch(t, db, s1.ID, entries)
+
+	eps, err := epRepo.GetBySeasonID(s1.ID)
+	require.NoError(t, err)
+	require.Len(t, eps, totalEpisodes)
+
+	allIDs := make([]int64, totalEpisodes)
+	for i, ep := range eps {
+		allIDs[i] = ep.ID
+	}
+
+	r := chi.NewRouter()
+	r.Post("/titles/{titleID}/episodes/batch-watch", httputil.WrapHandler(h.BatchMarkWatched))
+
+	// Empty array and omitted episode_ids remain accepted.
+	for _, raw := range []string{`{"episode_ids":[]}`, `{}`} {
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/titles/%d/episodes/batch-watch", titleID), strings.NewReader(raw))
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+	}
+
+	// 2001 IDs (watch) returns 400 and leaves DB watch state untouched.
+	payload2001, err := json.Marshal(map[string]any{"episode_ids": allIDs, "watched": true})
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(payload2001), 32768)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/titles/%d/episodes/batch-watch", titleID), strings.NewReader(string(payload2001)))
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Too many episode IDs (max 2000)")
+
+	var watchedCount int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM episodes WHERE season_id = ? AND watched = 1`, s1.ID).Scan(&watchedCount))
+	assert.Equal(t, 0, watchedCount)
+
+	// 2000 IDs succeeds and marks all 2000 watched.
+	payload2000, err := json.Marshal(map[string]any{"episode_ids": allIDs[:2000], "watched": true})
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(payload2000), 32768)
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/titles/%d/episodes/batch-watch", titleID), strings.NewReader(string(payload2000)))
+	rr = httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM episodes WHERE season_id = ? AND watched = 1`, s1.ID).Scan(&watchedCount))
+	assert.Equal(t, 2000, watchedCount)
+
+	// 2001 IDs (unwatch) also returns 400 and leaves the 2000 watched rows untouched.
+	payload2001Unwatch, err := json.Marshal(map[string]any{"episode_ids": allIDs, "watched": false})
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(payload2001Unwatch), 32768)
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/titles/%d/episodes/batch-watch", titleID), strings.NewReader(string(payload2001Unwatch)))
+	rr = httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Too many episode IDs (max 2000)")
+
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM episodes WHERE season_id = ? AND watched = 1`, s1.ID).Scan(&watchedCount))
+	assert.Equal(t, 2000, watchedCount)
+}
+
 func ptr[T any](v T) *T {
 	return &v
 }

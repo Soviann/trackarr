@@ -127,23 +127,33 @@ func (w *EpisodeWriter) BatchMarkWatched(ctx context.Context, ids []int64, watch
 	if len(ids) == 0 {
 		return nil
 	}
-	placeholders := make([]string, len(ids))
-	args := make([]any, 0, len(ids)+2)
-	args = append(args, watchedAt.UTC(), watchedAt.UTC())
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
-	query := fmt.Sprintf(
-		`UPDATE episodes
-		 SET watched = 1,
-		     first_watched_at = CASE WHEN first_watched_at IS NULL THEN ? ELSE first_watched_at END,
-		     last_watched_at  = ?
-		 WHERE id IN (%s)`,
-		strings.Join(placeholders, ","),
-	)
-	if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("batch mark watched: %w", err)
+	ts := watchedAt.UTC()
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)+2)
+		args = append(args, ts, ts)
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query := fmt.Sprintf(
+			`UPDATE episodes
+			 SET watched = 1,
+			     first_watched_at = CASE WHEN first_watched_at IS NULL THEN ? ELSE first_watched_at END,
+			     last_watched_at  = ?
+			 WHERE id IN (%s)`,
+			strings.Join(placeholders, ","),
+		)
+		if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("batch mark watched: %w", err)
+		}
 	}
 	return nil
 }
@@ -224,22 +234,31 @@ func (w *EpisodeWriter) BatchMarkUnwatched(ctx context.Context, ids []int64) err
 	if len(ids) == 0 {
 		return nil
 	}
-	placeholders := make([]string, len(ids))
-	args := make([]any, 0, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
-	query := fmt.Sprintf(
-		`UPDATE episodes
-		 SET watched = 0,
-		     first_watched_at = NULL,
-		     last_watched_at  = NULL
-		 WHERE id IN (%s)`,
-		strings.Join(placeholders, ","),
-	)
-	if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("batch mark unwatched: %w", err)
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query := fmt.Sprintf(
+			`UPDATE episodes
+			 SET watched = 0,
+			     first_watched_at = NULL,
+			     last_watched_at  = NULL
+			 WHERE id IN (%s)`,
+			strings.Join(placeholders, ","),
+		)
+		if _, err := w.tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("batch mark unwatched: %w", err)
+		}
 	}
 	return nil
 }
