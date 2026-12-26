@@ -286,4 +286,91 @@ describe('EpisodeRow', () => {
     expect(screen.getByText('Major plot twist revealed.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Mark up to here (2)' })).toBeTruthy()
   })
+
+  it('supports keyboard focus and Enter/Space activation on .info to reach Mark up to here', () => {
+    const onToggle = vi.fn()
+    render(
+      <EpisodeRow
+        episode={mockEpisode}
+        onToggle={onToggle}
+        unwatchedUpToIds={[10, 42]}
+        onMarkUpToHere={vi.fn()}
+      />
+    )
+
+    const info = screen.getByText('E5').closest('[class*="info"]') as HTMLElement
+    expect(info.getAttribute('role')).toBe('button')
+    expect(info.getAttribute('tabindex')).toBe('0')
+    expect(info.getAttribute('aria-expanded')).toBe('false')
+
+    const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    info.dispatchEvent(enterEvent)
+    expect(enterEvent.defaultPrevented).toBe(true)
+
+    return waitFor(() => {
+      expect(info.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByRole('button', { name: 'Mark up to here (2)' })).toBeTruthy()
+    }).then(async () => {
+      const spaceEvent = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+      info.dispatchEvent(spaceEvent)
+      expect(spaceEvent.defaultPrevented).toBe(true)
+
+      await waitFor(() => {
+        expect(info.getAttribute('aria-expanded')).toBe('false')
+        expect(screen.queryByRole('button', { name: 'Mark up to here (2)' })).toBeNull()
+      })
+      expect(onToggle).not.toHaveBeenCalled()
+    })
+  })
+
+  it('keeps non-interactive .info unfocusable when row has no details or catch-up IDs', () => {
+    const { container } = render(
+      <EpisodeRow
+        episode={mockEpisode}
+        onToggle={vi.fn()}
+        unwatchedUpToIds={[]}
+        onMarkUpToHere={vi.fn()}
+      />
+    )
+
+    const info = screen.getByText('E5').closest('[class*="info"]') as HTMLElement
+    expect(info.getAttribute('role')).toBeNull()
+    expect(info.getAttribute('tabindex')).toBeNull()
+    expect(info.getAttribute('aria-expanded')).toBeNull()
+
+    fireEvent.keyDown(info, { key: 'Enter' })
+    fireEvent.keyDown(info, { key: ' ' })
+    expect(container.querySelector('[class*="overviewPanel"]')).toBeNull()
+  })
+
+  it('exposes keyboard reveal before aria-expanded when spoilerShield is active', async () => {
+    const { container } = render(
+      <EpisodeRow
+        episode={{ ...mockEpisode, overview: 'Hidden finale plot.' }}
+        onToggle={vi.fn()}
+        spoilerShield
+        unwatchedUpToIds={[10, 42]}
+        onMarkUpToHere={vi.fn()}
+      />
+    )
+
+    const info = screen.getByText('E5').closest('[class*="info"]') as HTMLElement
+    expect(info.getAttribute('role')).toBe('button')
+    expect(info.getAttribute('tabindex')).toBe('0')
+    expect(info.getAttribute('aria-expanded')).toBeNull()
+
+    fireEvent.keyDown(info, { key: 'Enter' })
+    await waitFor(() => {
+      expect(screen.getByText('— The Great Expedition').className).not.toContain('spoilerBlur')
+      expect(info.getAttribute('aria-expanded')).toBe('false')
+    })
+    expect(container.querySelector('[class*="overviewPanel"]')).toBeNull()
+
+    fireEvent.keyDown(info, { key: ' ' })
+    await waitFor(() => {
+      expect(info.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByText('Hidden finale plot.')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Mark up to here (2)' })).toBeTruthy()
+    })
+  })
 })

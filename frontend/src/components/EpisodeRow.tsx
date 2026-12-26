@@ -39,9 +39,28 @@ export function EpisodeRow({
   const isSpoilerHidden = Boolean(spoilerShield && !episode.watched && !revealed)
   const hasMarkUpToHere = Boolean(onMarkUpToHere && unwatchedUpToIds && unwatchedUpToIds.length > 0)
   const canExpand = Boolean(episode.overview || episode.runtime || hasMarkUpToHere)
+  const isInfoInteractive = canExpand || isSpoilerHidden
 
   const stopPanelEvent = (e: Event) => {
     e.stopPropagation()
+  }
+
+  const handleInfoActivate = () => {
+    if (isSpoilerHidden) {
+      setRevealed(true)
+      return
+    }
+    if (canExpand) {
+      setExpanded(v => !v)
+    }
+  }
+
+  const handleInfoKeyDown = (e: KeyboardEvent) => {
+    if (!isInfoInteractive) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      handleInfoActivate()
+    }
   }
 
   const handleToggle = async (e?: Event) => {
@@ -189,16 +208,12 @@ export function EpisodeRow({
       >
         <div
           className={s.info}
-          onClick={() => {
-            if (isSpoilerHidden) {
-              setRevealed(true)
-              return
-            }
-            if (canExpand) {
-              setExpanded(v => !v)
-            }
-          }}
-          style={{ cursor: (canExpand || isSpoilerHidden) ? 'pointer' : undefined }}
+          role={isInfoInteractive ? 'button' : undefined}
+          tabIndex={isInfoInteractive ? 0 : undefined}
+          aria-expanded={canExpand && !isSpoilerHidden ? expanded : undefined}
+          onClick={handleInfoActivate}
+          onKeyDown={handleInfoKeyDown}
+          style={{ cursor: isInfoInteractive ? 'pointer' : undefined }}
         >
           <span className={s.episodeNumber}>E{episode.episode}</span>
           {episode.name && (
