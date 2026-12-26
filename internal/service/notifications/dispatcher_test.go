@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Soviann/trackarr/internal/database"
+	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/testutil"
@@ -557,5 +559,399 @@ func TestSecurity_RedirectSSRF_And_SecretRedaction(t *testing.T) {
 			Body:  "Body only",
 		}))
 		assert.Equal(t, "Body only", tgBody["text"])
+	})
+}
+
+type publishedEvent struct {
+	eventType string
+	data      map[string]any
+}
+
+type eventCollector struct {
+	mu     sync.Mutex
+	events []publishedEvent
+}
+
+func (e *eventCollector) publish(eventType string, data any) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	m, _ := data.(map[string]any)
+	e.events = append(e.events, publishedEvent{eventType: eventType, data: m})
+}
+
+func (e *eventCollector) snapshot() []publishedEvent {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]publishedEvent, len(e.events))
+	copy(out, e.events)
+	return out
+}
+
+func setupNotifLogDB(t *testing.T) (*sql.DB, *repository.SettingRepository, *repository.NotificationLogRepository, func(k, v string)) {
+	t.Helper()
+	writeDB, _, err := database.Open(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(writeDB))
+	t.Cleanup(func() { writeDB.Close() })
+
+	return writeDB,
+		repository.NewSettingRepository(writeDB),
+		repository.NewNotificationLogRepository(writeDB),
+		func(k, v string) {
+			testutil.SetSetting(t, writeDB, k, v)
+		}
+}
+
+func TestDispatcher_QuietHoursAndLogging(t *testing.T) {
+	origLocal := time.Local
+	fixedZone := time.FixedZone("UTC+2", 2*60*60)
+	time.Local = fixedZone
+	t.Cleanup(func() { time.Local = origLocal })
+
+	quietNow := time.Date(2026, 6, 15, 23, 30, 0, 0, fixedZone)
+	awakeNow := time.Date(2026, 6, 15, 9, 0, 0, 0, fixedZone)
+
+	t.Run("quiet hours suppresses delivery, logs deferred, publishes SSE; EventTest bypasses", func(t *testing.T) {
+		writeDB, settings, logRepo, set := setupNotifLogDB(t)
+		set(repository.SettingKeyNotifQuietEnabled, "true")
+		set(repository.SettingKeyNotifQuietStart, "23:00")
+		set(repository.SettingKeyNotifQuietEnd, "08:00")
+
+		wp := &fakeWebPush{hasSub: true}
+		pub := &eventCollector{}
+		d := notifications.NewDispatcher(
+			settings,
+			wp,
+			notifications.WithLogDB(writeDB),
+			notifications.WithEventPublisher(pub.publish),
+			notifications.WithClock(func() time.Time { return quietNow }),
+		)
+
+		ctx := notifications.WithEvent(context.Background(), notifications.EventSeriesEnded)
+		require.NoError(t, d.SendNotification(ctx, "Trackarr", "Late alert", "/title/12"))
+		assert.Equal(t, 0, wp.calls, "quiet hours must suppress channel delivery")
+
+		items, err := logRepo.ListRecent(context.Background(), 10)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, notifications.EventSeriesEnded, items[0].Event)
+		assert.Equal(t, model.NotificationStatusDeferred, items[0].Status)
+		assert.True(t, items[0].Deferred)
+		assert.Nil(t, items[0].ReadAt)
+		assert.Equal(t, "/title/12", items[0].URL)
+
+		events := pub.snapshot()
+		require.Len(t, events, 1)
+		assert.Equal(t, "notification.created", events[0].eventType)
+		assert.Equal(t, items[0].ID, events[0].data["id"])
+		assert.Equal(t, true, events[0].data["deferred"])
+		assert.Equal(t, "deferred", events[0].data["status"])
+		assert.Equal(t, 1, events[0].data["unread_count"])
+
+		// EventTest bypasses quiet hours and calls channels immediately.
+		testCtx := notifications.WithEvent(context.Background(), notifications.EventTest)
+		require.NoError(t, d.SendNotification(testCtx, "Trackarr", "Test ping", "/admin/notifications"))
+		assert.Equal(t, 1, wp.calls)
+
+		// Interactive TestChannel bypasses quiet hours and does not write to notification_log.
+		countBefore, err := logRepo.CountUnread(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, d.TestChannel(context.Background(), notifications.ChannelWebPush, nil, "T", "B", "/"))
+		assert.Equal(t, 2, wp.calls)
+		countAfter, err := logRepo.CountUnread(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, countBefore, countAfter, "TestChannel must not pollute notification_log")
+	})
+
+	t.Run("immediate dispatch logs sent, partial sent, failed, and skipped accurately and sanitizes URL", func(t *testing.T) {
+		writeDB, settings, logRepo, set := setupNotifLogDB(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "fail") {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		pub := &eventCollector{}
+		d := notifications.NewDispatcher(
+			settings,
+			nil,
+			notifications.WithLogDB(writeDB),
+			notifications.WithEventPublisher(pub.publish),
+			notifications.WithHTTPClient(srv.Client()),
+			notifications.WithClock(func() time.Time { return awakeNow }),
+		)
+
+		// Zero channels -> skipped
+		require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", "No channels", "javascript:alert(1)"))
+
+		// Only unsubscribed Web Push -> skipped
+		unsubWP := &fakeWebPush{hasSub: false}
+		d.SetWebPush(unsubWP)
+		require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", "Unsub WP", "/title/2"))
+
+		// Unsubscribed Web Push + failing ntfy -> failed
+		set(repository.SettingKeyNotifNtfyEnabled, "true")
+		set(repository.SettingKeyNotifNtfyURL, srv.URL+"/fail")
+		set(repository.SettingKeyNotifNtfyTopic, "t")
+		require.Error(t, d.SendImmediate(context.Background(), "Trackarr", "All fail", "/title/3"))
+
+		// Partial failure (failing ntfy + succeeding webhook) -> sent
+		set(repository.SettingKeyNotifWebhookEnabled, "true")
+		set(repository.SettingKeyNotifWebhookURL, srv.URL+"/ok")
+		require.Error(t, d.SendImmediate(context.Background(), "Trackarr", "Partial ok", "/title/4"))
+
+		items, err := logRepo.ListRecent(context.Background(), 10)
+		require.NoError(t, err)
+		require.Len(t, items, 4)
+
+		assert.Equal(t, model.NotificationStatusSent, items[0].Status)
+		assert.Equal(t, model.NotificationStatusFailed, items[1].Status)
+		assert.Equal(t, model.NotificationStatusSkipped, items[2].Status)
+		assert.Equal(t, model.NotificationStatusSkipped, items[3].Status)
+		assert.Equal(t, "", items[3].URL, "unsafe URL must be sanitized before logging")
+		assert.False(t, items[0].Deferred)
+	})
+
+	t.Run("SendNotification routes EventMediaDownloaded to coalescer without recursion", func(t *testing.T) {
+		writeDB, settings, logRepo, _ := setupNotifLogDB(t)
+		wp := &fakeWebPush{hasSub: true}
+		d := notifications.NewDispatcher(
+			settings,
+			wp,
+			notifications.WithLogDB(writeDB),
+			notifications.WithClock(func() time.Time { return awakeNow }),
+		)
+		c := notifications.NewCoalescer(d.SendImmediate, settings, time.Second)
+		d.SetCoalescer(c)
+
+		dlCtx := notifications.WithTag(
+			notifications.WithEvent(context.Background(), notifications.EventMediaDownloaded),
+			"media_downloaded:55",
+		)
+		dlCtx = notifications.WithDownloadMeta(dlCtx, notifications.DownloadMeta{
+			TitleID: 55, TitleName: "Andor", EpisodeCount: 1,
+		})
+		require.NoError(t, d.SendNotification(dlCtx, "Trackarr", "ep1", "/title/55"))
+		require.NoError(t, d.SendNotification(dlCtx, "Trackarr", "ep2", "/title/55"))
+		assert.Equal(t, 0, wp.calls, "downloads must wait in coalescer before flush")
+
+		c.Flush(context.Background())
+		assert.Equal(t, 1, wp.calls)
+		assert.Equal(t, "« Andor » (2 épisodes) sont disponibles", wp.last.body)
+
+		items, err := logRepo.ListRecent(context.Background(), 10)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, model.NotificationStatusSent, items[0].Status)
+	})
+}
+
+func TestDispatcher_ProcessQuietHoursDigest(t *testing.T) {
+	origLocal := time.Local
+	fixedZone := time.FixedZone("UTC+2", 2*60*60)
+	time.Local = fixedZone
+	t.Cleanup(func() { time.Local = origLocal })
+
+	quietNow := time.Date(2026, 6, 15, 2, 0, 0, 0, fixedZone)
+	awakeNow := time.Date(2026, 6, 15, 8, 5, 0, 0, fixedZone)
+
+	t.Run("no-op during quiet hours, then sends single EN digest preserving sanitized URL", func(t *testing.T) {
+		writeDB, settings, logRepo, set := setupNotifLogDB(t)
+		set(repository.SettingKeyMetadataLanguage, "en")
+		set(repository.SettingKeyNotifQuietEnabled, "true")
+		set(repository.SettingKeyNotifQuietStart, "23:00")
+		set(repository.SettingKeyNotifQuietEnd, "08:00")
+
+		now := quietNow
+		wp := &fakeWebPush{hasSub: true}
+		pub := &eventCollector{}
+		d := notifications.NewDispatcher(
+			settings,
+			wp,
+			notifications.WithLogDB(writeDB),
+			notifications.WithEventPublisher(pub.publish),
+			notifications.WithClock(func() time.Time { return now }),
+		)
+
+		require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", "Dune ready", "/title/9"))
+		require.NoError(t, d.ProcessQuietHoursDigest(context.Background()))
+		assert.Equal(t, 0, wp.calls, "must not flush digest while quiet hours are active")
+
+		now = awakeNow
+		require.NoError(t, d.ProcessQuietHoursDigest(context.Background()))
+		assert.Equal(t, 1, wp.calls)
+		assert.Equal(t, "Trackarr — Morning digest", wp.last.title)
+		assert.Equal(t, "1 deferred notification: Dune ready", wp.last.body)
+		assert.Equal(t, "/title/9", wp.last.url)
+
+		deferred, err := logRepo.ListDeferred(context.Background())
+		require.NoError(t, err)
+		assert.Empty(t, deferred)
+
+		items, err := logRepo.ListRecent(context.Background(), 10)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.False(t, items[0].Deferred)
+		assert.Equal(t, model.NotificationStatusSent, items[0].Status)
+
+		events := pub.snapshot()
+		require.Equal(t, "notification.read", events[len(events)-1].eventType)
+		assert.Equal(t, 1, events[len(events)-1].data["unread_count"])
+	})
+
+	t.Run("multi-item FR digest formats 3 previews plus remaining count and links to root", func(t *testing.T) {
+		writeDB, settings, logRepo, set := setupNotifLogDB(t)
+		set(repository.SettingKeyMetadataLanguage, "fr")
+		set(repository.SettingKeyNotifQuietEnabled, "true")
+		set(repository.SettingKeyNotifQuietStart, "23:00")
+		set(repository.SettingKeyNotifQuietEnd, "08:00")
+
+		now := quietNow
+		wp := &fakeWebPush{hasSub: true}
+		d := notifications.NewDispatcher(
+			settings,
+			wp,
+			notifications.WithLogDB(writeDB),
+			notifications.WithClock(func() time.Time { return now }),
+		)
+
+		for _, msg := range []string{"One", "Two", "Three", "Four", "Five"} {
+			require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", msg, "/title/1"))
+		}
+
+		now = awakeNow
+		require.NoError(t, d.ProcessQuietHoursDigest(context.Background()))
+		assert.Equal(t, 1, wp.calls)
+		assert.Equal(t, "Trackarr — Résumé matinal", wp.last.title)
+		assert.Contains(t, wp.last.body, "5 notifications reçues pendant les heures calmes :")
+		assert.Contains(t, wp.last.body, "- One\n- Two\n- Three")
+		assert.NotContains(t, wp.last.body, "Four")
+		assert.Contains(t, wp.last.body, "+ 2 autres")
+		assert.Equal(t, "/", wp.last.url)
+
+		deferred, err := logRepo.ListDeferred(context.Background())
+		require.NoError(t, err)
+		assert.Empty(t, deferred)
+	})
+
+	t.Run("digest disabled clears deferred rows as skipped without sending", func(t *testing.T) {
+		writeDB, settings, logRepo, set := setupNotifLogDB(t)
+		set(repository.SettingKeyNotifQuietEnabled, "true")
+		set(repository.SettingKeyNotifQuietStart, "23:00")
+		set(repository.SettingKeyNotifQuietEnd, "08:00")
+		set(repository.SettingKeyNotifMorningDigest, "false")
+
+		now := quietNow
+		wp := &fakeWebPush{hasSub: true}
+		pub := &eventCollector{}
+		d := notifications.NewDispatcher(
+			settings,
+			wp,
+			notifications.WithLogDB(writeDB),
+			notifications.WithEventPublisher(pub.publish),
+			notifications.WithClock(func() time.Time { return now }),
+		)
+
+		require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", "Silent night", "/title/3"))
+		now = awakeNow
+		require.NoError(t, d.ProcessQuietHoursDigest(context.Background()))
+		assert.Equal(t, 0, wp.calls)
+
+		items, err := logRepo.ListRecent(context.Background(), 10)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.False(t, items[0].Deferred)
+		assert.Equal(t, model.NotificationStatusSkipped, items[0].Status)
+		assert.Equal(t, "notification.read", pub.snapshot()[len(pub.snapshot())-1].eventType)
+	})
+
+	t.Run("failing digest resolves deferred rows to failed to avoid retry spam", func(t *testing.T) {
+		writeDB, settings, logRepo, set := setupNotifLogDB(t)
+		set(repository.SettingKeyNotifQuietEnabled, "true")
+		set(repository.SettingKeyNotifQuietStart, "23:00")
+		set(repository.SettingKeyNotifQuietEnd, "08:00")
+
+		now := quietNow
+		wp := &fakeWebPush{hasSub: true, err: errors.New("push outage")}
+		d := notifications.NewDispatcher(
+			settings,
+			wp,
+			notifications.WithLogDB(writeDB),
+			notifications.WithClock(func() time.Time { return now }),
+		)
+
+		require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", "Alert", "/title/7"))
+		now = awakeNow
+		require.Error(t, d.ProcessQuietHoursDigest(context.Background()))
+		assert.Equal(t, 1, wp.calls)
+
+		// Second tick must not retry-spam.
+		require.NoError(t, d.ProcessQuietHoursDigest(context.Background()))
+		assert.Equal(t, 1, wp.calls)
+
+		items, err := logRepo.ListRecent(context.Background(), 10)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.False(t, items[0].Deferred)
+		assert.Equal(t, model.NotificationStatusFailed, items[0].Status)
+	})
+
+	t.Run("concurrent ticks do not double-send digest", func(t *testing.T) {
+		writeDB, settings, _, set := setupNotifLogDB(t)
+		set(repository.SettingKeyNotifQuietEnabled, "true")
+		set(repository.SettingKeyNotifQuietStart, "23:00")
+		set(repository.SettingKeyNotifQuietEnd, "08:00")
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var calls int
+		var mu sync.Mutex
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			calls++
+			first := calls == 1
+			mu.Unlock()
+			if first {
+				close(entered)
+				<-release
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		set(repository.SettingKeyNotifWebhookEnabled, "true")
+		set(repository.SettingKeyNotifWebhookURL, srv.URL+"/hook")
+
+		now := quietNow
+		d := notifications.NewDispatcher(
+			settings,
+			nil,
+			notifications.WithLogDB(writeDB),
+			notifications.WithHTTPClient(srv.Client()),
+			notifications.WithClock(func() time.Time { return now }),
+		)
+
+		require.NoError(t, d.SendImmediate(context.Background(), "Trackarr", "Alert", "/title/8"))
+		now = awakeNow
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = d.ProcessQuietHoursDigest(context.Background())
+		}()
+
+		<-entered
+		// Concurrent call must return immediately without sending a second digest.
+		require.NoError(t, d.ProcessQuietHoursDigest(context.Background()))
+		close(release)
+		wg.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, 1, calls)
 	})
 }

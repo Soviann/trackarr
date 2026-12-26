@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Soviann/trackarr/internal/database"
+	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 )
 
@@ -52,13 +55,41 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
+// WithLogDB enables notification_log persistence and Quiet Hours digest resolution.
+func WithLogDB(writeDB *sql.DB) Option {
+	return func(d *Dispatcher) {
+		d.logDB = writeDB
+	}
+}
+
+// WithEventPublisher registers a callback invoked after notification_log commits.
+func WithEventPublisher(fn func(eventType string, data any)) Option {
+	return func(d *Dispatcher) {
+		d.eventPublisher = fn
+	}
+}
+
+// WithClock overrides time.Now for deterministic Quiet Hours evaluation in tests.
+func WithClock(fn func() time.Time) Option {
+	return func(d *Dispatcher) {
+		if fn != nil {
+			d.clock = fn
+		}
+	}
+}
+
 // Dispatcher routes notifications to Web Push and all enabled external channels
 // concurrently with per-channel timeouts and error isolation. It implements
 // service.PushNotifier so existing services require no signature changes.
 type Dispatcher struct {
 	mu              sync.RWMutex
+	digestMu        sync.Mutex
 	settings        SettingsReader
 	webPush         WebPushBackend
+	logDB           *sql.DB
+	eventPublisher  func(eventType string, data any)
+	coalescer       *Coalescer
+	clock           func() time.Time
 	httpClient      *http.Client
 	channelTimeout  time.Duration
 	telegramBaseURL string
@@ -70,6 +101,7 @@ func NewDispatcher(settings SettingsReader, webPush WebPushBackend, opts ...Opti
 	d := &Dispatcher{
 		settings:       settings,
 		webPush:        webPush,
+		clock:          time.Now,
 		httpClient:     NewSafeHTTPClient(defaultChannelTimeout),
 		channelTimeout: defaultChannelTimeout,
 		logger:         slog.Default(),
@@ -87,10 +119,43 @@ func (d *Dispatcher) SetWebPush(webPush WebPushBackend) {
 	d.webPush = webPush
 }
 
+// SetEventPublisher replaces the SSE event publisher safely at runtime.
+func (d *Dispatcher) SetEventPublisher(fn func(eventType string, data any)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.eventPublisher = fn
+}
+
+// SetCoalescer configures the download event coalescer safely at runtime.
+func (d *Dispatcher) SetCoalescer(c *Coalescer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.coalescer = c
+}
+
 func (d *Dispatcher) getWebPush() WebPushBackend {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.webPush
+}
+
+func (d *Dispatcher) getEventPublisher() func(eventType string, data any) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.eventPublisher
+}
+
+func (d *Dispatcher) getCoalescer() *Coalescer {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.coalescer
+}
+
+func (d *Dispatcher) now() time.Time {
+	if d.clock != nil {
+		return d.clock()
+	}
+	return time.Now()
 }
 
 // Subscribe delegates Web Push subscription registration to the Web Push backend.
@@ -120,30 +185,125 @@ func (d *Dispatcher) HasSubscription() bool {
 	return wp.HasSubscription()
 }
 
-// SendNotification dispatches to Web Push and all enabled external channels.
-// Channel configuration is read upfront so no SQLite queries occur inside fan-out goroutines.
+// SendNotification routes EventMediaDownloaded through the configured coalescer
+// when present; all other notifications are delivered via SendImmediate.
 func (d *Dispatcher) SendNotification(ctx context.Context, title, body, url string) error {
-	msg := Message{
-		Event: EventFromContext(ctx),
-		Title: title,
-		Body:  body,
-		URL:   url,
+	if EventFromContext(ctx) == EventMediaDownloaded {
+		if c := d.getCoalescer(); c != nil {
+			return c.Enqueue(ctx, title, body, url)
+		}
 	}
+	return d.SendImmediate(ctx, title, body, url)
+}
 
-	channels := d.buildEnabledChannels()
-	if len(channels) == 0 {
+// SendImmediate evaluates Quiet Hours, fans out directly to enabled channels
+// (never re-entering the coalescer), persists the notification log entry, and
+// publishes a post-commit notification.created SSE event.
+func (d *Dispatcher) SendImmediate(ctx context.Context, title, body, url string) error {
+	event := EventFromContext(ctx)
+	safeURL := SanitizeNotificationURL(url)
+
+	if event != EventTest && IsQuietHours(LoadQuietHoursConfig(d.settings), d.now()) {
+		d.logAndPublish(ctx, event, title, body, safeURL, model.NotificationStatusDeferred, true)
 		return nil
 	}
 
+	status, dispatchErr := d.dispatchNow(ctx, Message{
+		Event: event,
+		Title: title,
+		Body:  body,
+		URL:   safeURL,
+	})
+	d.logAndPublish(ctx, event, title, body, safeURL, status, false)
+	return dispatchErr
+}
+
+// ProcessQuietHoursDigest delivers or clears deferred Quiet Hours notifications
+// once the active window ends. Guarded by TryLock so overlapping ticks cannot
+// send duplicate digests.
+func (d *Dispatcher) ProcessQuietHoursDigest(ctx context.Context) error {
+	if !d.digestMu.TryLock() {
+		return nil
+	}
+	defer d.digestMu.Unlock()
+
+	if d.logDB == nil {
+		return nil
+	}
+
+	cfg := LoadQuietHoursConfig(d.settings)
+	if IsQuietHours(cfg, d.now()) {
+		return nil
+	}
+
+	deferred, err := repository.NewNotificationLogRepository(d.logDB).ListDeferred(ctx)
+	if err != nil {
+		return fmt.Errorf("quiet hours digest: list deferred: %w", err)
+	}
+	if len(deferred) == 0 {
+		return nil
+	}
+
+	ids := make([]int64, len(deferred))
+	for i, item := range deferred {
+		ids[i] = item.ID
+	}
+
+	resolvedStatus := model.NotificationStatusSkipped
+	var dispatchErr error
+	if cfg.MorningDigest {
+		title, body, link := formatMorningDigest(resolveNotifLang(d.settings), deferred)
+		resolvedStatus, dispatchErr = d.dispatchNow(ctx, Message{
+			Event: EventMorningDigest,
+			Title: title,
+			Body:  body,
+			URL:   link,
+		})
+	}
+
+	var unreadCount int
+	if err := database.WithTxContext(ctx, d.logDB, func(tx *sql.Tx) error {
+		if err := repository.NewNotificationLogWriter(tx).ResolveDeferred(ctx, ids, resolvedStatus); err != nil {
+			return err
+		}
+		var countErr error
+		unreadCount, countErr = repository.NewNotificationLogRepository(tx).CountUnread(ctx)
+		return countErr
+	}); err != nil {
+		return fmt.Errorf("quiet hours digest: resolve deferred: %w", err)
+	}
+
+	if pub := d.getEventPublisher(); pub != nil {
+		pub("notification.read", map[string]any{
+			"unread_count": unreadCount,
+		})
+	}
+	return dispatchErr
+}
+
+// dispatchNow fans out msg concurrently to all enabled channels and derives the
+// aggregate log status from deliverable channels (Web Push counts only when subscribed).
+func (d *Dispatcher) dispatchNow(ctx context.Context, msg Message) (string, error) {
+	channels := d.buildEnabledChannels()
+	if len(channels) == 0 {
+		return model.NotificationStatusSkipped, nil
+	}
+
 	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []error
+		wg                  sync.WaitGroup
+		mu                  sync.Mutex
+		errs                []error
+		deliverableCount    int
+		deliverableErrCount int
 	)
 
 	for _, ch := range channels {
+		deliverable := isChannelDeliverable(ch)
+		if deliverable {
+			deliverableCount++
+		}
 		wg.Add(1)
-		go func(c Channel) {
+		go func(c Channel, isDeliverable bool) {
 			defer wg.Done()
 			chCtx, cancel := context.WithTimeout(ctx, d.channelTimeout)
 			defer cancel()
@@ -152,13 +312,76 @@ func (d *Dispatcher) SendNotification(ctx context.Context, title, body, url stri
 				d.logger.Warn("notification delivery failed", "channel", c.Name(), "err", err)
 				mu.Lock()
 				errs = append(errs, fmt.Errorf("%s: %w", c.Name(), err))
+				if isDeliverable {
+					deliverableErrCount++
+				}
 				mu.Unlock()
 			}
-		}(ch)
+		}(ch, deliverable)
 	}
 
 	wg.Wait()
-	return errors.Join(errs...)
+
+	status := model.NotificationStatusSent
+	if deliverableCount == 0 {
+		status = model.NotificationStatusSkipped
+	} else if deliverableErrCount == deliverableCount {
+		status = model.NotificationStatusFailed
+	}
+	return status, errors.Join(errs...)
+}
+
+func isChannelDeliverable(ch Channel) bool {
+	if wp, ok := ch.(*WebPushChannel); ok {
+		return wp.Backend != nil && wp.Backend.HasSubscription()
+	}
+	return true
+}
+
+func (d *Dispatcher) logAndPublish(ctx context.Context, event, title, body, safeURL, status string, deferred bool) {
+	if d.logDB == nil {
+		return
+	}
+
+	var (
+		id          int64
+		unreadCount int
+	)
+	err := database.WithTxContext(ctx, d.logDB, func(tx *sql.Tx) error {
+		writer := repository.NewNotificationLogWriter(tx)
+		var createErr error
+		id, createErr = writer.Create(ctx, &model.NotificationLog{
+			Event:     event,
+			Title:     title,
+			Body:      body,
+			URL:       safeURL,
+			Status:    status,
+			Deferred:  deferred,
+			CreatedAt: d.now().UTC(),
+		})
+		if createErr != nil {
+			return createErr
+		}
+		unreadCount, createErr = repository.NewNotificationLogRepository(tx).CountUnread(ctx)
+		return createErr
+	})
+	if err != nil {
+		d.logger.Warn("failed to persist notification log", "event", event, "status", status, "err", err)
+		return
+	}
+
+	if pub := d.getEventPublisher(); pub != nil {
+		pub("notification.created", map[string]any{
+			"id":           id,
+			"event":        event,
+			"title":        title,
+			"body":         body,
+			"url":          safeURL,
+			"status":       status,
+			"deferred":     deferred,
+			"unread_count": unreadCount,
+		})
+	}
 }
 
 // TestChannel dispatches a single test notification to the named channel,

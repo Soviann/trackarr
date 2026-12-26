@@ -15,6 +15,7 @@ const (
 	EventDeadTask            = "dead_task"
 	EventWrappedReady        = "wrapped_ready"
 	EventAniListTokenExpired = "anilist_token_expired"
+	EventMorningDigest       = "morning_digest"
 	EventTest                = "test"
 )
 
@@ -37,6 +38,16 @@ var (
 
 type eventCtxKey struct{}
 type tagCtxKey struct{}
+type downloadMetaCtxKey struct{}
+
+// DownloadMeta carries structured media download information so the coalescer
+// can merge episode bursts and deduplicate movie notifications per title.
+type DownloadMeta struct {
+	TitleID      int64
+	TitleName    string
+	EpisodeCount int
+	IsMovie      bool
+}
 
 // WithEvent attaches a semantic event name to ctx so GenericWebhookChannel
 // can emit a specific event identifier without altering PushNotifier signatures.
@@ -76,6 +87,23 @@ func TagFromContext(ctx context.Context) string {
 		return tag
 	}
 	return ""
+}
+
+// WithDownloadMeta attaches download metadata to ctx for event coalescing.
+func WithDownloadMeta(ctx context.Context, meta DownloadMeta) context.Context {
+	if ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, downloadMetaCtxKey{}, meta)
+}
+
+// DownloadMetaFromContext extracts download metadata from ctx if present.
+func DownloadMetaFromContext(ctx context.Context) (DownloadMeta, bool) {
+	if ctx == nil {
+		return DownloadMeta{}, false
+	}
+	meta, ok := ctx.Value(downloadMetaCtxKey{}).(DownloadMeta)
+	return meta, ok
 }
 
 // Message represents a notification dispatched across channels.
