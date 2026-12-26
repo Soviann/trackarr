@@ -492,17 +492,50 @@ func (c *Client) UpdateTitle(ctx context.Context, id int64, payload TitleUpdateP
 	return &compact, nil
 }
 
-// SetEpisodeWatched marks an episode watched or unwatched.
-func (c *Client) SetEpisodeWatched(ctx context.Context, titleID, episodeID int64, watched bool) error {
-	endpoint := fmt.Sprintf("/api/titles/%d/episodes/batch-watch", titleID)
+const maxBatchWatchPayloadBytes = 4096
+
+// BatchWatchEpisodes marks multiple episodes watched or unwatched in one request.
+func (c *Client) BatchWatchEpisodes(ctx context.Context, titleID int64, episodeIDs []int64, watched bool) (*CompactTitle, error) {
+	if titleID <= 0 {
+		return nil, fmt.Errorf("parameter 'title_id' must be a positive integer")
+	}
+	if len(episodeIDs) == 0 {
+		return nil, fmt.Errorf("parameter 'episode_ids' must contain at least one episode ID")
+	}
+	for _, epID := range episodeIDs {
+		if epID <= 0 {
+			return nil, fmt.Errorf("parameter 'episode_ids' must contain only positive integers")
+		}
+	}
+
 	payload := struct {
 		EpisodeIDs []int64 `json:"episode_ids"`
 		Watched    bool    `json:"watched"`
 	}{
-		EpisodeIDs: []int64{episodeID},
+		EpisodeIDs: episodeIDs,
 		Watched:    watched,
 	}
-	return c.do(ctx, http.MethodPost, endpoint, payload, nil)
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal batch watch payload: %w", err)
+	}
+	if len(encoded) > maxBatchWatchPayloadBytes {
+		return nil, fmt.Errorf("batch watch payload exceeds %d bytes (%d bytes); split episode_ids into smaller batches", maxBatchWatchPayloadBytes, len(encoded))
+	}
+
+	endpoint := fmt.Sprintf("/api/titles/%d/episodes/batch-watch", titleID)
+	var raw RawTitle
+	if err := c.do(ctx, http.MethodPost, endpoint, json.RawMessage(encoded), &raw); err != nil {
+		return nil, err
+	}
+	compact := raw.ToCompact()
+	return &compact, nil
+}
+
+// SetEpisodeWatched marks an episode watched or unwatched.
+func (c *Client) SetEpisodeWatched(ctx context.Context, titleID, episodeID int64, watched bool) error {
+	_, err := c.BatchWatchEpisodes(ctx, titleID, []int64{episodeID}, watched)
+	return err
 }
 
 // DeleteTitle removes a title from the library.
@@ -1019,4 +1052,120 @@ func (c *Client) GetTrending(ctx context.Context, mediaType string) ([]CompactDi
 		items = []CompactDiscoveryItem{}
 	}
 	return items, nil
+}
+
+// TitleShareDTO matches the public metadata fields of model.TitleShare without exposing raw tokens or hashes.
+type TitleShareDTO struct {
+	ID          int64   `json:"id"`
+	TitleID     int64   `json:"title_id"`
+	TokenPrefix string  `json:"token_prefix"`
+	CreatedAt   string  `json:"created_at"`
+	RevokedAt   *string `json:"revoked_at,omitempty"`
+}
+
+// ShareResult is the structured MCP response for trackarr_manage_share.
+type ShareResult struct {
+	Active   bool           `json:"active"`
+	Revoked  bool           `json:"revoked,omitempty"`
+	TitleID  int64          `json:"title_id,omitempty"`
+	Share    *TitleShareDTO `json:"share,omitempty"`
+	ShareURL string         `json:"share_url,omitempty"`
+}
+
+type rawTitleShareResponse struct {
+	Share    *TitleShareDTO `json:"share"`
+	ShareURL string         `json:"share_url"`
+}
+
+// ManageShare gets, creates, or revokes a public share link for a title.
+func (c *Client) ManageShare(ctx context.Context, titleID int64, action string) (*ShareResult, error) {
+	if titleID <= 0 {
+		return nil, fmt.Errorf("parameter 'id' must be a positive integer")
+	}
+	endpoint := fmt.Sprintf("/api/titles/%d/share", titleID)
+
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "get":
+		var raw rawTitleShareResponse
+		status, err := c.doWithStatus(ctx, http.MethodGet, endpoint, nil, &raw)
+		if err != nil {
+			return nil, err
+		}
+		if status == http.StatusNoContent {
+			return &ShareResult{Active: false}, nil
+		}
+		return &ShareResult{
+			Active:   true,
+			Share:    raw.Share,
+			ShareURL: raw.ShareURL,
+		}, nil
+	case "create":
+		var raw rawTitleShareResponse
+		if _, err := c.doWithStatus(ctx, http.MethodPost, endpoint, nil, &raw); err != nil {
+			return nil, err
+		}
+		return &ShareResult{
+			Active:   true,
+			Share:    raw.Share,
+			ShareURL: raw.ShareURL,
+		}, nil
+	case "revoke":
+		if _, err := c.doWithStatus(ctx, http.MethodDelete, endpoint, nil, nil); err != nil {
+			return nil, err
+		}
+		return &ShareResult{
+			Active:  false,
+			Revoked: true,
+			TitleID: titleID,
+		}, nil
+	default:
+		return nil, fmt.Errorf("parameter 'action' must be one of get, create, revoke")
+	}
+}
+
+// RefreshTitleResult is the structured MCP response for trackarr_refresh_title.
+type RefreshTitleResult struct {
+	Status  string        `json:"status"`
+	TitleID int64         `json:"title_id"`
+	Sync    bool          `json:"sync"`
+	Title   *CompactTitle `json:"title,omitempty"`
+}
+
+// RefreshTitle triggers an async (default) or synchronous metadata refresh for a title.
+func (c *Client) RefreshTitle(ctx context.Context, titleID int64, sync bool) (*RefreshTitleResult, error) {
+	if titleID <= 0 {
+		return nil, fmt.Errorf("parameter 'id' must be a positive integer")
+	}
+	endpoint := fmt.Sprintf("/api/titles/%d/refresh", titleID)
+	if sync {
+		endpoint += "?sync=true"
+	}
+
+	var raw RawTitle
+	var target any
+	if sync {
+		target = &raw
+	}
+	status, err := c.doWithStatus(ctx, http.MethodPost, endpoint, nil, target)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusAccepted || !sync {
+		return &RefreshTitleResult{
+			Status:  "accepted",
+			TitleID: titleID,
+			Sync:    false,
+		}, nil
+	}
+
+	res := &RefreshTitleResult{
+		Status:  "refreshed",
+		TitleID: titleID,
+		Sync:    true,
+	}
+	if raw.ID != 0 {
+		compact := raw.ToCompact()
+		res.Title = &compact
+	}
+	return res, nil
 }

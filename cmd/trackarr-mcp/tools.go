@@ -505,6 +505,85 @@ func registerTools(s *server.MCPServer, client *Client) {
 		}
 		return jsonResult(res)
 	})
+
+	// 25. trackarr_batch_watch_episodes (requires library:write scope)
+	batchWatchEpisodesTool := mcp.NewTool("trackarr_batch_watch_episodes",
+		mcp.WithDescription("Mark multiple episodes of a TV series as watched or unwatched in one request (4096-byte JSON payload limit). Requires an API key with the 'library:write' scope."),
+		mcp.WithInteger("title_id", mcp.Required(), mcp.Description("Trackarr series title ID (must be a positive integer)")),
+		mcp.WithArray("episode_ids", mcp.Required(), mcp.Description("Non-empty array of positive integer episode IDs to update")),
+		mcp.WithBoolean("watched", mcp.Required(), mcp.Description("True to mark episodes as watched, false to mark as unwatched")),
+	)
+	s.AddTool(batchWatchEpisodesTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		titleID, err := req.RequireInt("title_id")
+		if err != nil || titleID <= 0 {
+			return mcp.NewToolResultError("parameter 'title_id' is required and must be a positive integer"), nil
+		}
+		watched, err := req.RequireBool("watched")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'watched' is required and must be a boolean"), nil
+		}
+		var args struct {
+			EpisodeIDs []int64 `json:"episode_ids"`
+		}
+		if err := req.BindArguments(&args); err != nil {
+			return mcp.NewToolResultError("parameter 'episode_ids' must be a non-empty array of positive integers"), nil
+		}
+		if len(args.EpisodeIDs) == 0 {
+			return mcp.NewToolResultError("parameter 'episode_ids' must contain at least one positive integer"), nil
+		}
+		for _, epID := range args.EpisodeIDs {
+			if epID <= 0 {
+				return mcp.NewToolResultError("parameter 'episode_ids' must contain only positive integers"), nil
+			}
+		}
+
+		res, err := client.BatchWatchEpisodes(ctx, int64(titleID), args.EpisodeIDs, watched)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("batch watch episodes failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 26. trackarr_manage_share (split scope: get=library:read; create/revoke=library:write)
+	manageShareTool := mcp.NewTool("trackarr_manage_share",
+		mcp.WithDescription("Get, create, or revoke a public share link for a title. Split scope: action='get' requires 'library:read'; action='create' and action='revoke' require 'library:write'."),
+		mcp.WithInteger("id", mcp.Required(), mcp.Description("Trackarr title ID (must be a positive integer)")),
+		mcp.WithString("action", mcp.Required(), mcp.Description("Share action ('get', 'create', or 'revoke')"), mcp.Enum("get", "create", "revoke")),
+	)
+	s.AddTool(manageShareTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireInt("id")
+		if err != nil || id <= 0 {
+			return mcp.NewToolResultError("parameter 'id' is required and must be a positive integer"), nil
+		}
+		action, err := req.RequireString("action")
+		if err != nil {
+			return mcp.NewToolResultError("parameter 'action' is required and must be one of get, create, revoke"), nil
+		}
+		res, err := client.ManageShare(ctx, int64(id), action)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("manage share failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
+
+	// 27. trackarr_refresh_title (requires library:write scope)
+	refreshTitleTool := mcp.NewTool("trackarr_refresh_title",
+		mcp.WithDescription("Trigger a metadata refresh for a single title (async by default, returning accepted). Setting sync=true waits for completion and can take up to 30 seconds (matching default TRACKARR_TIMEOUT). Requires an API key with the 'library:write' scope."),
+		mcp.WithInteger("id", mcp.Required(), mcp.Description("Trackarr title ID (must be a positive integer)")),
+		mcp.WithBoolean("sync", mcp.Description("If true, wait for refresh completion and return the refreshed compact title (default: false)")),
+	)
+	s.AddTool(refreshTitleTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireInt("id")
+		if err != nil || id <= 0 {
+			return mcp.NewToolResultError("parameter 'id' is required and must be a positive integer"), nil
+		}
+		sync := req.GetBool("sync", false)
+		res, err := client.RefreshTitle(ctx, int64(id), sync)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("refresh title failed: %v", err)), nil
+		}
+		return jsonResult(res)
+	})
 }
 
 func jsonResult(data any) (*mcp.CallToolResult, error) {
