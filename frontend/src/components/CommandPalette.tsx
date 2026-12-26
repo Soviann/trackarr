@@ -6,7 +6,7 @@ import { useTranslation } from '../i18n'
 import { useUndo } from '../context/UndoContext'
 import { getName, getStatusLabel, getTypeLabel } from '../utils'
 import { applyTheme, THEMES, type ThemeId } from '../utils/theme'
-import type { PaginatedResponse, PersonSearchResult, Title, TitleStatus } from '../types'
+import type { MatchResult, MatchStatus, PaginatedResponse, PersonSearchResult, Title, TitleName, TitleStatus, TitleType } from '../types'
 import s from './CommandPalette.module.css'
 
 interface CommandPaletteProps {
@@ -23,6 +23,41 @@ interface PaletteItem {
   run: () => void | Promise<void>
 }
 
+interface ResolvedUrlTitle {
+  displayTitle: string
+  names: TitleName[]
+  year: number
+  type: TitleType
+  is_anime: boolean
+  match_status: MatchStatus
+  tmdb_id?: number
+  imdb_id?: string
+  anilist_id?: number
+  tvdb_id?: number
+}
+
+function parseResolvedUrlTitle(res: MatchResult): ResolvedUrlTitle | null {
+  const names = (res.names ?? []).filter((n) => n && typeof n.name === 'string' && n.name.trim().length > 0)
+  const chosen = names.find((n) => n.is_primary) ?? names[0]
+  if (!chosen) return null
+
+  const yearMatch = typeof res.release_date === 'string' ? res.release_date.match(/^(\d{4})/) : null
+  const year = yearMatch ? Number(yearMatch[1]) : 0
+
+  return {
+    displayTitle: chosen.name.trim(),
+    names,
+    year,
+    type: res.type,
+    is_anime: Boolean(res.is_anime),
+    match_status: res.match_status,
+    tmdb_id: res.tmdb_id && res.tmdb_id > 0 ? res.tmdb_id : undefined,
+    imdb_id: res.imdb_id && res.imdb_id.trim() !== '' ? res.imdb_id.trim() : undefined,
+    anilist_id: res.anilist_id && res.anilist_id > 0 ? res.anilist_id : undefined,
+    tvdb_id: res.tvdb_id && res.tvdb_id > 0 ? res.tvdb_id : undefined,
+  }
+}
+
 const URL_REGEX = /^https?:\/\/(www\.)?(imdb\.com|themoviedb\.org|anilist\.co)\//i
 
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
@@ -35,14 +70,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [people, setPeople] = useState<PersonSearchResult[]>([])
   const [actionTarget, setActionTarget] = useState<Title | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [resolvedUrlTitle, setResolvedUrlTitle] = useState<{
-    title: string
-    year?: number
-    type: 'movie' | 'series'
-    tmdb_id?: number
-    imdb_id?: string
-    anilist_id?: number
-  } | null>(null)
+  const [resolvedUrlTitle, setResolvedUrlTitle] = useState<ResolvedUrlTitle | null>(null)
 
   useEffect(() => {
     if (!open) {
@@ -72,19 +100,11 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     const timer = window.setTimeout(async () => {
       if (URL_REGEX.test(q)) {
         try {
-          const res = await apiFetch<{
-            title: string
-            year?: number
-            type: 'movie' | 'series'
-            tmdb_id?: number
-            imdb_id?: string
-            anilist_id?: number
-          }>('/titles/resolve', {
-            method: 'POST',
-            body: JSON.stringify({ url: q }),
+          const res = await apiFetch<MatchResult>(`/titles/resolve?q=${encodeURIComponent(q)}`, {
             signal: controller.signal,
           })
-          setResolvedUrlTitle(res)
+          if (controller.signal.aborted) return
+          setResolvedUrlTitle(parseResolvedUrlTitle(res))
         } catch {
           if (!controller.signal.aborted) setResolvedUrlTitle(null)
         }
@@ -168,11 +188,11 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           subtitle: nextEp.name ?? undefined,
           badge: '+1',
           run: async () => {
-            await apiFetch(`/episodes/${nextEp.id}/toggle`, { method: 'POST' })
+            await apiFetch(`/titles/${target.id}/episodes/${nextEp.id}`, { method: 'PATCH' })
             showUndo({
               message: t('palette.actionNextEpDone', { ep: `S${nextEp.season_number}E${nextEp.episode}` }),
               onUndo: async () => {
-                await apiFetch(`/episodes/${nextEp.id}/toggle`, { method: 'POST' })
+                await apiFetch(`/titles/${target.id}/episodes/${nextEp.id}`, { method: 'PATCH' })
               },
             })
             onClose()
@@ -202,20 +222,23 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (resolvedUrlTitle) {
       out.push({
         id: 'url-add',
-        label: t('palette.addResolved', { title: resolvedUrlTitle.title }),
-        subtitle: resolvedUrlTitle.year ? String(resolvedUrlTitle.year) : undefined,
+        label: t('palette.addResolved', { title: resolvedUrlTitle.displayTitle }),
+        subtitle: resolvedUrlTitle.year > 0 ? String(resolvedUrlTitle.year) : undefined,
         badge: t('palette.badgeAdd'),
         run: async () => {
           const created = await apiFetch<Title>('/titles', {
             method: 'POST',
             body: JSON.stringify({
-              title: resolvedUrlTitle.title,
-              year: resolvedUrlTitle.year ?? 0,
+              names: resolvedUrlTitle.names,
               type: resolvedUrlTitle.type,
+              is_anime: resolvedUrlTitle.is_anime,
+              year: resolvedUrlTitle.year,
               status: 'plan_to_watch',
+              match_status: resolvedUrlTitle.match_status,
               tmdb_id: resolvedUrlTitle.tmdb_id,
               imdb_id: resolvedUrlTitle.imdb_id,
               anilist_id: resolvedUrlTitle.anilist_id,
+              tvdb_id: resolvedUrlTitle.tvdb_id,
             }),
           })
           onClose()
