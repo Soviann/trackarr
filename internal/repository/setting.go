@@ -71,6 +71,12 @@ const (
 	SettingKeyNotifTelegramEnabled   = "notif_telegram_enabled"
 	SettingKeyNotifTelegramBotToken  = "notif_telegram_bot_token"
 	SettingKeyNotifTelegramChatID    = "notif_telegram_chat_id"
+
+	// Quiet hours and morning digest settings
+	SettingKeyNotifQuietEnabled  = "notif_quiet_enabled"
+	SettingKeyNotifQuietStart    = "notif_quiet_start"
+	SettingKeyNotifQuietEnd      = "notif_quiet_end"
+	SettingKeyNotifMorningDigest = "notif_morning_digest"
 )
 
 // SettingRepository reads the settings key-value store. Writes live on
