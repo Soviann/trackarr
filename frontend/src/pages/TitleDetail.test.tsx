@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks'
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/preact'
 import { TitleDetail, applyArrDeletedToTitle } from './TitleDetail'
 import { TitleDetailCastCrew } from '../components/TitleDetailCastCrew'
+import { sortSeasonsRegularFirst } from '../components/TitleDetailBento'
 import { useApi } from '../hooks/useApi'
 import { apiFetch, getTitleRecommendations } from '../api'
 import { setLocale } from '../i18n'
@@ -2258,6 +2259,301 @@ describe('TitleDetail - Sonarr Re-add Flow', () => {
         vi.advanceTimersByTime(1000)
       })
       expect(mutateMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Mark up to here catch-up & Specials (S0) ordering', () => {
+    const buildMixedSeasonSeries = (): Title => ({
+      ...mockNormalSeries,
+      seasons: [
+        {
+          id: 1,
+          title_id: 10,
+          season_number: 1,
+          total_episodes: 4,
+          episode_count: 4,
+          watched_count: 2,
+          episodes: [
+            { id: 104, season_id: 1, episode: 4, name: 'Fourth', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+            { id: 101, season_id: 1, episode: 1, name: 'First', watched: true, air_date: null, first_watched_at: '2026-01-01T00:00:00Z', last_watched_at: '2026-01-01T00:00:00Z' },
+            { id: 103, season_id: 1, episode: 3, name: 'Third', watched: true, air_date: null, first_watched_at: '2026-01-03T00:00:00Z', last_watched_at: '2026-01-03T00:00:00Z' },
+            { id: 102, season_id: 1, episode: 2, name: 'Second', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+          ],
+        },
+        {
+          id: 2,
+          title_id: 10,
+          season_number: 2,
+          total_episodes: 1,
+          episode_count: 1,
+          watched_count: 0,
+          episodes: [
+            { id: 201, season_id: 2, episode: 1, name: 'S2 Ep1', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+          ],
+        },
+      ],
+    })
+
+    it('computes unwatchedUpToIds in ascending order, submits only unwatched IDs, and undoes with the exact slice', async () => {
+      const series = buildMixedSeasonSeries()
+      const mutateMock = vi.fn().mockResolvedValue(undefined)
+      const setDataMock = vi.fn()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: series, loading: false, error: null, mutate: mutateMock, setData: setDataMock }
+      })
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce({ ...series })
+        .mockResolvedValueOnce({})
+
+      render(<TitleDetail id="10" />)
+
+      // Expanding E1 (already watched, no prior unwatched) keeps row collapsed without button
+      fireEvent.click(screen.getByText('— First'))
+      expect(screen.queryByRole('button', { name: /Mark up to here/ })).toBeNull()
+
+      // Expanding E4 shows count 2 (only E2=102 and E4=104, excluding watched E1=101 and E3=103)
+      fireEvent.click(screen.getByText('— Fourth'))
+      const catchUpBtn = screen.getByRole('button', { name: 'Mark up to here (2)' })
+      fireEvent.click(catchUpBtn)
+
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith('/titles/10/episodes/batch-watch', {
+          method: 'POST',
+          body: JSON.stringify({ episode_ids: [102, 104], watched: true }),
+        })
+        expect(mockShowUndo).toHaveBeenCalledOnce()
+      })
+
+      // Optimistic updater marks only [102, 104] in season 1
+      const optimisticUpdater = setDataMock.mock.calls[0][0] as (prev: Title) => Title
+      const optimisticState = optimisticUpdater(series)
+      const s1Eps = optimisticState.seasons.find((ss) => ss.id === 1)!.episodes
+      expect(s1Eps.every((e) => e.watched)).toBe(true)
+      expect(optimisticState.seasons.find((ss) => ss.id === 2)!.episodes[0].watched).toBe(false)
+
+      // Trigger undo callback: restores prevTitle, sends watched: false for exact [102, 104], refreshes
+      const undoCall = mockShowUndo.mock.calls[0][0] as { message: string; onUndo: () => Promise<void> }
+      expect(undoCall.message).toBe('Marked 2 episodes as watched (S1)')
+      await act(async () => {
+        await undoCall.onUndo()
+      })
+
+      expect(setDataMock).toHaveBeenCalledWith(series)
+      expect(apiFetch).toHaveBeenCalledWith('/titles/10/episodes/batch-watch', {
+        method: 'POST',
+        body: JSON.stringify({ episode_ids: [102, 104], watched: false }),
+      })
+      expect(mutateMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('uses singular undo message for 1 unwatched episode and surfaces ErrorBanner on forward or undo failure', async () => {
+      const series = buildMixedSeasonSeries()
+      const mutateMock = vi.fn().mockResolvedValue(undefined)
+      const setDataMock = vi.fn()
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: series, loading: false, error: null, mutate: mutateMock, setData: setDataMock }
+      })
+
+      vi.mocked(apiFetch)
+        .mockResolvedValueOnce({ ...series })
+        .mockRejectedValueOnce(new Error('undo failed'))
+        .mockRejectedValueOnce(new Error('forward failed'))
+
+      render(<TitleDetail id="10" />)
+
+      // E2 only has [102]
+      fireEvent.click(screen.getByText('— Second'))
+      fireEvent.click(screen.getByRole('button', { name: 'Mark up to here (1)' }))
+
+      await waitFor(() => {
+        expect(mockShowUndo).toHaveBeenCalledOnce()
+      })
+      const undoCall = mockShowUndo.mock.calls[0][0] as { message: string; onUndo: () => Promise<void> }
+      expect(undoCall.message).toBe('Marked 1 episode as watched (S1)')
+
+      // Undo failure surfaces ErrorBanner and calls mutate()
+      await act(async () => {
+        await undoCall.onUndo()
+      })
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Failed to update season')
+      })
+      expect(mutateMock).toHaveBeenCalledTimes(1)
+
+      // Dismiss banner, then verify forward failure surfaces ErrorBanner and calls mutate()
+      fireEvent.click(screen.getByText('Retry'))
+      fireEvent.click(screen.getByRole('button', { name: 'Mark up to here (1)' }))
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toContain('Failed to update season')
+      })
+      expect(mutateMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('orders Specials (S0) last without mutating input, prefers regular unwatched seasons, and excludes S0 from keyboard shortcuts', async () => {
+      const specialsFirst: Title['seasons'] = [
+        {
+          id: 90,
+          title_id: 10,
+          season_number: 0,
+          total_episodes: 1,
+          episode_count: 1,
+          watched_count: 0,
+          episodes: [
+            { id: 901, season_id: 90, episode: 1, name: 'OVA Special', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+          ],
+        },
+        {
+          id: 2,
+          title_id: 10,
+          season_number: 2,
+          total_episodes: 1,
+          episode_count: 1,
+          watched_count: 0,
+          episodes: [
+            { id: 201, season_id: 2, episode: 1, name: 'S2 Premiere', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+          ],
+        },
+        {
+          id: 1,
+          title_id: 10,
+          season_number: 1,
+          total_episodes: 1,
+          episode_count: 1,
+          watched_count: 1,
+          episodes: [
+            { id: 101, season_id: 1, episode: 1, name: 'S1 Pilot', watched: true, air_date: null, first_watched_at: null, last_watched_at: null },
+          ],
+        },
+      ]
+
+      // Pure helper returns shallow copy sorted regular-first with Specials last
+      const sorted = sortSeasonsRegularFirst(specialsFirst)
+      expect(sorted.map((ss) => ss.season_number)).toEqual([1, 2, 0])
+      expect(specialsFirst.map((ss) => ss.season_number)).toEqual([0, 2, 1])
+
+      const seriesWithSpecials: Title = {
+        ...mockNormalSeries,
+        seasons: specialsFirst,
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: seriesWithSpecials, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+      vi.mocked(apiFetch).mockResolvedValue({ ...seriesWithSpecials })
+
+      render(<TitleDetail id="10" />)
+
+      // Rail order is S1, S2, Specials
+      const railButtons = [
+        screen.getByRole('button', { name: /S1 ·/ }),
+        screen.getByRole('button', { name: /S2 ·/ }),
+        screen.getByRole('button', { name: /Specials · 0 of 1 episodes watched/ }),
+      ]
+      expect(railButtons[0].compareDocumentPosition(railButtons[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(railButtons[1].compareDocumentPosition(railButtons[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+      // Default active season skips watched S1 and picks regular unwatched S2 over Specials S0
+      expect(screen.getByText('— S2 Premiere')).toBeTruthy()
+      expect(screen.queryByText('— OVA Special')).toBeNull()
+
+      // 'w' fallback prefers regular unwatched S2 episode (201) over Specials (901)
+      fireEvent.keyDown(window, { key: 'w' })
+      expect(apiFetch).toHaveBeenCalledWith('/titles/10/episodes/201', { method: 'PATCH' })
+
+      // '0' and '3' must never switch to Specials
+      fireEvent.keyDown(window, { key: '0' })
+      expect(screen.getByText('— S2 Premiere')).toBeTruthy()
+      fireEvent.keyDown(window, { key: '3' })
+      expect(screen.getByText('— S2 Premiere')).toBeTruthy()
+
+      // Clicking Specials rail button selects it, showing localized header & progress label
+      fireEvent.click(railButtons[2])
+      expect(screen.getByText('Episodes — Specials')).toBeTruthy()
+      expect(screen.getByText('Specials · 0 of 1 episodes watched')).toBeTruthy()
+      expect(screen.getByText('— OVA Special')).toBeTruthy()
+
+      // Mark up to here on Specials uses localized Specials in undo message
+      mockShowUndo.mockClear()
+      fireEvent.click(screen.getByText('— OVA Special'))
+      fireEvent.click(screen.getByRole('button', { name: 'Mark up to here (1)' }))
+      await waitFor(() => {
+        expect(mockShowUndo).toHaveBeenCalledWith(
+          expect.objectContaining({ message: 'Marked 1 episode as watched (Specials)' })
+        )
+      })
+
+      // Whole-season toggle on Specials keeps S0 for undo.seasonMarked grammar compatibility
+      mockShowUndo.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: '✓ Mark Season Watched' }))
+      await waitFor(() => {
+        expect(mockShowUndo).toHaveBeenCalledWith(
+          expect.objectContaining({ message: 'Marked S0 as watched' })
+        )
+      })
+    })
+
+    it('keeps Specials selectable by click when it is the only season while still excluding keys 0 and 1..9', () => {
+      const specialsOnly: Title = {
+        ...mockNormalSeries,
+        seasons: [
+          {
+            id: 90,
+            title_id: 10,
+            season_number: 0,
+            total_episodes: 1,
+            episode_count: 1,
+            watched_count: 0,
+            episodes: [
+              { id: 901, season_id: 90, episode: 1, name: 'Solo OVA', watched: false, air_date: null, first_watched_at: null, last_watched_at: null },
+            ],
+          },
+        ],
+      }
+
+      vi.mocked(useApi).mockImplementation((endpoint: string | null) => {
+        if (endpoint === '/settings') {
+          return { data: {}, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        if (endpoint === '/titles/10/share') {
+          return { data: undefined, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+        }
+        return { data: specialsOnly, loading: false, error: null, mutate: vi.fn(), setData: vi.fn() }
+      })
+
+      render(<TitleDetail id="10" />)
+
+      expect(screen.getByText('Episodes — Specials')).toBeTruthy()
+      expect(screen.getByText('— Solo OVA')).toBeTruthy()
+
+      const preventDefaultZero = vi.fn()
+      const zeroEv = new KeyboardEvent('keydown', { key: '0', cancelable: true })
+      Object.defineProperty(zeroEv, 'preventDefault', { value: preventDefaultZero })
+      window.dispatchEvent(zeroEv)
+      expect(preventDefaultZero).not.toHaveBeenCalled()
+
+      const preventDefaultOne = vi.fn()
+      const oneEv = new KeyboardEvent('keydown', { key: '1', cancelable: true })
+      Object.defineProperty(oneEv, 'preventDefault', { value: preventDefaultOne })
+      window.dispatchEvent(oneEv)
+      expect(preventDefaultOne).not.toHaveBeenCalled()
     })
   })
 })
