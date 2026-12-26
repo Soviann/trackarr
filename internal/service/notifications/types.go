@@ -36,6 +36,7 @@ var (
 )
 
 type eventCtxKey struct{}
+type tagCtxKey struct{}
 
 // WithEvent attaches a semantic event name to ctx so GenericWebhookChannel
 // can emit a specific event identifier without altering PushNotifier signatures.
@@ -55,6 +56,26 @@ func EventFromContext(ctx context.Context) string {
 		return ev
 	}
 	return EventNotification
+}
+
+// WithTag attaches an optional notification tag to ctx so Web Push payloads
+// can coalesce related notifications without altering PushNotifier signatures.
+func WithTag(ctx context.Context, tag string) context.Context {
+	if ctx == nil || tag == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, tagCtxKey{}, tag)
+}
+
+// TagFromContext returns the optional notification tag from ctx, or "" when unset.
+func TagFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if tag, ok := ctx.Value(tagCtxKey{}).(string); ok {
+		return tag
+	}
+	return ""
 }
 
 // Message represents a notification dispatched across channels.

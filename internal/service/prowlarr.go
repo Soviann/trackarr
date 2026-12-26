@@ -72,6 +72,8 @@ type prowlarrRawItem struct {
 	} `json:"categories"`
 }
 
+const prowlarrMaxCacheEntries = 64
+
 type prowlarrCacheEntry struct {
 	releases  []ProwlarrRelease
 	fetchedAt time.Time
@@ -84,12 +86,12 @@ type ProwlarrService struct {
 	tmdbClient  *matching.TMDBClient
 	httpClient  *http.Client
 	cacheTTL    time.Duration
-	mu          sync.RWMutex
-	cache       map[string]prowlarrCacheEntry
+	cache       *lru.Cache[string, prowlarrCacheEntry]
 	posterCache *lru.Cache[string, string]
 }
 
 func NewProwlarrService(cfg *config.Config, settings *repository.SettingRepository, titlesRepo *repository.TitleRepository, tmdbClient *matching.TMDBClient) *ProwlarrService {
+	cache, _ := lru.New[string, prowlarrCacheEntry](prowlarrMaxCacheEntries)
 	posterCache, _ := lru.New[string, string](1000)
 	return &ProwlarrService{
 		cfg:        cfg,
@@ -100,7 +102,7 @@ func NewProwlarrService(cfg *config.Config, settings *repository.SettingReposito
 			Timeout: 15 * time.Second,
 		},
 		cacheTTL:    10 * time.Minute,
-		cache:       make(map[string]prowlarrCacheEntry),
+		cache:       cache,
 		posterCache: posterCache,
 	}
 }
@@ -146,13 +148,13 @@ func (s *ProwlarrService) SearchReleases(ctx context.Context, releaseType, query
 	}
 
 	// Check in-memory cache
-	if !forceRefresh {
-		s.mu.RLock()
-		cached, exists := s.cache[cacheKey]
-		s.mu.RUnlock()
-		if exists && time.Since(cached.fetchedAt) < ttl {
-			// Update existing status dynamically from DB in case user added/updated items
-			return s.enrichWithLocalDB(ctx, cached.releases), nil
+	if !forceRefresh && s.cache != nil {
+		if cached, ok := s.cache.Get(cacheKey); ok {
+			if time.Since(cached.fetchedAt) < ttl {
+				// Update existing status dynamically from DB in case user added/updated items
+				return s.enrichWithLocalDB(ctx, cached.releases), nil
+			}
+			s.cache.Remove(cacheKey)
 		}
 	}
 
@@ -227,12 +229,12 @@ func (s *ProwlarrService) SearchReleases(ctx context.Context, releaseType, query
 	releases = s.enrichWithLocalDB(ctx, releases)
 
 	// Save in cache
-	s.mu.Lock()
-	s.cache[cacheKey] = prowlarrCacheEntry{
-		releases:  releases,
-		fetchedAt: time.Now(),
+	if s.cache != nil {
+		s.cache.Add(cacheKey, prowlarrCacheEntry{
+			releases:  releases,
+			fetchedAt: time.Now(),
+		})
 	}
-	s.mu.Unlock()
 
 	return releases, nil
 }

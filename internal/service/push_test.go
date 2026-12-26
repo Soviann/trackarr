@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 	"github.com/Soviann/trackarr/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -249,4 +251,82 @@ func TestSendNotification_5xxReturnsAPIError(t *testing.T) {
 
 	_, err = settings.Get("push_subscription")
 	assert.NoError(t, err, "5xx is transient, must not unsubscribe")
+}
+
+func TestBuildPushPayload_TagResolution(t *testing.T) {
+	tests := []struct {
+		name      string
+		ctx       context.Context
+		wantTag   string
+		hasTagKey bool
+	}{
+		{
+			name:      "untagged context omits tag",
+			ctx:       context.Background(),
+			hasTagKey: false,
+		},
+		{
+			name:      "nil context omits tag",
+			ctx:       nil,
+			hasTagKey: false,
+		},
+		{
+			name:      "default EventNotification omits tag",
+			ctx:       notifications.WithEvent(context.Background(), notifications.EventNotification),
+			hasTagKey: false,
+		},
+		{
+			name:      "WithEvent falls back to semantic event name",
+			ctx:       notifications.WithEvent(context.Background(), notifications.EventMediaDownloaded),
+			wantTag:   notifications.EventMediaDownloaded,
+			hasTagKey: true,
+		},
+		{
+			name:      "explicit WithTag sets tag",
+			ctx:       notifications.WithTag(context.Background(), "custom-tag"),
+			wantTag:   "custom-tag",
+			hasTagKey: true,
+		},
+		{
+			name:      "empty WithTag leaves tag unset",
+			ctx:       notifications.WithTag(context.Background(), ""),
+			hasTagKey: false,
+		},
+		{
+			name:      "explicit WithTag overrides WithEvent",
+			ctx:       notifications.WithTag(notifications.WithEvent(context.Background(), notifications.EventDeadTask), "task-42"),
+			wantTag:   "task-42",
+			hasTagKey: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := service.BuildPushPayloadForTest(tt.ctx, "Alert Title", "Alert Body", "/title/1")
+			require.NoError(t, err)
+
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(raw, &got))
+			assert.Equal(t, "Alert Title", got["title"])
+			assert.Equal(t, "Alert Body", got["body"])
+			assert.Equal(t, "/title/1", got["url"])
+
+			tagVal, ok := got["tag"]
+			assert.Equal(t, tt.hasTagKey, ok)
+			if tt.hasTagKey {
+				assert.Equal(t, tt.wantTag, tagVal)
+			}
+		})
+	}
+}
+
+func TestNotificationTagContextHelpers(t *testing.T) {
+	var nilCtx context.Context
+	assert.Equal(t, "", notifications.TagFromContext(nilCtx))
+	assert.Nil(t, notifications.WithTag(nilCtx, "ignored"))
+
+	base := context.Background()
+	assert.Equal(t, "", notifications.TagFromContext(base))
+	assert.Equal(t, "", notifications.TagFromContext(notifications.WithTag(base, "")))
+	assert.Equal(t, "series-9", notifications.TagFromContext(notifications.WithTag(base, "series-9")))
 }

@@ -17,6 +17,12 @@ func SetPushHTTPClientForTest(c *http.Client) func() {
 	return func() { pushHTTPClient = prev }
 }
 
+// BuildPushPayloadForTest exposes buildPushPayload to the external test package
+// so optional tag resolution and JSON serialization can be asserted directly.
+func BuildPushPayloadForTest(ctx context.Context, title, body, url string) ([]byte, error) {
+	return buildPushPayload(ctx, title, body, url)
+}
+
 // BuildEnrichmentUpdateForTest exposes buildEnrichmentUpdate to the external
 // test package so its ID-lock and PreserveMatch behavior can be asserted.
 func BuildEnrichmentUpdateForTest(result *matching.MatchResult, payload EnrichmentPayload) repository.TitleUpdate {

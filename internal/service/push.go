@@ -18,6 +18,7 @@ import (
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service/matching"
+	"github.com/Soviann/trackarr/internal/service/notifications"
 )
 
 // pushHTTPClient caps every outbound push request at 5 seconds. The default
@@ -202,11 +203,10 @@ func (s *PushService) SendNotification(ctx context.Context, title, body, url str
 		return fmt.Errorf("parse subscription: %w", err)
 	}
 
-	payload, _ := json.Marshal(map[string]string{
-		"title": title,
-		"body":  body,
-		"url":   url,
-	})
+	payload, err := buildPushPayload(ctx, title, body, url)
+	if err != nil {
+		return fmt.Errorf("marshal push payload: %w", err)
+	}
 
 	s.mu.RLock()
 	pubKey := s.publicKey
@@ -254,6 +254,24 @@ func (s *PushService) SendNotification(ctx context.Context, title, body, url str
 	}
 	log.Printf("push notification failed: status %d", resp.StatusCode)
 	return apiErr
+}
+
+func buildPushPayload(ctx context.Context, title, body, url string) ([]byte, error) {
+	data := map[string]string{
+		"title": title,
+		"body":  body,
+		"url":   url,
+	}
+	tag := notifications.TagFromContext(ctx)
+	if tag == "" {
+		if ev := notifications.EventFromContext(ctx); ev != "" && ev != notifications.EventNotification {
+			tag = ev
+		}
+	}
+	if tag != "" {
+		data["tag"] = tag
+	}
+	return json.Marshal(data)
 }
 
 // noopNotifier silently ignores all push operations.
