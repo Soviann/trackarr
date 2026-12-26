@@ -3,17 +3,32 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	arrActivityTimeout  = 4 * time.Second
-	arrActivityCacheTTL = 15 * time.Second
+	arrActivityTimeout    = 4 * time.Second
+	arrActivityCacheTTL   = 15 * time.Second
+	arrQueueDeleteTimeout = 10 * time.Second
+)
+
+var (
+	// ErrInvalidArrApp indicates the requested *arr app name is not supported.
+	ErrInvalidArrApp = errors.New("invalid arr app")
+	// ErrInvalidArrQueueID indicates the requested *arr queue item ID is invalid.
+	ErrInvalidArrQueueID = errors.New("invalid arr queue id")
+	// ErrArrQueueItemNotFound indicates the queue item was not found in *arr.
+	ErrArrQueueItemNotFound = errors.New("arr queue item not found")
+	// ErrArrNotConfigured indicates the requested *arr app URL or API key is missing.
+	ErrArrNotConfigured = errors.New("arr app not configured")
 )
 
 type ArrHealthIssue struct {
@@ -51,10 +66,20 @@ type ArrQueueItem struct {
 	ErrorMessage          string  `json:"error_message,omitempty"`
 }
 
+type ArrDiskSpace struct {
+	Path       string   `json:"path"`
+	Label      string   `json:"label,omitempty"`
+	FreeBytes  int64    `json:"free_bytes"`
+	TotalBytes int64    `json:"total_bytes"`
+	FreePct    float64  `json:"free_pct"`
+	Sources    []string `json:"sources"`
+}
+
 type ArrActivityResponse struct {
 	Radarr    ArrAppStatus   `json:"radarr"`
 	Sonarr    ArrAppStatus   `json:"sonarr"`
 	Queue     []ArrQueueItem `json:"queue"`
+	DiskSpace []ArrDiskSpace `json:"disk_space"`
 	FetchedAt time.Time      `json:"fetched_at"`
 }
 
@@ -101,7 +126,14 @@ type arrHealthRecord struct {
 	WikiURL string `json:"wikiUrl"`
 }
 
-// GetActiveQueue queries Radarr and Sonarr queues and health endpoints in parallel
+type arrDiskSpaceRecord struct {
+	Path       string `json:"path"`
+	Label      string `json:"label"`
+	FreeSpace  int64  `json:"freeSpace"`
+	TotalSpace int64  `json:"totalSpace"`
+}
+
+// GetActiveQueue queries Radarr and Sonarr queues, health, and diskspace endpoints in parallel
 // with a 4s per-request timeout and a 15s in-memory cache.
 func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, error) {
 	if s == nil {
@@ -109,6 +141,7 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 			Radarr:    ArrAppStatus{Health: []ArrHealthIssue{}},
 			Sonarr:    ArrAppStatus{Health: []ArrHealthIssue{}},
 			Queue:     []ArrQueueItem{},
+			DiskSpace: []ArrDiskSpace{},
 			FetchedAt: time.Now().UTC(),
 		}, nil
 	}
@@ -117,6 +150,7 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 	if s.activityCache != nil && time.Now().Before(s.activityCacheUntil) {
 		cached := *s.activityCache
 		cached.Queue = cloneSlice(s.activityCache.Queue)
+		cached.DiskSpace = cloneDiskSpace(s.activityCache.DiskSpace)
 		cached.Radarr.Health = cloneSlice(s.activityCache.Radarr.Health)
 		cached.Sonarr.Health = cloneSlice(s.activityCache.Sonarr.Health)
 		s.activityMu.Unlock()
@@ -131,27 +165,31 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 		Radarr:    ArrAppStatus{Configured: radarrURL != "" && radarrKey != "", Health: []ArrHealthIssue{}},
 		Sonarr:    ArrAppStatus{Configured: sonarrURL != "" && sonarrKey != "", Health: []ArrHealthIssue{}},
 		Queue:     []ArrQueueItem{},
+		DiskSpace: []ArrDiskSpace{},
 		FetchedAt: time.Now().UTC(),
 	}
 
 	var (
-		wg         sync.WaitGroup
-		mu         sync.Mutex
-		radarrRecs []arrQueueRecord
-		sonarrRecs []arrQueueRecord
+		wg          sync.WaitGroup
+		mu          sync.Mutex
+		radarrRecs  []arrQueueRecord
+		sonarrRecs  []arrQueueRecord
+		radarrDisks []arrDiskSpaceRecord
+		sonarrDisks []arrDiskSpaceRecord
 	)
 
-	fetchApp := func(app string, queuePath string, statusOut *ArrAppStatus, recsOut *[]arrQueueRecord) {
+	fetchApp := func(app string, queuePath string, statusOut *ArrAppStatus, recsOut *[]arrQueueRecord, disksOut *[]arrDiskSpaceRecord) {
 		defer wg.Done()
 		reqCtx, cancel := context.WithTimeout(ctx, arrActivityTimeout)
 		defer cancel()
 
 		var innerWG sync.WaitGroup
-		var qErr, hErr error
+		var qErr, hErr, dErr error
 		var recs []arrQueueRecord
 		var health []ArrHealthIssue
+		var disks []arrDiskSpaceRecord
 
-		innerWG.Add(2)
+		innerWG.Add(3)
 		go func() {
 			defer innerWG.Done()
 			resp, err := s.ProxyRequest(reqCtx, app, "GET", queuePath, nil)
@@ -200,10 +238,33 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 			}
 		}()
 
+		go func() {
+			defer innerWG.Done()
+			resp, err := s.ProxyRequest(reqCtx, app, "GET", "/api/v3/diskspace", nil)
+			if err != nil {
+				dErr = err
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				dErr = fmt.Errorf("diskspace status %d", resp.StatusCode)
+				return
+			}
+			var rawDisks []arrDiskSpaceRecord
+			if err := json.NewDecoder(resp.Body).Decode(&rawDisks); err != nil {
+				dErr = fmt.Errorf("decode diskspace: %w", err)
+				return
+			}
+			disks = rawDisks
+		}()
+
 		innerWG.Wait()
 
 		mu.Lock()
 		defer mu.Unlock()
+		if dErr == nil && disks != nil {
+			*disksOut = disks
+		}
 		if qErr != nil && hErr != nil {
 			statusOut.Reachable = false
 			statusOut.Error = qErr.Error()
@@ -223,13 +284,15 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 
 	if res.Radarr.Configured {
 		wg.Add(1)
-		go fetchApp("radarr", "/api/v3/queue?pageSize=50&includeUnknownMovieItems=false", &res.Radarr, &radarrRecs)
+		go fetchApp("radarr", "/api/v3/queue?pageSize=50&includeUnknownMovieItems=false", &res.Radarr, &radarrRecs, &radarrDisks)
 	}
 	if res.Sonarr.Configured {
 		wg.Add(1)
-		go fetchApp("sonarr", "/api/v3/queue?pageSize=50&includeUnknownSeriesItems=false", &res.Sonarr, &sonarrRecs)
+		go fetchApp("sonarr", "/api/v3/queue?pageSize=50&includeUnknownSeriesItems=false", &res.Sonarr, &sonarrRecs, &sonarrDisks)
 	}
 	wg.Wait()
+
+	res.DiskSpace = deduplicateDiskSpace(radarrDisks, sonarrDisks)
 
 	if len(radarrRecs) > 0 || len(sonarrRecs) > 0 {
 		byRadarr, bySonarr, byTMDB, byTVDB := s.buildTitleLookupMaps()
@@ -268,6 +331,7 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 		Radarr:    res.Radarr,
 		Sonarr:    res.Sonarr,
 		Queue:     cloneSlice(res.Queue),
+		DiskSpace: cloneDiskSpace(res.DiskSpace),
 		FetchedAt: res.FetchedAt,
 	}
 	s.activityCache.Radarr.Health = cloneSlice(res.Radarr.Health)
@@ -276,6 +340,135 @@ func (s *ArrService) GetActiveQueue(ctx context.Context) (*ArrActivityResponse, 
 	s.activityMu.Unlock()
 
 	return res, nil
+}
+
+// InvalidateActivityCache clears the cached Radarr/Sonarr activity snapshot.
+func (s *ArrService) InvalidateActivityCache() {
+	if s == nil {
+		return
+	}
+	s.activityMu.Lock()
+	s.activityCache = nil
+	s.activityCacheUntil = time.Time{}
+	s.activityMu.Unlock()
+}
+
+// RemoveQueueItem deletes a queue item from Radarr or Sonarr and invalidates the activity cache on success.
+func (s *ArrService) RemoveQueueItem(ctx context.Context, app string, queueID int64, removeFromClient, blocklist bool) error {
+	if s == nil {
+		return ErrArrNotConfigured
+	}
+	app = strings.ToLower(strings.TrimSpace(app))
+	if app != "radarr" && app != "sonarr" {
+		return ErrInvalidArrApp
+	}
+	if queueID <= 0 {
+		return ErrInvalidArrQueueID
+	}
+	baseURL, apiKey := s.getAppConfig(app)
+	if baseURL == "" || apiKey == "" {
+		return ErrArrNotConfigured
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, arrQueueDeleteTimeout)
+	defer cancel()
+
+	path := fmt.Sprintf("/api/v3/queue/%d?removeFromClient=%t&blocklist=%t", queueID, removeFromClient, blocklist)
+	resp, err := s.ProxyRequest(reqCtx, app, http.MethodDelete, path, nil)
+	if err != nil {
+		return fmt.Errorf("%s queue delete request failed", app)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent:
+		s.InvalidateActivityCache()
+		return nil
+	case http.StatusNotFound:
+		return ErrArrQueueItemNotFound
+	default:
+		return fmt.Errorf("%s queue delete returned %d", app, resp.StatusCode)
+	}
+}
+
+func normalizeDiskPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	stripped := strings.TrimRight(trimmed, "/")
+	if stripped == "" {
+		return "/"
+	}
+	return stripped
+}
+
+func deduplicateDiskSpace(radarrDisks, sonarrDisks []arrDiskSpaceRecord) []ArrDiskSpace {
+	merged := make(map[string]*ArrDiskSpace, len(radarrDisks)+len(sonarrDisks))
+	mergeApp := func(source string, recs []arrDiskSpaceRecord) {
+		for _, rec := range recs {
+			path := normalizeDiskPath(rec.Path)
+			if path == "" {
+				continue
+			}
+			label := strings.TrimSpace(rec.Label)
+			cur, exists := merged[path]
+			if !exists {
+				merged[path] = &ArrDiskSpace{
+					Path:       path,
+					Label:      label,
+					FreeBytes:  rec.FreeSpace,
+					TotalBytes: rec.TotalSpace,
+					Sources:    []string{source},
+				}
+				continue
+			}
+			if !slices.Contains(cur.Sources, source) {
+				cur.Sources = append(cur.Sources, source)
+			}
+			if cur.TotalBytes <= 0 && rec.TotalSpace > 0 {
+				cur.FreeBytes = rec.FreeSpace
+				cur.TotalBytes = rec.TotalSpace
+			}
+			if cur.Label == "" && label != "" {
+				cur.Label = label
+			}
+		}
+	}
+
+	mergeApp("radarr", radarrDisks)
+	mergeApp("sonarr", sonarrDisks)
+
+	out := make([]ArrDiskSpace, 0, len(merged))
+	for _, item := range merged {
+		slices.Sort(item.Sources)
+		if item.TotalBytes > 0 {
+			pct := math.Round((float64(item.FreeBytes)/float64(item.TotalBytes))*1000) / 10
+			if pct <= 0 {
+				pct = 0
+			} else if pct > 100 {
+				pct = 100
+			}
+			item.FreePct = pct
+		} else {
+			item.FreePct = 0
+		}
+		out = append(out, *item)
+	}
+	slices.SortFunc(out, func(a, b ArrDiskSpace) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return out
+}
+
+func cloneDiskSpace(src []ArrDiskSpace) []ArrDiskSpace {
+	out := make([]ArrDiskSpace, len(src))
+	for i, item := range src {
+		item.Sources = cloneSlice(item.Sources)
+		out[i] = item
+	}
+	return out
 }
 
 // cloneSlice returns a non-nil shallow copy of src so JSON serialization always emits [] rather than null.
