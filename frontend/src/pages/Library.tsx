@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'preact/hooks'
 import { route } from 'preact-router'
 import { apiFetch } from '../api'
 import { useApi } from '../hooks/useApi'
+import type { TrackarrSSEDetail } from '../hooks/useEventStream'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
 import { haptic, HAPTIC_SHORT } from '../utils/haptic'
 import { formatWatchtimeShort, getCoverUrl } from '../utils'
@@ -170,6 +171,12 @@ export function Library({ path: _path, filterOpen = false }: { path?: string; fi
   // Strips state
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingTitle[] | null>(null)
   const [upcoming, setUpcoming] = useState<UpcomingTitle[] | null>(null)
+  const continueWatchingRef = useRef<ContinueWatchingTitle[] | null>(null)
+  continueWatchingRef.current = continueWatching
+  const upcomingRef = useRef<UpcomingTitle[] | null>(null)
+  upcomingRef.current = upcoming
+  const invalidateRef = useRef(invalidate)
+  invalidateRef.current = invalidate
   const cwAbortRef = useRef<AbortController | null>(null)
   const upAbortRef = useRef<AbortController | null>(null)
 
@@ -178,8 +185,8 @@ export function Library({ path: _path, filterOpen = false }: { path?: string; fi
     upAbortRef.current?.abort()
   }, [])
 
-  const loadContinueWatching = useCallback(async () => {
-    if (continueWatching !== null) return
+  const loadContinueWatching = useCallback(async (force = false) => {
+    if (!force && continueWatchingRef.current !== null) return
     cwAbortRef.current?.abort()
     const ctrl = new AbortController()
     cwAbortRef.current = ctrl
@@ -190,10 +197,10 @@ export function Library({ path: _path, filterOpen = false }: { path?: string; fi
       if (ctrl.signal.aborted) return
       throw err
     }
-  }, [continueWatching])
+  }, [])
 
-  const loadUpcoming = useCallback(async () => {
-    if (upcoming !== null) return
+  const loadUpcoming = useCallback(async (force = false) => {
+    if (!force && upcomingRef.current !== null) return
     upAbortRef.current?.abort()
     const ctrl = new AbortController()
     upAbortRef.current = ctrl
@@ -204,7 +211,31 @@ export function Library({ path: _path, filterOpen = false }: { path?: string; fi
       if (ctrl.signal.aborted) return
       throw err
     }
-  }, [upcoming])
+  }, [])
+
+  useEffect(() => {
+    let timer: number | null = null
+    const onSSE = (ev: Event) => {
+      const detail = (ev as CustomEvent<TrackarrSSEDetail>).detail
+      if (!detail || detail.type !== 'title.mutated') return
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        invalidateRef.current()
+        if (continueWatchingRef.current !== null) {
+          void loadContinueWatching(true).catch(() => {})
+        }
+        if (upcomingRef.current !== null) {
+          void loadUpcoming(true).catch(() => {})
+        }
+      }, 500)
+    }
+    window.addEventListener('trackarr:sse', onSSE)
+    return () => {
+      window.removeEventListener('trackarr:sse', onSSE)
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [loadContinueWatching, loadUpcoming])
 
   // Bulk selection state
   const [selecting, setSelecting] = useState(false)

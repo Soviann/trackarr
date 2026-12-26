@@ -39,6 +39,7 @@ type BackgroundService struct {
 	covers          *CoverService
 	push            PushNotifier
 	limiter         *APILimiter
+	eventBroker     *EventBroker
 	shutdownWG      *sync.WaitGroup // optional — joined on shutdown so the ticker goroutine can finish its iteration
 	refreshMu       sync.Mutex
 	refreshCancel   context.CancelFunc
@@ -126,6 +127,38 @@ func (s *BackgroundService) SetPushNotifier(push PushNotifier) {
 	}
 }
 
+// SetEventBroker attaches an optional SSE broker to broadcast post-commit
+// refresh progress and title mutation events.
+func (s *BackgroundService) SetEventBroker(b *EventBroker) {
+	if s == nil {
+		return
+	}
+	s.refreshMu.Lock()
+	s.eventBroker = b
+	s.refreshMu.Unlock()
+}
+
+func (s *BackgroundService) getEventBroker() *EventBroker {
+	if s == nil {
+		return nil
+	}
+	s.refreshMu.Lock()
+	b := s.eventBroker
+	s.refreshMu.Unlock()
+	return b
+}
+
+func (s *BackgroundService) publishBulkTitleMutated(count int) {
+	if count <= 0 {
+		return
+	}
+	s.getEventBroker().Publish("title.mutated", map[string]any{
+		"bulk":   true,
+		"count":  count,
+		"source": "background",
+	})
+}
+
 // SetAniList injects the AniList client used by the daily refresh to fetch
 // per-season community scores. Optional — when nil the per-season AniList
 // score refresh step is skipped.
@@ -169,7 +202,13 @@ func (s *BackgroundService) RefreshByID(ctx context.Context, titleID int64) erro
 	if err != nil {
 		return fmt.Errorf("background: get title %d: %w", titleID, err)
 	}
-	s.refreshTitle(ctx, title)
+	res := s.refreshTitle(ctx, title)
+	if res.Refreshed || res.AutoCompleted || res.StatusChanged {
+		s.getEventBroker().Publish("title.mutated", map[string]any{
+			"title_id": titleID,
+			"source":   "background",
+		})
+	}
 	return nil
 }
 
@@ -185,6 +224,12 @@ func (s *BackgroundService) refreshTitles(ctx context.Context, includeAll bool) 
 	}
 
 	results := make([]RefreshResult, 0, len(titles))
+	mutated := 0
+	defer func() {
+		if mutated > 0 {
+			s.publishBulkTitleMutated(mutated)
+		}
+	}()
 
 	for i := range titles {
 		if err := ctx.Err(); err != nil {
@@ -198,6 +243,9 @@ func (s *BackgroundService) refreshTitles(ctx context.Context, includeAll bool) 
 		}
 
 		result := s.refreshTitle(ctx, title)
+		if result.Refreshed || result.AutoCompleted || result.StatusChanged {
+			mutated++
+		}
 		results = append(results, result)
 
 		_ = s.limiter.Wait(ctx)
@@ -592,6 +640,11 @@ func (s *BackgroundService) catchUpExtendedCreditsBatch(ctx context.Context, bat
 	}
 
 	updated := 0
+	defer func() {
+		if updated > 0 {
+			s.publishBulkTitleMutated(updated)
+		}
+	}()
 	for i := range titles {
 		if ctx.Err() != nil {
 			log.Printf("background: credits catch-up cancelled: %v", ctx.Err())

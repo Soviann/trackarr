@@ -20,6 +20,12 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ### Modifié
 - **Filtre de recherche sur `trackarr_list_releases` et prompt `weekly_briefing` (`cmd/trackarr-mcp`)** : ajout du paramètre optionnel `query` (transmis encodé en `?q=` lorsqu'il n'est pas vide) sur `trackarr_list_releases` et prise en charge de `trackarr_get_calendar` dans le prompt `weekly_briefing` en complément de `trackarr_get_upcoming`.
+- **Événements SSE temps réel et arrêt du polling admin (`EventBroker`, `Library`, `ContinueWatching`, `TitleDetail`, `Admin`)** : partage d’un `EventBroker` unique entre le routeur HTTP, `LibraryService`, `ArrWebhookService`, `BackgroundService` et `TaskQueueWorker`. Les événements `title.mutated`, `refresh.progress` et `counts.changed` partent uniquement après commit SQLite (et hors verrou), regroupés par lot pour limiter le trafic. Côté client, `Library`, `ContinueWatching` et `TitleDetail` temporisent les rafraîchissements `title.mutated` de 500 ms (filtrés par identifiant sur la fiche titre), et `Admin` suspend son polling toutes les 2 secondes tant que le flux SSE est connecté tout en appliquant `refresh.progress` et `counts.changed` en direct.
+- **Tags de regroupement Web Push (`PushService`, `sw.js`)** : prise en charge d’un champ `tag` optionnel dans les payloads Web Push via `notifications.WithTag` / `TagFromContext` (repli sur le nom d’événement sémantique si différent de `notification`, omis sinon). Le service worker lit désormais `data.tag || 'trackarr'`.
+- **Cache LRU borné pour Prowlarr (`ProwlarrService`)** : remplacement de la map mémoire non bornée par un cache `golang-lru/v2` limité à 64 entrées, tout en conservant les TTL de 10 minutes (liste par défaut) et 2 minutes (recherches) et en supprimant les entrées expirées à la lecture.
+
+### Corrigé
+- **Contrats API de la palette de commandes (`CommandPalette.tsx`)** : correction du marquage rapide d’épisode et de son annulation (`PATCH /titles/:id/episodes/:epId` sans corps), de la résolution d’URL (`GET /titles/resolve?q=...` typé `MatchResult`, avec garde sur `names` et lecture de l’année sur 4 chiffres) et de l’ajout rapide (`POST /titles` avec `names: TitleName[]`, sans champ `title` ni identifiants externes vides ou nuls).
 
 ## [v1.45.0] — 2026-12-25
 

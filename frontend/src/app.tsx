@@ -476,7 +476,7 @@ export function App() {
                 <Setup path={ROUTE_PATHS.setup} />
                 <TitleDetail path={ROUTE_PATHS.title} />
                 <PersonTitles path={ROUTE_PATHS.person} />
-                <Admin path={ROUTE_PATHS.admin} />
+                <Admin path={ROUTE_PATHS.admin} sseConnected={sse.connected} />
                 <AdminSettings path={ROUTE_PATHS.adminSettings} />
                 <AdminAuth path={ROUTE_PATHS.adminAuth} />
                 <Validate path={ROUTE_PATHS.adminValidate} />

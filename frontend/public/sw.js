@@ -10,7 +10,7 @@ self.addEventListener('push', (event) => {
     body: data.body || '',
     icon: '/icon-192.png',
     badge: '/favicon-32.png',
-    tag: 'trackarr',
+    tag: data.tag || 'trackarr',
     data: { url: data.url || '/' },
   }
   event.waitUntil(

@@ -20,6 +20,9 @@ func (w *TaskQueueWorker) handleArrPush(ctx context.Context, task model.Task, lo
 	}
 
 	_, err := w.arrSvc.PushTitle(ctx, payload.TitleID, payload)
+	if err == nil {
+		recordTaskTitleMutated(ctx, payload.TitleID)
+	}
 	return err
 }
 
@@ -34,7 +37,11 @@ func (w *TaskQueueWorker) handleSonarrDelete(ctx context.Context, task model.Tas
 	}
 
 	logger.Info("processing sonarr delete task", "titleID", payload.TitleID, "deleteFiles", payload.DeleteFiles, "addExclusion", payload.AddImportListExclusion)
-	return w.arrSvc.DeleteSeriesFromSonarr(ctx, payload)
+	err := w.arrSvc.DeleteSeriesFromSonarr(ctx, payload)
+	if err == nil {
+		recordTaskTitleMutated(ctx, payload.TitleID)
+	}
+	return err
 }
 
 func (w *TaskQueueWorker) handleArrReconcile(ctx context.Context, _ model.Task, logger *slog.Logger) error {
@@ -44,6 +51,12 @@ func (w *TaskQueueWorker) handleArrReconcile(ctx context.Context, _ model.Task, 
 	summary, err := w.arrSvc.ReconcileLibrary(ctx)
 	if err != nil {
 		return err
+	}
+	if summary != nil {
+		changed := summary.MoviesLinked + summary.MoviesCleared + summary.SeriesLinked + summary.SeriesCleared + summary.EpisodesUpdated
+		if changed > 0 {
+			recordTaskBulkTitleMutated(ctx, changed)
+		}
 	}
 	logger.Info("completed arr reconciliation",
 		"moviesLinked", summary.MoviesLinked,

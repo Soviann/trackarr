@@ -1,4 +1,4 @@
-import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/preact'
+import { render, screen, waitFor, cleanup, fireEvent, act } from '@testing-library/preact'
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { route } from 'preact-router'
 import { Admin } from './Admin'
@@ -188,5 +188,157 @@ describe('Admin Dashboard Page', () => {
     const anilistCard = badge.closest('button') as HTMLButtonElement
     expect(anilistCard.style.getPropertyValue('--card-color')).toBe('var(--brand-anilist)')
     expect(screen.queryByText('Token expired')).toBeNull()
+  })
+
+  describe('SSE refresh polling fallback and live updates', () => {
+    const dispatchSSE = (type: string, data: unknown = null) => {
+      window.dispatchEvent(new CustomEvent('trackarr:sse', { detail: { type, data } }))
+    }
+
+    const flush = async () => {
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('polls /admin/refresh-all/status every 2000 ms when sseConnected is false and pauses when true', async () => {
+      let statusCalls = 0
+      vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+        if (path === '/admin/refresh-all/status') {
+          statusCalls += 1
+          return {
+            status: 'running',
+            total_titles: 10,
+            processed_titles: 3,
+            current_title: 'Dune',
+          }
+        }
+        return {}
+      })
+
+      const { rerender } = render(<Admin sseConnected={false} />)
+      await flush()
+      expect(statusCalls).toBe(1)
+
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+        await Promise.resolve()
+      })
+      expect(statusCalls).toBe(2)
+
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+        await Promise.resolve()
+      })
+      expect(statusCalls).toBe(3)
+
+      // Connecting SSE stops polling immediately
+      rerender(<Admin sseConnected={true} />)
+      await act(async () => {
+        vi.advanceTimersByTime(6000)
+        await Promise.resolve()
+      })
+      expect(statusCalls).toBe(3)
+
+      // Losing SSE while still running re-engages the 2000 ms fallback
+      rerender(<Admin sseConnected={false} />)
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+        await Promise.resolve()
+      })
+      expect(statusCalls).toBe(4)
+    })
+
+    it('does not poll when sseConnected is true and applies valid refresh.progress directly', async () => {
+      let statusCalls = 0
+      vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+        if (path === '/admin/refresh-all/status') {
+          statusCalls += 1
+          return {
+            status: 'idle',
+            total_titles: 0,
+            processed_titles: 0,
+          }
+        }
+        return {}
+      })
+
+      render(<Admin sseConnected={true} />)
+      await flush()
+      expect(statusCalls).toBe(1)
+
+      act(() => {
+        dispatchSSE('refresh.progress', {
+          status: 'running',
+          total_titles: 20,
+          processed_titles: 10,
+          current_title: 'Arrival',
+        })
+      })
+
+      expect(screen.getByText(/Arrival/)).not.toBeNull()
+      expect(screen.getByText(/10.*20/)).not.toBeNull()
+      expect(statusCalls).toBe(1)
+
+      // Still does not poll while SSE is connected
+      await act(async () => {
+        vi.advanceTimersByTime(6000)
+        await Promise.resolve()
+      })
+      expect(statusCalls).toBe(1)
+    })
+
+    it('falls back to refetching status on malformed refresh.progress and refreshes counts on counts.changed', async () => {
+      let statusCalls = 0
+      let countCalls = 0
+      vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+        if (path === '/admin/refresh-all/status') {
+          statusCalls += 1
+          return { status: 'idle', total_titles: 0, processed_titles: 0 }
+        }
+        if (path === '/admin/counts') {
+          countCalls += 1
+          return { pending_validations: countCalls === 1 ? 1 : 5, dead_tasks: 0 }
+        }
+        return {}
+      })
+
+      const { unmount } = render(<Admin sseConnected={true} />)
+      await flush()
+      expect(statusCalls).toBe(1)
+      expect(countCalls).toBe(1)
+      expect(screen.getByText('1')).not.toBeNull()
+
+      await act(async () => {
+        dispatchSSE('refresh.progress', null)
+        dispatchSSE('counts.changed', { source: 'taskqueue' })
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(statusCalls).toBe(2)
+      expect(countCalls).toBe(2)
+      expect(screen.getByText('5')).not.toBeNull()
+
+      act(() => {
+        unmount()
+      })
+      await act(async () => {
+        dispatchSSE('refresh.progress', { status: 'idle' })
+        dispatchSSE('counts.changed', {})
+        await Promise.resolve()
+      })
+      expect(statusCalls).toBe(2)
+      expect(countCalls).toBe(2)
+    })
   })
 })

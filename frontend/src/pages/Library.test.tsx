@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, fireEvent, cleanup } from '@testing-library/preact'
+import { render, fireEvent, cleanup, act } from '@testing-library/preact'
 import { Library } from './Library'
+import { apiFetch } from '../api'
 import { browserNav, setProxyAuthConfig } from '../utils/proxyAuth'
 import type { Title } from '../types'
 
@@ -136,5 +137,123 @@ describe('Library desktop features', () => {
     fireEvent.click(logoutBtn!)
     expect(assignSpy).toHaveBeenCalledWith('https://auth.example.com/oauth2/sign_out')
     assignSpy.mockRestore()
+  })
+
+  describe('SSE title.mutated debounce', () => {
+    const dispatchSSE = (type: string, data: unknown = null) => {
+      window.dispatchEvent(new CustomEvent('trackarr:sse', { detail: { type, data } }))
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      mockStoreState.invalidate.mockClear()
+      vi.mocked(apiFetch).mockClear()
+      vi.mocked(apiFetch).mockResolvedValue([])
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('debounces a burst of title.mutated events to one invalidate and refreshes loaded strips after 500 ms', async () => {
+      render(<Library />)
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/titles/continue-watching', expect.any(Object))
+      expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/titles/upcoming', expect.any(Object))
+      mockStoreState.invalidate.mockClear()
+      vi.mocked(apiFetch).mockClear()
+
+      act(() => {
+        dispatchSSE('title.mutated', { title_id: 1 })
+        vi.advanceTimersByTime(300)
+        dispatchSSE('title.mutated', { title_id: 2 })
+        vi.advanceTimersByTime(300)
+        dispatchSSE('title.mutated', { bulk: true, count: 2 })
+      })
+
+      expect(mockStoreState.invalidate).not.toHaveBeenCalled()
+      expect(apiFetch).not.toHaveBeenCalled()
+
+      await act(async () => {
+        vi.advanceTimersByTime(499)
+      })
+      expect(mockStoreState.invalidate).not.toHaveBeenCalled()
+
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+        await Promise.resolve()
+      })
+
+      expect(mockStoreState.invalidate).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/titles/continue-watching', expect.any(Object))
+      expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/titles/upcoming', expect.any(Object))
+    })
+
+    it('ignores unrelated SSE events and does not force-fetch unloaded strips', async () => {
+      let resolveCW!: (v: unknown[]) => void
+      let resolveUp!: (v: unknown[]) => void
+      vi.mocked(apiFetch).mockImplementation((path: string) => {
+        if (path === '/titles/continue-watching') return new Promise(res => { resolveCW = res })
+        if (path === '/titles/upcoming') return new Promise(res => { resolveUp = res })
+        return Promise.resolve([])
+      })
+
+      render(<Library />)
+      expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(2)
+      mockStoreState.invalidate.mockClear()
+      vi.mocked(apiFetch).mockClear()
+
+      await act(async () => {
+        dispatchSSE('counts.changed', { source: 'taskqueue' })
+        vi.advanceTimersByTime(600)
+      })
+      expect(mockStoreState.invalidate).not.toHaveBeenCalled()
+      expect(apiFetch).not.toHaveBeenCalled()
+
+      await act(async () => {
+        dispatchSSE('title.mutated', { title_id: 1 })
+        vi.advanceTimersByTime(500)
+      })
+      expect(mockStoreState.invalidate).toHaveBeenCalledTimes(1)
+      expect(apiFetch).not.toHaveBeenCalled()
+
+      // Resolve initial promises cleanly so no dangling mocks linger
+      await act(async () => {
+        resolveCW([])
+        resolveUp([])
+        await Promise.resolve()
+      })
+    })
+
+    it('clears pending debounce timer and listener on unmount', async () => {
+      const { unmount } = render(<Library />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      mockStoreState.invalidate.mockClear()
+      vi.mocked(apiFetch).mockClear()
+
+      act(() => {
+        dispatchSSE('title.mutated', { title_id: 1 })
+        vi.advanceTimersByTime(250)
+      })
+      act(() => {
+        unmount()
+      })
+
+      await act(async () => {
+        vi.advanceTimersByTime(1000)
+        dispatchSSE('title.mutated', { title_id: 2 })
+        vi.advanceTimersByTime(1000)
+      })
+
+      expect(mockStoreState.invalidate).not.toHaveBeenCalled()
+      expect(apiFetch).not.toHaveBeenCalled()
+    })
   })
 })

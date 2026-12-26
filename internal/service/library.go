@@ -50,15 +50,31 @@ type RestoreWatchEventRequest struct {
 }
 
 type LibraryService struct {
-	db       *sql.DB
-	titles   *repository.TitleRepository
-	seasons  *repository.SeasonRepository
-	episodes *repository.EpisodeRepository
-	events   *repository.WatchEventRepository
-	settings *repository.SettingRepository
-	push     PushNotifier
-	backfill *BackfillService
-	pipeline *matching.Pipeline // For TMDB access during auto-complete
+	db          *sql.DB
+	titles      *repository.TitleRepository
+	seasons     *repository.SeasonRepository
+	episodes    *repository.EpisodeRepository
+	events      *repository.WatchEventRepository
+	settings    *repository.SettingRepository
+	push        PushNotifier
+	backfill    *BackfillService
+	pipeline    *matching.Pipeline // For TMDB access during auto-complete
+	eventBroker *EventBroker
+}
+
+// SetEventBroker attaches an optional SSE broker to broadcast post-commit library mutations.
+func (s *LibraryService) SetEventBroker(b *EventBroker) {
+	if s == nil {
+		return
+	}
+	s.eventBroker = b
+}
+
+func (s *LibraryService) publishTitleMutated(titleID int64) {
+	s.eventBroker.Publish("title.mutated", map[string]any{
+		"title_id": titleID,
+		"source":   "library",
+	})
 }
 
 func NewLibraryService(
@@ -194,6 +210,9 @@ func (s *LibraryService) ToggleEpisodeWatchedTx(ctx context.Context, titleID, ep
 		title, ep, prompt, err = s.ToggleEpisodeWatched(ctx, tx, titleID, episodeID)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return title, ep, prompt, err
 }
 
@@ -305,6 +324,9 @@ func (s *LibraryService) MarkEpisodesWatchedTx(ctx context.Context, titleID int6
 		title, prompt, err = s.MarkEpisodesWatched(ctx, tx, titleID, episodeIDs, seasonIDs, source, rawPayload)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return title, prompt, err
 }
 
@@ -361,6 +383,9 @@ func (s *LibraryService) MarkEpisodesUnwatchedTx(ctx context.Context, titleID in
 		title, err = s.MarkEpisodesUnwatched(ctx, tx, titleID, episodeIDs, seasonIDs)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return title, err
 }
 
@@ -538,9 +563,13 @@ func (s *LibraryService) CheckAutoComplete(ctx context.Context, db *sql.DB, titl
 		if seriesStatus != nil {
 			update.SeriesStatus = seriesStatus
 		}
-		return database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		err := database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
 			return repository.NewTitleWriter(tx).Update(ctx, titleID, update)
 		})
+		if err == nil {
+			s.publishTitleMutated(titleID)
+		}
+		return err
 	}
 
 	return nil
@@ -775,6 +804,9 @@ func (s *LibraryService) RecordRewatchTx(ctx context.Context, titleID int64, req
 		title, err = s.RecordRewatch(ctx, tx, titleID, req)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return title, err
 }
 
@@ -828,6 +860,9 @@ func (s *LibraryService) UpdateWatchEventDateTx(ctx context.Context, titleID, ev
 		title, err = s.UpdateWatchEventDate(ctx, tx, titleID, eventID, rawCreatedAt)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return title, err
 }
 
@@ -917,6 +952,9 @@ func (s *LibraryService) DeleteWatchEventTx(ctx context.Context, titleID, eventI
 		res, err = s.DeleteWatchEvent(ctx, tx, titleID, eventID)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return res, err
 }
 
@@ -1015,5 +1053,8 @@ func (s *LibraryService) RestoreWatchEventTx(ctx context.Context, titleID int64,
 		title, err = s.RestoreWatchEvent(ctx, tx, titleID, req)
 		return err
 	})
+	if err == nil {
+		s.publishTitleMutated(titleID)
+	}
 	return title, err
 }

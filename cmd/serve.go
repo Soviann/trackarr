@@ -133,11 +133,15 @@ func Serve(distFS embed.FS) error {
 		pipeline.SetRateLimiter(externalAPILimiter)
 	}
 
+	eventBroker := service.NewEventBroker()
+	defer eventBroker.Close()
+
 	coverSvc := service.NewCoverService(writeDB, titleRepo, tmdbClient, anilistClient, cfg.DataDir)
 	coverSvc.SetAPILimiter(externalAPILimiter)
 	bgSvc := service.NewMetadataSyncService(writeDB, titleRepo, settingRepo, tmdbClient, coverSvc, pushSvc)
 	bgSvc.SetShutdownWG(&shutdownWG)
 	bgSvc.SetAPILimiter(externalAPILimiter)
+	bgSvc.SetEventBroker(eventBroker)
 	if tvdbClient != nil {
 		bgSvc.SetTVDB(tvdbClient)
 	}
@@ -163,13 +167,14 @@ func Serve(distFS embed.FS) error {
 		scheduler.Start(ctx, 24*time.Hour)
 	}
 
-	r := router.NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher, scheduler, externalAPILimiter)
+	r := router.NewWithDeps(ctx, cfg, writeDB, readDB, distFS, bgSvc, pipeline, &shutdownWG, realPushSvc, notifDispatcher, scheduler, eventBroker, externalAPILimiter)
 
 	// Task queue worker
 	worker := service.NewTaskQueueWorker(taskRepo, titleRepo, pipeline, tmdbClient, anilistClient, pushSvc, settingRepo, cfg.DataDir, titleSvc, writeDB)
 	worker.SetShutdownWG(&shutdownWG)
 	worker.SetAPILimiter(externalAPILimiter)
 	worker.SetCovers(coverSvc)
+	worker.SetEventBroker(eventBroker)
 	// AniList push service: drives anilist_push_season / anilist_push_movie tasks.
 	// The same matching.AniListClient used for enrichment satisfies the narrow
 	// aniListPushClient interface — no adapter needed.

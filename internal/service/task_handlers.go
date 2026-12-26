@@ -40,9 +40,11 @@ func (w *TaskQueueWorker) handleRefresh(ctx context.Context, task model.Task, lo
 			if details.PosterPath != nil {
 				coverPath, err := w.tmdb.DownloadCover(ctx, *details.PosterPath, fmt.Sprintf("%s/covers", w.dataDir))
 				if err == nil {
-					_ = database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
+					if txErr := database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
 						return repository.NewTitleWriter(tx).Update(ctx, title.ID, repository.TitleUpdate{CoverURL: &coverPath})
-					})
+					}); txErr == nil {
+						recordTaskTitleMutated(ctx, title.ID)
+					}
 					if w.covers != nil {
 						w.covers.ExtractAndStoreAccent(ctx, title.ID, coverPath)
 					}
@@ -57,9 +59,11 @@ func (w *TaskQueueWorker) handleRefresh(ctx context.Context, task model.Task, lo
 			if details.PosterPath != nil {
 				coverPath, err := w.tmdb.DownloadCover(ctx, *details.PosterPath, fmt.Sprintf("%s/covers", w.dataDir))
 				if err == nil {
-					_ = database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
+					if txErr := database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
 						return repository.NewTitleWriter(tx).Update(ctx, title.ID, repository.TitleUpdate{CoverURL: &coverPath})
-					})
+					}); txErr == nil {
+						recordTaskTitleMutated(ctx, title.ID)
+					}
 					if w.covers != nil {
 						w.covers.ExtractAndStoreAccent(ctx, title.ID, coverPath)
 					}
@@ -107,9 +111,11 @@ func (w *TaskQueueWorker) handleCoverFetch(ctx context.Context, task model.Task,
 			if err != nil {
 				return err
 			}
-			_ = database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
+			if txErr := database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
 				return repository.NewTitleWriter(tx).Update(ctx, payload.TitleID, repository.TitleUpdate{CoverURL: &coverPath})
-			})
+			}); txErr == nil {
+				recordTaskTitleMutated(ctx, payload.TitleID)
+			}
 			if w.covers != nil {
 				w.covers.ExtractAndStoreAccent(ctx, payload.TitleID, coverPath)
 			}
@@ -127,9 +133,11 @@ func (w *TaskQueueWorker) handleCoverFetch(ctx context.Context, task model.Task,
 			if err != nil {
 				return fmt.Errorf("download anilist cover: %w", err)
 			}
-			_ = database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
+			if txErr := database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
 				return repository.NewTitleWriter(tx).Update(ctx, payload.TitleID, repository.TitleUpdate{CoverURL: &coverPath})
-			})
+			}); txErr == nil {
+				recordTaskTitleMutated(ctx, payload.TitleID)
+			}
 			if w.covers != nil {
 				w.covers.ExtractAndStoreAccent(ctx, payload.TitleID, coverPath)
 			}
@@ -154,9 +162,11 @@ func (w *TaskQueueWorker) downloadAniListCover(ctx context.Context, title *model
 		return
 	}
 
-	_ = database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
+	if txErr := database.WithTxContext(ctx, w.writeDB, func(tx *sql.Tx) error {
 		return repository.NewTitleWriter(tx).Update(ctx, title.ID, repository.TitleUpdate{CoverURL: &coverPath})
-	})
+	}); txErr == nil {
+		recordTaskTitleMutated(ctx, title.ID)
+	}
 	if w.covers != nil {
 		w.covers.ExtractAndStoreAccent(ctx, title.ID, coverPath)
 	}

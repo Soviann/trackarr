@@ -330,3 +330,122 @@ func TestArrWebhookService_DeleteEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, eps[1].DownloadedAt)
 }
+
+func TestArrWebhookService_SSEEvents(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	titleRepo := repository.NewTitleRepository(db)
+	settingRepo := repository.NewSettingRepository(db)
+	broker := service.NewEventBroker()
+	defer broker.Close()
+	ch, unsub := broker.Subscribe()
+	defer unsub()
+
+	var nilSvc *service.ArrWebhookService
+	nilSvc.SetEventBroker(broker)
+
+	svc := service.NewArrWebhookService(db, titleRepo, settingRepo, nil)
+	svc.SetEventBroker(nil)
+	svc.SetEventBroker(broker)
+	ctx := context.Background()
+
+	assertWebhookEvent := func(wantTitleID int64) {
+		t.Helper()
+		evts := drainBrokerEvents(ch)
+		require.Len(t, evts, 1)
+		assert.Equal(t, "title.mutated", evts[0].Type)
+		data := parseEventPayload(t, evts[0])
+		assert.Equal(t, float64(wantTitleID), data["title_id"])
+		assert.Equal(t, "arr_webhook", data["source"])
+	}
+
+	// No-op events emit nothing.
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{EventType: "Test"}))
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{EventType: "Grab"}))
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Movie:     &model.ArrMoviePayload{ID: 999, TMDBID: 999999},
+	}))
+	assert.Empty(t, drainBrokerEvents(ch))
+
+	// Movie Download, MovieFileDelete, MovieDelete
+	tmdbID := int64(801)
+	radarrID := int64(41)
+	movieID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeMovie,
+		Year:        2024,
+		TMDBID:      &tmdbID,
+		RadarrID:    &radarrID,
+		Status:      model.TitleStatusPlanToWatch,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "SSE Movie", Language: "en", IsPrimary: true}})
+
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Movie:     &model.ArrMoviePayload{ID: radarrID, TMDBID: tmdbID},
+	}))
+	assertWebhookEvent(movieID)
+
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "MovieFileDelete",
+		Movie:     &model.ArrMoviePayload{ID: radarrID, TMDBID: tmdbID},
+	}))
+	assertWebhookEvent(movieID)
+
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "MovieDelete",
+		Movie:     &model.ArrMoviePayload{ID: radarrID, TMDBID: tmdbID},
+	}))
+	assertWebhookEvent(movieID)
+
+	// Series no-op cases when SonarrID is already set and episodes list is empty/invalid.
+	tvdbID := int64(901)
+	sonarrID := int64(51)
+	seriesID := testutil.CreateTitle(t, db, &model.Title{
+		Type:        model.TitleTypeSeries,
+		Year:        2024,
+		TVDBID:      &tvdbID,
+		SonarrID:    &sonarrID,
+		Status:      model.TitleStatusWatching,
+		MatchStatus: model.MatchStatusConfirmed,
+	}, []model.TitleName{{Name: "SSE Series", Language: "en", IsPrimary: true}})
+	s1 := testutil.GetOrCreateSeason(t, db, seriesID, 1)
+	testutil.SeedEpisode(t, db, s1.ID, 1, "2024-01-01", false)
+
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
+		Episodes:  nil,
+	}))
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "EpisodeFileDelete",
+		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
+		Episodes:  nil,
+	}))
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "EpisodeFileDelete",
+		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
+		Episodes:  []model.ArrEpisodePayload{{SeasonNumber: -1, EpisodeNumber: 0}},
+	}))
+	assert.Empty(t, drainBrokerEvents(ch))
+
+	// Series Download, EpisodeFileDelete, SeriesDelete
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "Download",
+		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
+		Episodes:  []model.ArrEpisodePayload{{SeasonNumber: 1, EpisodeNumber: 1}},
+	}))
+	assertWebhookEvent(seriesID)
+
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "EpisodeFileDelete",
+		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
+		Episodes:  []model.ArrEpisodePayload{{SeasonNumber: 1, EpisodeNumber: 1}},
+	}))
+	assertWebhookEvent(seriesID)
+
+	require.NoError(t, svc.ProcessArrWebhook(ctx, &model.ArrWebhookPayload{
+		EventType: "SeriesDelete",
+		Series:    &model.ArrSeriesPayload{ID: sonarrID, TVDBID: tvdbID},
+	}))
+	assertWebhookEvent(seriesID)
+}
