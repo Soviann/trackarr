@@ -4,6 +4,7 @@ import { ErrorBanner } from '../components/ErrorBanner'
 import { PosterTile, type PosterTileItem } from '../components/PosterTile'
 import type { ContinueWatchingTitle } from '../types'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
+import type { TrackarrSSEDetail } from '../hooks/useEventStream'
 import { useTranslation } from '../i18n'
 import { useUndo } from '../context/UndoContext'
 import s from './PresetLibrary.module.css'
@@ -64,9 +65,30 @@ export function ContinueWatching(_props: { path?: string }) {
       })
   }
 
+  const loadTitlesRef = useRef(loadTitles)
+  loadTitlesRef.current = loadTitles
+
   useEffect(() => {
     loadTitles()
     return () => abortRef.current?.abort()
+  }, [])
+
+  useEffect(() => {
+    let timer: number | null = null
+    const onSSE = (ev: Event) => {
+      const detail = (ev as CustomEvent<TrackarrSSEDetail>).detail
+      if (!detail || detail.type !== 'title.mutated') return
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        loadTitlesRef.current()
+      }, 500)
+    }
+    window.addEventListener('trackarr:sse', onSSE)
+    return () => {
+      window.removeEventListener('trackarr:sse', onSSE)
+      if (timer !== null) window.clearTimeout(timer)
+    }
   }, [])
 
   const handleQuickMark = async (item: PosterTileItem) => {

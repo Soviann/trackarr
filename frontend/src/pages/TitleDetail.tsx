@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { route } from 'preact-router'
 import type { CreateTitleShareResponse, Season, Settings, Title, TitleRelation } from '../types'
 import { useApi } from '../hooks/useApi'
+import type { TrackarrSSEDetail } from '../hooks/useEventStream'
 import { computeAniListUrl, getName, getAlternativeNames, languageLabel, formatMatchSource, formatDate, formatDateTime, formatRelativeTime, formatWatchtime, hexToRgba, isUnairedOrTBA } from '../utils'
 import { apiFetch } from '../api'
 import { ActionDrawer } from '../components/ActionDrawer'
@@ -75,6 +76,19 @@ export function applyArrDeletedToTitle(prev: Title, addImportExclusion: boolean)
   }
 }
 
+function shouldRefreshTitleFromSSE(data: unknown, id: string | undefined): boolean {
+  if (!id) return false
+  if (data == null || data === '') return true
+  if (typeof data !== 'object' || Array.isArray(data)) return false
+  const payload = data as Record<string, unknown>
+  if (Object.keys(payload).length === 0) return true
+  if (payload.bulk === true) return true
+  if (payload.title_id != null && payload.title_id !== '' && Number(payload.title_id) === Number(id)) {
+    return true
+  }
+  return false
+}
+
 export function TitleDetail({ id }: { id?: string; path?: string }) {
   const { data: title, loading, error, mutate, setData } = useApi<Title>(id ? `/titles/${id}` : null)
   const { data: settings, setData: setSettings } = useApi<Settings>('/settings')
@@ -113,6 +127,31 @@ export function TitleDetail({ id }: { id?: string; path?: string }) {
   )
 
   const { t } = useTranslation()
+
+  const mutateRef = useRef(mutate)
+  mutateRef.current = mutate
+  const idRef = useRef(id)
+  idRef.current = id
+
+  useEffect(() => {
+    if (!id) return
+    let timer: number | null = null
+    const onSSE = (ev: Event) => {
+      const detail = (ev as CustomEvent<TrackarrSSEDetail>).detail
+      if (!detail || detail.type !== 'title.mutated') return
+      if (!shouldRefreshTitleFromSSE(detail.data, idRef.current)) return
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        if (idRef.current) mutateRef.current()
+      }, 500)
+    }
+    window.addEventListener('trackarr:sse', onSSE)
+    return () => {
+      window.removeEventListener('trackarr:sse', onSSE)
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [id])
 
   if (loading || !title) {
     return (
