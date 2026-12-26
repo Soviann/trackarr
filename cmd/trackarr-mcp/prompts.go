@@ -88,7 +88,7 @@ Follow these steps:
 		promptText := fmt.Sprintf(`Prepare my Trackarr weekly media briefing for the next %s days.
 
 Follow these steps:
-1. Call 'trackarr_get_upcoming' with days=%s to see upcoming episodes and movie releases.
+1. Call 'trackarr_get_upcoming' with days=%s to see upcoming episodes and movie releases (or 'trackarr_get_calendar' with explicit 'start'/'end' YYYY-MM-DD dates and an optional 'type' filter for custom ranges).
 2. Call 'trackarr_get_arr_status' (without title_id) to check active Radarr/Sonarr downloads and any health warnings.
 3. Call 'trackarr_get_continue_watching' and 'trackarr_get_stats' for current series progress and overall library stats.
 4. Present a scannable briefing grouped into: Upcoming Releases, Active Downloads & Health, and In-Progress Series.`, days, days)
