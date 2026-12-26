@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/preact'
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/preact'
 import { EpisodeRow } from './EpisodeRow'
 import type { Episode } from '../types'
 import * as hapticModule from '../utils/haptic'
@@ -134,5 +134,156 @@ describe('EpisodeRow', () => {
 
     expect(hapticModule.haptic).not.toHaveBeenCalled()
     expect(onToggle).not.toHaveBeenCalled()
+  })
+
+  it('expands an overview-less row and shows Mark up to here (N) when unwatchedUpToIds is non-empty', () => {
+    const onToggle = vi.fn()
+    const onMarkUpToHere = vi.fn()
+    render(
+      <EpisodeRow
+        episode={mockEpisode}
+        onToggle={onToggle}
+        unwatchedUpToIds={[10, 11, 42]}
+        onMarkUpToHere={onMarkUpToHere}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Mark up to here (3)' })).toBeNull()
+
+    fireEvent.click(screen.getByText('E5'))
+
+    expect(screen.getByRole('button', { name: 'Mark up to here (3)' })).toBeTruthy()
+  })
+
+  it('renders overview above Mark up to here (1) when both overview and a single unwatched ID exist', () => {
+    const epWithOverview: Episode = {
+      ...mockEpisode,
+      overview: 'A sudden storm hits the camp.',
+    }
+    render(
+      <EpisodeRow
+        episode={epWithOverview}
+        onToggle={vi.fn()}
+        unwatchedUpToIds={[42]}
+        onMarkUpToHere={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByText('E5'))
+
+    const overview = screen.getByText('A sudden storm hits the camp.')
+    const markBtn = screen.getByRole('button', { name: 'Mark up to here (1)' })
+    expect(overview.compareDocumentPosition(markBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('hides Mark up to here and does not expand an overview-less row when unwatchedUpToIds is empty', () => {
+    const onMarkUpToHere = vi.fn()
+    const { container } = render(
+      <EpisodeRow
+        episode={mockEpisode}
+        onToggle={vi.fn()}
+        unwatchedUpToIds={[]}
+        onMarkUpToHere={onMarkUpToHere}
+      />
+    )
+
+    fireEvent.click(screen.getByText('E5'))
+
+    expect(screen.queryByRole('button', { name: /Mark up to here/i })).toBeNull()
+    expect(container.querySelector('[class*="overviewPanel"]')).toBeNull()
+  })
+
+  it('invokes onMarkUpToHere with unwatchedUpToIds without firing onToggle and guards duplicate submits', async () => {
+    let resolveMark: (() => void) | undefined
+    const pending = new Promise<void>(resolve => {
+      resolveMark = resolve
+    })
+    const onToggle = vi.fn()
+    const onMarkUpToHere = vi.fn(() => pending)
+
+    render(
+      <EpisodeRow
+        episode={mockEpisode}
+        onToggle={onToggle}
+        unwatchedUpToIds={[12, 42]}
+        onMarkUpToHere={onMarkUpToHere}
+      />
+    )
+
+    fireEvent.click(screen.getByText('E5'))
+    const markBtn = screen.getByRole('button', { name: 'Mark up to here (2)' }) as HTMLButtonElement
+
+    fireEvent.click(markBtn)
+    expect(markBtn.disabled).toBe(true)
+    fireEvent.click(markBtn)
+
+    expect(onMarkUpToHere).toHaveBeenCalledTimes(1)
+    expect(onMarkUpToHere).toHaveBeenCalledWith([12, 42])
+    expect(onToggle).not.toHaveBeenCalled()
+
+    resolveMark?.()
+    await waitFor(() => {
+      expect(markBtn.disabled).toBe(false)
+    })
+  })
+
+  it('isolates touch pointer events on the expanded button and panel from swipe onToggle and haptic', () => {
+    const onToggle = vi.fn()
+    const onMarkUpToHere = vi.fn()
+    const { container } = render(
+      <EpisodeRow
+        episode={{ ...mockEpisode, overview: 'Storm clouds gather.' }}
+        onToggle={onToggle}
+        unwatchedUpToIds={[42]}
+        onMarkUpToHere={onMarkUpToHere}
+      />
+    )
+
+    fireEvent.click(screen.getByText('E5'))
+    const markBtn = screen.getByRole('button', { name: 'Mark up to here (1)' })
+    const overviewPanel = container.querySelector('[class*="overviewPanel"]') as HTMLElement
+
+    fireEvent.pointerDown(markBtn, { pointerId: 2, pointerType: 'touch', clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(markBtn, { pointerId: 2, pointerType: 'touch', clientX: 140, clientY: 100 })
+    fireEvent.pointerUp(markBtn, { pointerId: 2, pointerType: 'touch' })
+
+    fireEvent.pointerDown(overviewPanel, { pointerId: 3, pointerType: 'touch', clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(overviewPanel, { pointerId: 3, pointerType: 'touch', clientX: 140, clientY: 100 })
+    fireEvent.pointerUp(overviewPanel, { pointerId: 3, pointerType: 'touch' })
+
+    expect(hapticModule.haptic).not.toHaveBeenCalled()
+    expect(onToggle).not.toHaveBeenCalled()
+  })
+
+  it('gates expansion and Mark up to here behind spoilerShield until revealed on second click', () => {
+    const epWithOverview: Episode = {
+      ...mockEpisode,
+      overview: 'Major plot twist revealed.',
+    }
+    const { container } = render(
+      <EpisodeRow
+        episode={epWithOverview}
+        onToggle={vi.fn()}
+        spoilerShield
+        unwatchedUpToIds={[12, 42]}
+        onMarkUpToHere={vi.fn()}
+      />
+    )
+
+    const titleBefore = screen.getByText('— The Great Expedition')
+    expect(titleBefore.className).toContain('spoilerBlur')
+    expect(container.querySelector('[class*="overviewPanel"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark up to here (2)' })).toBeNull()
+
+    // First click reveals title without expanding panel or showing button
+    fireEvent.click(screen.getByText('E5'))
+    expect(screen.getByText('— The Great Expedition').className).not.toContain('spoilerBlur')
+    expect(container.querySelector('[class*="overviewPanel"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark up to here (2)' })).toBeNull()
+
+    // Second click expands panel and shows overview + button
+    fireEvent.click(screen.getByText('E5'))
+    expect(screen.getByText('Major plot twist revealed.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mark up to here (2)' })).toBeTruthy()
   })
 })

@@ -9,13 +9,22 @@ interface EpisodeRowProps {
   episode: Episode
   onToggle: (episodeId: number) => void | Promise<void>
   spoilerShield?: boolean
+  unwatchedUpToIds?: number[]
+  onMarkUpToHere?: (episodeIds: number[]) => void | Promise<void>
 }
 
 const SWIPE_THRESHOLD = 64
 
-export function EpisodeRow({ episode, onToggle, spoilerShield = false }: EpisodeRowProps) {
+export function EpisodeRow({
+  episode,
+  onToggle,
+  spoilerShield = false,
+  unwatchedUpToIds,
+  onMarkUpToHere,
+}: EpisodeRowProps) {
   const { t } = useTranslation()
   const [toggling, setToggling] = useState(false)
+  const [markingUpTo, setMarkingUpTo] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [revealed, setRevealed] = useState(false)
   const [offset, setOffset] = useState(0)
@@ -28,10 +37,16 @@ export function EpisodeRow({ episode, onToggle, spoilerShield = false }: Episode
   const directionLockedRef = useRef<'horizontal' | 'vertical' | null>(null)
   const hapticFiredRef = useRef(false)
   const isSpoilerHidden = Boolean(spoilerShield && !episode.watched && !revealed)
+  const hasMarkUpToHere = Boolean(onMarkUpToHere && unwatchedUpToIds && unwatchedUpToIds.length > 0)
+  const canExpand = Boolean(episode.overview || episode.runtime || hasMarkUpToHere)
+
+  const stopPanelEvent = (e: Event) => {
+    e.stopPropagation()
+  }
 
   const handleToggle = async (e?: Event) => {
     e?.stopPropagation()
-    if (toggling) return
+    if (toggling || markingUpTo) return
     setToggling(true)
     try {
       await onToggle(episode.id)
@@ -40,8 +55,19 @@ export function EpisodeRow({ episode, onToggle, spoilerShield = false }: Episode
     }
   }
 
+  const handleMarkUpToHere = async (e: Event) => {
+    e.stopPropagation()
+    if (!hasMarkUpToHere || toggling || markingUpTo || !onMarkUpToHere || !unwatchedUpToIds) return
+    setMarkingUpTo(true)
+    try {
+      await onMarkUpToHere(unwatchedUpToIds)
+    } finally {
+      setMarkingUpTo(false)
+    }
+  }
+
   const handlePointerDown = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse' || toggling) return
+    if (e.pointerType === 'mouse' || toggling || markingUpTo) return
     activePointerRef.current = e.pointerId
     startXRef.current = e.clientX
     startYRef.current = e.clientY
@@ -168,11 +194,11 @@ export function EpisodeRow({ episode, onToggle, spoilerShield = false }: Episode
               setRevealed(true)
               return
             }
-            if (episode.overview || episode.runtime) {
+            if (canExpand) {
               setExpanded(v => !v)
             }
           }}
-          style={{ cursor: (episode.overview || episode.runtime || isSpoilerHidden) ? 'pointer' : undefined }}
+          style={{ cursor: (canExpand || isSpoilerHidden) ? 'pointer' : undefined }}
         >
           <span className={s.episodeNumber}>E{episode.episode}</span>
           {episode.name && (
@@ -220,8 +246,31 @@ export function EpisodeRow({ episode, onToggle, spoilerShield = false }: Episode
           )}
         </button>
       </div>
-      {expanded && episode.overview && !isSpoilerHidden && (
-        <div className={s.overviewPanel}>{episode.overview}</div>
+      {expanded && !isSpoilerHidden && (episode.overview || hasMarkUpToHere) && (
+        <div
+          className={s.overviewPanel}
+          onClick={stopPanelEvent}
+          onPointerDown={stopPanelEvent}
+          onPointerMove={stopPanelEvent}
+          onPointerUp={stopPanelEvent}
+          onPointerCancel={stopPanelEvent}
+        >
+          {episode.overview && <p className={s.overviewText}>{episode.overview}</p>}
+          {hasMarkUpToHere && (
+            <button
+              type="button"
+              className={s.markUpToBtn}
+              onClick={handleMarkUpToHere}
+              onPointerDown={stopPanelEvent}
+              onPointerMove={stopPanelEvent}
+              onPointerUp={stopPanelEvent}
+              onPointerCancel={stopPanelEvent}
+              disabled={toggling || markingUpTo}
+            >
+              {t('details.markUpToHere', { count: unwatchedUpToIds!.length })}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
