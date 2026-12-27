@@ -6,6 +6,8 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.46.0] — 2026-12-27
+
 ### Ajouté
 - **Regroupement des alertes de téléchargement, heures calmes et centre de notifications (`060_notification_log`, `Coalescer`, `QuietHours`, `NotificationBell`, `NotificationSheet`)** :
   - **Journal intégré et cloche temps réel (`GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`)** : nouvelle table SQLite `notification_log` plafonnée aux 100 entrées les plus récentes (sans invalider les caches de lecture titres/stats/calendrier), routes authentifiées exclusivement par `JWTAuth` et diffusion SSE (`notification.created`, `notification.read`). Une icône cloche avec badge de non-lus (plafonné à `99+`) apparaît dans l’en-tête de la bibliothèque sur mobile (`< 1024px`) et dans la barre latérale sur desktop (`>= 1024px`), et ouvre un tiroir `BottomSheet` avec statuts (*Envoyée*, *Échouée*, *Ignorée*, *Différée*), bouton *Tout marquer comme lu* et liens internes vérifiés.
@@ -32,6 +34,7 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 - **Cache LRU borné pour Prowlarr (`ProwlarrService`)** : remplacement de la map mémoire non bornée par un cache `golang-lru/v2` limité à 64 entrées, tout en conservant les TTL de 10 minutes (liste par défaut) et 2 minutes (recherches) et en supprimant les entrées expirées à la lecture.
 
 ### Corrigé
+- **Rafraîchissement et accord singulier du centre de notifications (`NotificationSheet`, `Coalescer`)** : l’ouverture du tiroir `NotificationSheet` force désormais un rafraîchissement pour rattraper d’éventuelles coupures SSE brèves, et le libellé français de repli du regroupement utilise `(+1 autre)` au singulier.
 - **Contrats API de la palette de commandes (`CommandPalette.tsx`)** : correction du marquage rapide d’épisode et de son annulation (`PATCH /titles/:id/episodes/:epId` sans corps), de la résolution d’URL (`GET /titles/resolve?q=...` typé `MatchResult`, avec garde sur `names` et lecture de l’année sur 4 chiffres) et de l’ajout rapide (`POST /titles` avec `names: TitleName[]`, sans champ `title` ni identifiants externes vides ou nuls).
 
 ## [v1.45.0] — 2026-12-25
