@@ -1,10 +1,18 @@
 # Maintenance, CI/CD & Operations
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 This document outlines ongoing maintenance, automated dependency updates, CI/CD pipelines, and local database operations.
 
 ---
+
+## 📑 Table of Contents
+1. [Automated Dependency Management (Dependabot)](#1-automated-dependency-management-dependabot)
+2. [CI/CD GitHub Actions Workflows](#2-cicd-github-actions-workflows)
+3. [Database Backup & Safe Restore](#3-database-backup--safe-restore)
+4. [Built-in CLI Maintenance Commands](#4-built-in-cli-maintenance-commands)
+5. [In-Memory Read Cache Performance & Invalidation](#5-in-memory-read-cache-performance--invalidation)
+6. [Diagnostics Center (`/admin/diagnostics`)](#6-diagnostics-center-admindiagnostics)
 
 ## 1. Automated Dependency Management (Dependabot)
 

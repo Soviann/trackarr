@@ -258,7 +258,7 @@ Set or toggle the watched state of a TV series episode idempotently. Provide eit
 - **Scope**: `library:write` (also needs `library:read` when resolving by `season_number` + `episode_number` or `next_unwatched=true`).
 
 #### `trackarr_batch_watch_episodes`
-Mark multiple episodes of a TV series as watched or unwatched in one request. Returns a compacted title summary. The client rejects payloads exceeding the backend's 4,096-byte JSON limit before sending so callers can split large batches.
+Mark multiple episodes of a TV series as watched or unwatched in one request. Returns a compacted title summary. The client rejects payloads exceeding the backend's 32,768-byte JSON limit (and 2,000-ID cap) before sending so callers can split large batches.
 - **Parameters**:
   - `title_id` (integer, required): Trackarr series title ID (positive integer).
   - `episode_ids` (array of integers, required): Non-empty array of positive integer episode IDs.

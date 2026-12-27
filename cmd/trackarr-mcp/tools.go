@@ -508,7 +508,7 @@ func registerTools(s *server.MCPServer, client *Client) {
 
 	// 25. trackarr_batch_watch_episodes (requires library:write scope)
 	batchWatchEpisodesTool := mcp.NewTool("trackarr_batch_watch_episodes",
-		mcp.WithDescription("Mark multiple episodes of a TV series as watched or unwatched in one request (4096-byte JSON payload limit). Requires an API key with the 'library:write' scope."),
+		mcp.WithDescription("Mark multiple episodes of a TV series as watched or unwatched in one request (32768-byte JSON payload limit). Requires an API key with the 'library:write' scope."),
 		mcp.WithInteger("title_id", mcp.Required(), mcp.Description("Trackarr series title ID (must be a positive integer)")),
 		mcp.WithArray("episode_ids", mcp.Required(), mcp.Description("Non-empty array of positive integer episode IDs to update")),
 		mcp.WithBoolean("watched", mcp.Required(), mcp.Description("True to mark episodes as watched, false to mark as unwatched")),

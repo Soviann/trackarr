@@ -492,7 +492,7 @@ func (c *Client) UpdateTitle(ctx context.Context, id int64, payload TitleUpdateP
 	return &compact, nil
 }
 
-const maxBatchWatchPayloadBytes = 4096
+const maxBatchWatchPayloadBytes = 32768
 
 // BatchWatchEpisodes marks multiple episodes watched or unwatched in one request.
 func (c *Client) BatchWatchEpisodes(ctx context.Context, titleID int64, episodeIDs []int64, watched bool) (*CompactTitle, error) {

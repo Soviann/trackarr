@@ -1,6 +1,6 @@
 # Background Jobs & Task Queue Architecture
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 This document describes Trackarr's background execution engine, scheduled services, and asynchronous task queue.
 

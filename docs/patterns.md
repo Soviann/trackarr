@@ -4,25 +4,21 @@
 
 ---
 
-## LLM Deep Dive Specifications
-- Matching Pipeline & AI Auto-Confirm: `docs/dev/matching-pipeline.md`
-- AniList GraphQL, Prequel Chaining & Multi-Parts: `docs/dev/anilist-sync.md`
-- SQLite WAL, Writer/Reader Contracts & Deadlocks: `docs/dev/database-model.md`
-- Radarr / Sonarr (*arr) Queue & Push Workflow: `docs/dev/arr-integration.md`
-- Background Jobs & Task Queue Architecture: `docs/background-jobs.md`
-- Native Go MCP Server (stdio): `docs/dev/mcp-server.md`
+## Topic → Doc Routing
 
-## Human / User Documentation
-- Master Index: `docs/INDEX.md`
-- Overview & Project Scope: `docs/overview.md`
-- User Guide & Troubleshooting: `docs/user-guide.md`
-- API Setup & Credentials: `docs/api-setup.md`
-- Integrations & Webhooks: `docs/integrations.md`
-- Deployment & Updates (3 Options): `docs/deployment.md`
-- Maintenance & Operations: `docs/maintenance.md`
-- Design Revamp Roadmap: `docs/roadmap-design-revamp.md`
-- Evolution & Performance Roadmap (Q4 2026): `docs/roadmap-2026-q4.md`
-- LLM Context Reference: `docs/llm.md`
+| Topic | Doc |
+|---|---|
+| Cross-cutting LLM invariants | `docs/ai/llm.md` |
+| API endpoints (single source of truth) | `docs/dev/api-reference.md` |
+| Database schema, WAL, `TitleWriter.Merge` | `docs/dev/database-model.md` |
+| Matching pipeline & Gemini AI | `docs/dev/matching-pipeline.md` |
+| AniList GraphQL, multi-parts & 1→N spans | `docs/dev/anilist-sync.md` |
+| Radarr / Sonarr (*arr) queue & push | `docs/dev/arr-integration.md` |
+| Background jobs, scheduler & task queue | `docs/dev/background-jobs.md` |
+| Native Go MCP server (`trackarr-mcp`) | `docs/dev/mcp-server.md` |
+| User guides & integrations | `docs/user/overview.md`, `docs/user/user-guide.md`, `docs/user/integrations.md` |
+| Ops, API keys, deployment & backups | `docs/ops/api-setup.md`, `docs/ops/deployment.md`, `docs/ops/maintenance.md` |
+| Archive (old changelog & roadmaps) | `docs/archive/` |
 
 ---
 
@@ -128,151 +124,7 @@
 
 ### API Routes & Handlers (`internal/router/router.go`)
 
-| Method | Path | Handler | Description |
-|---|---|---|---|
-| GET | `/api/health` | `handler.Health` | Health check endpoint |
-| GET | `/api/config` | `auth.PublicConfig` | Pre-auth public configuration (Google Client ID, VAPID, Auth Mode, Setup status, Trusted Proxy flags, Metadata Language, Enabled Watch Providers) |
-| POST | `/api/auth/setup` | `auth.Setup` | Initial admin account setup & emergency recovery key generation |
-| POST | `/api/auth/login` | `auth.Login` | Local password login (Bcrypt, constant-time, rate-limited) |
-| POST | `/api/auth/google` | `auth.GoogleCallback` | OAuth Google authentication |
-| POST | `/api/auth/recover` | `auth.Recover` | Emergency recovery with key (`TRCK-...`) & auto-regeneration |
-| POST | `/api/auth/change-password` | `auth.ChangePassword` | Authenticated password change & auto-regeneration |
-| POST | `/api/auth/recovery-key/regenerate` | `auth.RegenerateRecoveryKey` | Regenerate emergency recovery key |
-| POST | `/api/auth/logout` | `auth.Logout` | Clear JWT auth cookie |
-| GET | `/api/admin/api-keys` | `adminAPIKeys.List` | List all labeled API keys |
-| POST | `/api/admin/api-keys` | `adminAPIKeys.Create` | Create a new labeled API key with granular scopes |
-| POST | `/api/admin/api-keys/{id}/revoke` | `adminAPIKeys.Revoke` | Revoke active API key |
-| DELETE | `/api/admin/api-keys/{id}` | `adminAPIKeys.Delete` | Permanently remove API key |
-| POST | `/api/webhook/jellyfin/{secret}` | `handler.HandleJellyfin` | Ingest scrobbles, UserDataSaved ratings, and ItemAdded titles from Jellyfin |
-| POST | `/api/webhook/plex/{secret}` | `handler.HandlePlex` | Ingest scrobbles, `media.rate` ratings, and live playback events from Plex |
-| POST | `/api/webhook/arr/{secret}` | `handler.HandleArr` | Ingest download/upgrade/delete events from Radarr & Sonarr, update `downloaded_at`, and push alerts |
-| GET | `/api/calendar.ics` | `calendarHandler.ServeICS` | Public token-secured RFC 5545 iCalendar subscription feed (`?token=...`, groups same-day series episodes by default) |
-| GET | `/api/calendar/events` | `calendarHandler.GetEvents` | In-app calendar events for interactive multi-view calendar |
-| GET | `/api/calendar/token` | `calendarHandler.GetToken` | Retrieve active iCal subscription token & webcal URLs |
-| POST | `/api/calendar/token/regenerate` | `calendarHandler.RegenerateToken` | Rotate iCal secret token |
-| GET | `/api/covers/{filename}` | `covers.Serve` | Serve cached cover image |
-| GET | `/api/share/{token}` | `share.GetPublicShare` | Public unauthenticated title share DTO (strict whitelist, 60s cache, rate-limited) |
-| GET | `/covers/{filename}` | `covers.Serve` | Legacy top-level cover route without `/api` prefix |
-| GET | `/api/titles` | `titles.List` | Paginated library list with filters (including `person` and `role`) and search |
-| GET | `/api/playback/active` | `playbackHandler.GetActivePlayback` | Active playback session (204 No Content if idle, 200 OK with session payload) |
-| GET | `/api/events` | `eventStreamHandler.ServeSSE` | Real-time Server-Sent Events stream (`playback.changed`, `title.mutated`, `refresh.progress`, `counts.changed`, `notification.created`, `notification.read`) |
-| POST | `/api/auth/sessions/revoke-all` | `auth.RevokeAllSessions` | Increment `token_version` to revoke all active JWT cookies (blocked if proxy auth active) |
-| GET/POST/DELETE | `/api/auth/passkeys*` | `passkeys.*` | WebAuthn Passkey registration, login, listing & removal (blocked if proxy auth active) |
-| GET/POST/DELETE | `/api/admin/backups*` | `admin.*AutomatedBackup*` | List, run, download, delete & dry-run restore automated daily backups |
-| POST | `/api/admin/system-settings/test/ai` | `adminSettings.TestAI` | Test configured AI provider (Gemini, Ollama local, OpenAI-compatible) |
-| POST | `/api/titles` | `titles.Create` | Manually create a new title (supports optional `resolve_external_ids` for synchronous TMDB TV `tvdb_id`/`imdb_id` resolution and dedup backfill) |
-| POST | `/api/titles/batch` | `titles.BatchCreate` | Bulk ingest titles (up to 100) with local regex URL parsing, deduplication, and task prioritization (exposed via `BatchImportSheet` on `/add`) |
-| GET | `/api/titles/review-count` | `titles.ReviewCount` | Badge count for review/unconfirmed titles |
-| GET | `/api/titles/resolve` | `titles.Resolve` | Preview external metadata before creating a title |
-| GET | `/api/titles/continue-watching` | `library.ContinueWatching` | Continue watching grid list with progress, providers & next episode |
-| GET | `/api/titles/upcoming` | `library.Upcoming` | Upcoming titles grid list |
-| POST | `/api/titles/batch-delete` | `titles.BatchDelete` | Delete multiple titles |
-| POST | `/api/titles/batch-status` | `titles.BatchStatus` | Bulk update title statuses |
-| GET | `/api/titles/{id}` | `titles.GetByID` | Detailed title payload |
-| GET | `/api/titles/{id}/recommendations` | `discover.GetRecommendations` | Similar TMDB recommendations for title (`6h` upstream cache without `TagTitles`, `/similar` fallback, live `readDB` reconciliation, `ScopeLibraryRead`) |
-| PATCH | `/api/titles/{id}` | `titles.Update` | Update status, rating, or metadata |
-| DELETE | `/api/titles/{id}` | `titles.Delete` | Delete title and cascade associations |
-| POST | `/api/titles/{id}/ignore` | `titles.Ignore` | Delete title and record Jellyfin exclusion (`jellyfin_exclusions`) |
-| POST | `/api/titles/{id}/rematch` | `titles.Rematch` | Update external IDs and title type, trigger re-enrichment |
-| PUT | `/api/titles/{id}/external-ids` | `titles.SetExternalIDs` | Explicitly overwrite external IDs |
-| POST | `/api/titles/{id}/merge` | `titles.Merge` | Merge source title into target |
-| POST | `/api/titles/{id}/refresh` | `titles.RefreshOne` | Force immediate metadata refresh (supports `?sync=true` for synchronous execution) |
-| GET | `/api/titles/{id}/share` | `share.GetTitleShare` | Get active share link for title (`204` if none) |
-| POST | `/api/titles/{id}/share` | `share.CreateTitleShare` | Create or return active share link for title |
-| DELETE | `/api/titles/{id}/share` | `share.RevokeTitleShare` | Revoke active share link for title |
-| GET | `/api/titles/{id}/history` | `history.Get` | Detailed watch event history for title (grouped sessions + individual `events`) |
-| POST | `/api/titles/{id}/rewatch` | `history.Rewatch` | Record manual rewatch (`movie`, `series`, `season`, or `episode` scope) on a completed title |
-| PATCH | `/api/titles/{id}/history/{eventID}` | `history.UpdateEvent` | Update a watch event timestamp and recalculate episode/title watch dates |
-| DELETE | `/api/titles/{id}/history/{eventID}` | `history.DeleteEvent` | Delete a watch event, revert episode/series status if sole event, and return undo snapshot |
-| POST | `/api/titles/{id}/history/restore` | `history.RestoreEvent` | Restore a deleted watch event from undo snapshot and recalculate state |
-| GET | `/api/tmdb/search` | `tmdbSearch.Search` | Search TMDB for movie or TV titles (supports `type=all` / `type=multi`) |
-| GET | `/api/discover/trending` | `discover.GetTrending` | Weekly TMDB trending discovery (`type=all|movie|series|anime`, `1h` upstream cache without `TagTitles`, live `readDB` reconciliation, `ScopeLibraryRead`) |
-| GET | `/api/anilist/search` | `anilistSearch.Search` | Search AniList for anime titles |
-| GET | `/api/releases` | `releasesHandler.List` | Latest Prowlarr releases with posters & local match |
-| POST | `/api/releases/add` | `releasesHandler.Add` | Direct 1-click title creation from release |
-| PATCH | `/api/titles/{titleID}/episodes/{episodeID}` | `episodes.ToggleWatched` | Mark episode watched / unwatched |
-| POST | `/api/titles/{titleID}/episodes/batch-watch` | `episodes.BatchMarkWatched` | Bulk mark episodes watched or unwatched (`watched: false`); `32768`-byte body limit, `2000`-ID cap (`400`), `500`-ID SQL chunking (including `distinctSeasonIDs` cursor-closed dedup) |
-| GET | `/api/titles/{titleID}/seasons/{seasonID}/anilist/span-preview` | `seasonExternal.SpanPreview` | Preview 1→N multi-season AniList span candidates (`ScopeLibraryRead`, `30/min` rate limit, `readDB`) |
-| POST | `/api/titles/{titleID}/seasons/{seasonID}/anilist` | `seasonExternal.AddAniListID` | Attach AniList ID to season (or batch `season_ids[]`, max 100, deduplicated, 4096B body, ownership check, single push; provisions S1 if `seasonID <= 0`) |
-| DELETE | `/api/titles/{titleID}/seasons/{seasonID}/anilist/{externalID}` | `seasonExternal.RemoveAniListID` | Detach AniList part |
-| PUT | `/api/titles/{titleID}/seasons/{seasonID}/anilist/order` | `seasonExternal.ReorderAniList` | Reorder AniList parts |
-| POST | `/api/push/subscribe` | `push.Subscribe` | Register Web Push subscription |
-| DELETE | `/api/push/subscribe` | `push.Unsubscribe` | Remove Web Push subscription |
-| GET | `/api/notifications` | `notificationsHandler.List` | List recent in-app notification log entries (`limit` clamped `1..100`) and `unread_count` (`JWTAuth`) |
-| POST | `/api/notifications/read-all` | `notificationsHandler.MarkAllRead` | Mark all unread notifications read and broadcast `notification.read` SSE (`JWTAuth`, registered before `/{id}/read`) |
-| POST | `/api/notifications/{id}/read` | `notificationsHandler.MarkRead` | Idempotently mark one notification read (`400`/`404`) and broadcast `notification.read` SSE when changed (`JWTAuth`) |
-| GET | `/api/stats` | `stats.Get` | Library metrics, genre/cast & crew distributions (`top_actors`, `top_directors`, `top_writers`, `top_composers`) & insight cards with timeframe, year and media type filters |
-| GET | `/api/stats/wrapped` | `stats.GetWrapped` | Annual retrospective metrics, top favorites/releases & Gemini AI persona |
-| GET | `/api/stats/wrapped/archives` | `stats.GetWrappedArchives` | List all archived Wrapped snapshots for gallery display |
-| POST | `/api/stats/wrapped/generate` | `stats.RegenerateWrapped` | Force generation & SQLite persistence of Wrapped snapshot |
-| GET | `/api/stats/activity` | `activity.List` | Paginated watch history feed |
-| GET | `/api/match-events` | `matchEvents.List` | Audit trail of auto-matches |
-| GET | `/api/genres` | `genres.List` | List genres with counts |
-| GET | `/api/people` | `people.Search` | Search cast & crew across indexed `title_credits` with aggregated roles (`director`, `writer`, `composer`, `actor`) and distinct title counts |
-| GET | `/api/person/{name}` | `personRadar.GetRadar` | Person filmography radar: cached TMDB profile & `combined_credits` reconciled live against `readDB` library (`ScopeLibraryRead`, graceful fallback when TMDB unconfigured/unavailable/unmatched) |
-| GET | `/api/countries` | `titles.Countries` | List origin countries with counts |
-| GET | `/api/settings` | `settings.Get` | User and app settings |
-| GET | `/api/anilist/auth` | `anilistAuth.Authorize` | Generate AniList OAuth authorize URL |
-| POST | `/api/anilist/token` | `anilistAuth.SaveToken` | Save AniList OAuth access token |
-| DELETE | `/api/anilist/token` | `anilistAuth.Disconnect` | Disconnect AniList integration |
-| `GET` | `/api/admin/counts` | `admin.Counts` | Dead tasks, pending validations (`pending_review + unconfirmed`, aligned with `TitleRepository.ReviewCount`), and `anilist_token_invalid` flag for admin hub badges |
-| GET | `/api/admin/anilist/coverage` | `adminAniList.Coverage` | AniList mapping counts and unmapped anime seasons/movies (`JWTAuth`, capped at 200 items) |
-| POST | `/api/admin/anilist/push-all` | `adminAniList.PushAll` | Enqueue deduplicated `anilist_push_season`/`anilist_push_movie` tasks for mapped anime (`JWTAuth`, `400` unconfigured, `409` invalid token) |
-| POST | `/api/admin/anilist/sync-inbound` | `adminAniList.SyncInbound` | Manual inbound AniList list sync (`JWTAuth`, defaults `dry_run: true`, `400` bad JSON/unconfigured, `409` invalid token, sanitized `502` upstream error) |
-| `GET` | `/api/admin/diagnostics` | `admin.Diagnostics` | SQLite/WAL, covers, backups, cache stats, scheduler job history & recent client errors |
-| `POST` | `/api/admin/scheduler/{job}/run` | `admin.RunSchedulerJob` | Manually trigger an allowlisted scheduler job (`JWTAuth` only, `202` started, `400` unknown, `409` running) |
-| `GET` | `/api/admin/shares` | `share.ListAdminShares` | List all active public share links with title metadata |
-| `DELETE` | `/api/admin/shares/{id}` | `share.RevokeAdminShare` | Revoke an active public share link by ID |
-| GET | `/api/admin/tasks` | `admin.ListTasks` | Task queue inspection |
-| POST | `/api/admin/tasks/{id}/retry` | `admin.RetryTask` | Retry failed task |
-| DELETE | `/api/admin/tasks/{id}` | `admin.DeleteTask` | Delete individual task |
-| POST | `/api/admin/tasks/batch-delete` | `admin.DeleteTasksBatch` | Bulk delete tasks |
-| POST | `/api/admin/tasks/batch-retry` | `admin.RetryTasksBatch` | Bulk retry selected dead tasks (max 1000 IDs, `JWTAuth`, `204 No Content`) |
-| GET | `/api/admin/notifications` | `admin.GetNotificationPrefs` | Notification trigger preferences |
-| PUT | `/api/admin/notifications` | `admin.UpdateNotificationPrefs` | Update notification trigger preferences |
-| POST | `/api/admin/notifications/test` | `admin.TestNotificationChannel` | Send a localized test alert to a single notification channel (`webpush`, `ntfy`, `webhook`, `discord`, `gotify`, `telegram`) |
-| GET | `/api/admin/arr` | `admin.GetArrSettings` | Radarr & Sonarr configuration |
-| PUT | `/api/admin/arr` | `admin.UpdateArrSettings` | Update Radarr & Sonarr configuration |
-| POST | `/api/admin/arr/reconcile` | `arr.ReconcileLibrary` | Enqueue Radarr/Sonarr library & episode availability reconciliation |
-| GET | `/api/admin/auth-settings` | `auth.GetAuthSettings` | Get auth mode, trusted proxy status, and configuration state |
-| PUT | `/api/admin/auth-settings` | `auth.UpdateAuthSettings` | Update auth mode (`google`, `password`, `hybrid`) |
-| GET | `/api/admin/system-settings` | `adminSettings.GetSystemSettings` | Read current system configuration (including `app_version`, Quiet Hours defaults), masked secrets and webhook URLs |
-| PUT | `/api/admin/system-settings` | `adminSettings.UpdateSystemSettings` | Update configuration in SQLite (validates `notif_quiet_start`/`notif_quiet_end` `HH:MM` and `notif_quiet_enabled`/`notif_morning_digest` booleans) & trigger client hot-reload |
-| POST | `/api/admin/system-settings/test/tmdb` | `adminSettings.TestTMDB` | Test TMDB connection |
-| POST | `/api/admin/system-settings/test/tvdb` | `adminSettings.TestTVDB` | Test TVDB connection |
-| POST | `/api/admin/system-settings/test/gemini` | `adminSettings.TestGemini` | Test Gemini AI connection |
-| POST | `/api/admin/system-settings/test/jellyfin` | `adminSettings.TestJellyfin` | Test Jellyfin API connection |
-| POST | `/api/admin/system-settings/test/{app}` | `adminSettings.TestArr` | Test Radarr, Sonarr, Prowlarr connection |
-| POST | `/api/admin/jellyfin/sync-ratings` | `adminSettings.SyncJellyfinRatings` | Sync Trackarr ratings to Jellyfin (supports `dry_run`) |
-| POST | `/api/admin/jellyfin/sync-movies` | `adminSettings.SyncJellyfinMovies` | Backwards-compatible unwatched movie-only sync from Jellyfin (`plan_to_watch`, supports `dry_run`) |
-| POST | `/api/admin/jellyfin/sync-unwatched` | `adminSettings.SyncJellyfinUnwatched` | Sync unwatched movies and series from Jellyfin into Trackarr as `plan_to_watch` (supports `dry_run`) |
-| POST | `/api/admin/jellyfin/catchup-watched` | `adminSettings.CatchupJellyfinWatched` | Manual idempotent catchup of already-watched Jellyfin movies and episodes (`dry_run` defaults to `true` when omitted) |
-| GET | `/api/admin/jellyfin/exclusions` | `adminSettings.ListJellyfinExclusions` | List ignored Jellyfin items |
-| DELETE | `/api/admin/jellyfin/exclusions/{id}` | `adminSettings.DeleteJellyfinExclusion` | Remove a Jellyfin exclusion |
-| POST | `/api/admin/system-settings/vapid/generate` | `adminSettings.GenerateVAPIDKeys` | Generate NIST P-256 VAPID keypair |
-| POST | `/api/admin/refresh-all` | `admin.RefreshAll` | Trigger full library refresh (supports `?restart=true`) |
-| GET | `/api/admin/refresh-all/status` | `admin.GetRefreshAllStatus` | Query current library refresh progress and state |
-| POST | `/api/admin/refresh-all/cancel` | `admin.CancelRefreshAll` | Cancel or pause running library refresh job |
-| GET | `/api/admin/export/json` | `admin.ExportJSON` | 1-Click lossless JSON v2 library backup download |
-| GET | `/api/admin/export/sqlite` | `admin.ExportSQLite` | 1-Click compacted SQLite snapshot (`VACUUM INTO`) download |
-| GET | `/api/admin/export/csv` | `admin.ExportCSV` | 1-Click spreadsheet CSV library export download |
-| GET | `/api/admin/export/trakt` | `admin.ExportTrakt` | 1-Click Trakt.tv sync JSON export download |
-| POST | `/api/admin/import` | `admin.ImportBackup` | Upload and import backup (.zip, .gz, .json, .csv; Trackarr, Simkl, Trakt, IMDb CSV, Letterboxd CSV/ZIP) with dry-run support and `BackupSummaryResult.Format` |
-| GET | `/api/admin/season-audit` | `seasonAudit.List` | Suggested duplicate movie/series and multi-season merge proposals (`merge_mode`: `direct` \| `season`) |
-| POST | `/api/admin/season-audit/accept` | `seasonAudit.Accept` | Execute direct duplicate merge (`season_number <= 0` or movie) or split-season attachment (`400` on cross-type mismatch) |
-| POST | `/api/admin/season-audit/dismiss` | `seasonAudit.Dismiss` | Dismiss suggested duplicate or season proposal |
-| GET | `/api/arr/{app}/rootfolder` | `arr.ProxyRootFolder` | Proxy root folder options from Radarr/Sonarr |
-| GET | `/api/arr/{app}/qualityprofile` | `arr.ProxyQualityProfile` | Proxy quality profile options from Radarr/Sonarr |
-| GET | `/api/arr/title/{id}` | `arr.GetTitleArr` | Get title Arr configuration, live status, episode counts, and Sonarr season details |
-| GET | `/api/arr/activity` | `arr.GetActivity` | Live Radarr/Sonarr queue items (reconciled to `title_id`), health issues, and deduplicated `disk_space[]` (`arr:read`, 15s cache) |
-| PUT | `/api/arr/title/{id}` | `arr.UpdateTitleArr` | Update title Arr configuration and status |
-| DELETE | `/api/arr/title/{id}` | `arr.DeleteTitleArr` | Delete movie from Radarr or series from Sonarr (`delete_files`, `add_import_exclusion`), clearing Arr ID, title/episode `downloaded_at`, and updating `sonarr_deleted_at` |
-| PUT | `/api/arr/title/{id}/seasons/{seasonNumber}` | `arr.UpdateSeasonMonitoring` | Toggle `monitored` for a single Sonarr season and return updated `ArrTitleDetails` |
-| POST | `/api/arr/title/{id}/search` | `arr.SearchTitleArr` | Trigger immediate `MoviesSearch` (Radarr) or `SeriesSearch` (Sonarr) command |
-| POST | `/api/arr/push/{id}` | `arr.PushToArr` | Send title directly to Radarr / Sonarr |
-| POST | `/api/arr/queue/{id}/push` | `arr.PushToArr` | Push title from queue directly to Radarr / Sonarr |
-| DELETE | `/api/arr/queue/{app}/{queueID}` | `arr.RemoveQueueItem` | Remove item from Radarr/Sonarr queue (`arr:write`, `remove_from_client=true`, `blocklist=false`, invalidates activity cache) |
-| POST | `/api/client-errors` | `clientErrors.Handle` | Client-side error reporting |
+All 152 routes live in the single authoritative [API Reference](dev/api-reference.md) (do not duplicate the route table here).
 
 ### In-Memory Read Cache (`internal/cache/`)
 
@@ -404,7 +256,7 @@
 | `/search` | `Search` | `pages/Search.tsx` | Full-text library search and concurrent People search (`GET /api/people`, hidden in merge mode, suppresses empty-results card on people hits) with mobile docked bar, desktop sticky top header (>= 1024px), adaptive Poster Grid / List view toggle, 150ms local debouncing, external discovery deduplication (filtering out titles already in library with badge or empty notice), full-card clickability on owned titles, and discrete external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`) |
 | `/add` | `Add` | `pages/Add.tsx` | Live weekly trending feed (`All`, `Movies`, `Series`, `Anime` tabs fetching `/api/discover/trending` when query is empty, `hideInLibrary`, owned full-card links with status & personal rating badges, 1-tap `+ Plan to Watch`/`+ Watching` with `UndoSnackbar`, empty TMDB fallback), header **Batch add** button opening `BatchImportSheet`, plus debounced search across TMDB & AniList with discrete external inspection links (`TMDB ↗`, `AniList ↗`, `IMDb ↗`), local library cross-checking (`In Library ↗`), and URL/share-target routing |
 | `/stats` | `Stats` | `pages/Stats.tsx` | Decomposed watch metrics, unified 4-role Top Cast & Crew selector (*Actors*, *Directors*, *Writers*, *Composers*), and genre charts with responsive desktop Bento grid and accessible ARIA meters |
-| `/title/:id` | `TitleDetail` | `pages/TitleDetail.tsx` | Detailed title page composing `TitleDetailHero` (`TitleDetailTopBar`, `TitleDetailHero`), `TitleDetailRatingsCard`, `TitleDetailBento`, and `TitleDetailCastCrew` for responsive Studio Bento (`UX-2`), zero-reflow GPU ambient glow mesh (`.ambientMesh` with `--cover-accent-glow`, `--cover-accent-wash` dual radial gradients), full-bleed cover hero on mobile (<640px), centered single-column (<1024px), and 2-column Studio Sidebar & Bento Box on desktop (>=1024px) with `×N` watch count badge, `+ Rewatch` action (`RewatchSheet`) inside the `Watch History` drawer on `completed` titles, synchronized seasons rail (regular seasons first, Specials `S0` last via `sortSeasonsRegularFirst`), internal episodes scroll (max-height 520px), optimistic `handleMarkUpToHere` catch-up with 5s `UndoSnackbar` rollback, expandable Cast & Crew section with separated localized key crew (`Director`, `Writer`, `Composer`) and actors clamped to 10 entries with progressive toggle and `/person/:name?role=...` deep links, lazy-loaded `RecommendationsCarousel` at bottom of `.mainCol` when `tmdb_id > 0`, 500ms debounced `title.mutated` SSE refresh (`useEffect` before early return, filtered by `title_id` / `bulk` / empty payload), and keyboard shortcuts (`W` for next episode, `1..9` for regular seasons excluding `S0`) |
+| `/title/:id` | `TitleDetail` | `pages/TitleDetail.tsx` | Studio Bento detail page (`TitleDetailHero`, `TitleDetailRatingsCard`, `TitleDetailBento`, `TitleDetailCastCrew`, `RecommendationsCarousel`, `RewatchSheet`), debounced SSE refresh, keyboard shortcuts (`W`, `1..9`) |
 | `/person/:name` | `PersonTitles` | `pages/PersonTitles.tsx` | Person Filmography Radar fetching `GET /api/person/{name}`: artist hero (portrait with fallback, localized department, bio toggle, TMDB/IMDb links), completion `progressbar` gauge, personal average rating, degraded TMDB notices, `?role=` filter pills (`All`, `Actor`, `Director`, `Writer`, `Composer`, dynamic `Crew`) via `history.replaceState`, 5-mode sort selector (undated last), split "In My Collection" (`TitleCard`) and "Missing to Discover" sections, and 1-click `+ Plan to Watch` (`UndoSnackbar`) + `Radarr`/`Sonarr` (`resolve_external_ids: true` -> `ArrPushSheet`) |
 | `/wrapped`, `/wrapped/:year` | `Wrapped` | `pages/Wrapped.tsx` | Annual retrospective stories player and historical archives gallery |
 | `/login` | `Login` | `pages/Login.tsx` | Local password login, Google OAuth authentication, or trusted-proxy/403 notice |
@@ -434,7 +286,7 @@
 1. **SQLite Single Writer**: SQLite connection pool is locked to `MaxOpenConns=1`. Never open nested transactions.
 2. **Frontend Re-Embed**: `dist/` is embedded in the Go binary. After editing frontend and running `make test-front`, run `touch main.go` so `air` re-embeds the assets.
 3. **PWA Cache Busting**: The service worker caches aggressively. When validating UI changes in the browser, append `?t=$(date +%s)` to the test URL.
-4. **Title Merge Semantics (`TitleWriter.Merge`)**: Consolidating source into dest skips season synthesis/migration on `movie` targets (and on 0-season `series` when `seasonOffset == 0 && sourceAniListID == 0 && destAniListID == 0`), transfers missing external IDs and metadata (`sonarr_id`, `radarr_id`, `sonarr_deleted_at`, `my_rating`, `cover_url`, `overview`, `downloaded_at`, `release_date`, `credits`, `tmdb_rating`, `anilist_rating`, `simkl_id`, `simkl_slug`, etc.) via `COALESCE`, maintains `arr_ignored = 0` if either was queued, preserves watched state (`watched = 1`, `external_source_id`) on colliding series season episodes without dropping history, re-parents `watch_events.episode_id`, copies `title_genres`, reconciles movie statuses (`completed` > `dropped` > `watching` > `plan_to_watch`), preserves movie `total_watch_minutes` (`max(watch_events*runtime, dest, source)`), recalculates series `total_watch_minutes`, records any discarded source `external_source_id` into `jellyfin_exclusions` (`INSERT OR IGNORE`) when `dest` already holds a distinct `external_source_id`, purges orphan `arr_push_<sourceID>` tasks, and re-syncs `title_credits` on `destID` via `syncCreditsTx` after `DELETE FROM titles WHERE id = sourceID` cascades source rows.
+4. **Title Merge Semantics (`TitleWriter.Merge`)**: Full merge invariants (COALESCE metadata transfer, movie/series status & watch-time rules, `jellyfin_exclusions` preservation, `arr_push_` cleanup, `syncCreditsTx`) live in [docs/dev/database-model.md](dev/database-model.md).
 5. **Frontend i18n & Hardcoded Text Prevention**: English is the source language for all code, components, tests, and comments. Hardcoded French strings or French comments outside `locales/fr.ts` are forbidden and systematically enforced by both `make test-front` (`src/i18n/i18n-audit.test.ts`) and `make lint-front` (`npm run lint:i18n`). Exclusions for legitimate proper names or specific test assertions require an explicit `// i18n-ignore` inline annotation.
 6. **Responsive Ergonomics & Desktop Navigation**: Viewports ≥ 1024px engage `Sidebar` (collapsible rail persisted in `localStorage`) and fluid shelf grid (`auto-fill, minmax(105px..160px, 1fr)`). Navigation state follows contextual highlighting (`getActiveTab`) where `/add` and `/admin/validate` preserve the `Explore` tab context, `/continue-watching` and `/coming-up` preserve `Collection`, and `/releases` preserves `Calendar`.
 7. **Opt-In Trusted Proxy Authentication (`internal/middleware/proxy_auth.go`)**: Disabled by default (`TRUSTED_PROXY_HEADER=""`). `CaptureRawRemoteIP` runs before `middleware.RealIP` in `internal/router/router.go` so `TRUSTED_PROXY_CIDRS` validates the raw TCP peer IP (never `X-Forwarded-For`). `UnifiedAuth` preserves API-key precedence before proxy-header lookup and sets `AuthTypeContextKey = "session"` for proxy-authenticated requests.

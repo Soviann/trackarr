@@ -1,6 +1,6 @@
 # User Guide & Troubleshooting
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 Welcome to the **Trackarr User Guide**. This document explains how to navigate, organize, and get the most out of your personal media tracking vault.
 
@@ -25,9 +25,9 @@ Welcome to the **Trackarr User Guide**. This document explains how to navigate, 
 The **Library** screen is your media command center:
 
 <div align="center">
-  <img src="screenshots/01-library.png" alt="Library Screen" width="300" />
+  <img src="../assets/screenshots/mobile/01-library.webp" alt="Library Screen" width="300" />
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="screenshots/05-filters-drawer.png" alt="Filters Drawer Open" width="300" />
+  <img src="../assets/screenshots/mobile/05-filters-drawer.webp" alt="Filters Drawer Open" width="300" />
 </div>
 
 ### Status Categories & Filters:
@@ -71,7 +71,7 @@ The **Library** screen is your media command center:
 - **Sorting Options**: 6 sort criteria (Last updated, Title, Release date, Rating, Date added, Last watched). Tap to activate; tap again to invert ascending/descending.
 
 ### Gestures & Shortcuts:
-- **Desktop Hover Card (`UX-1`)**: On desktop devices with fine pointers (`@media (hover: hover)`), hovering over any poster card for 280ms reveals an interactive floating hover card displaying the title synopsis, TMDB/AniList ratings, watch providers, ambient accent glow (`accent_hex`), and a direct `+1` button for the next episode.
+- **Desktop Hover Card**: On desktop devices with fine pointers (`@media (hover: hover)`), hovering over any poster card for 280ms reveals an interactive floating hover card displaying the title synopsis, TMDB/AniList ratings, watch providers, ambient accent glow (`accent_hex`), and a direct `+1` button for the next episode.
 - **Power User Keyboard Shortcuts**:
   - `Cmd+K` (Mac) or `Ctrl+K` (Windows/Linux): Instantly trigger universal search from anywhere.
   - `/`: Quick search trigger (when focus is not inside an active editable field).
@@ -79,7 +79,7 @@ The **Library** screen is your media command center:
   - `1..9`: On title detail, switch directly to the corresponding regular season number (Specials `S0` are excluded).
   - `Escape`: Dismiss open drawers (Filters, Actions, Hover Card) or exit multi-selection mode.
   - `Shift+Click`: Contiguous range multi-selection across library cards.
-- **Mobile Swipe-to-Complete Gesture (`UX-3`)**: On smartphones and touch screens, horizontally swipe any episode row with your thumb past the 64px threshold to mark it watched (or unwatched) with instantaneous haptic vibration feedback (`HAPTIC_SHORT`), avoiding the need to tap the small 18px checkbox.
+- **Mobile Swipe-to-Complete Gesture**: On smartphones and touch screens, horizontally swipe any episode row with your thumb past the 64px threshold to mark it watched (or unwatched) with instantaneous haptic vibration feedback (`HAPTIC_SHORT`), avoiding the need to tap the small 18px checkbox.
 - **Universal Undo Toast (`UndoSnackbar`)**: Any state-changing progression (`+1` quick mark, episode/movie watch mark, title deletion) triggers a floating snackbar with a 5-second perimeter radial countdown and haptic feedback (`[15, 30, 15]`), allowing 1-tap instant rollback.
 - **One-Tap Quick Progress & Saga Next-Up**: In the *Watching* list view or poster cards, tap the circular glassmorphic `+1` episode button (with generous 44×44px touch target) to immediately mark the next episode as watched without opening the title. In the Continue Watching queue, when `saga_chronological_next_up` is enabled (configurable in *Admin ➔ System Settings*), completed titles surface the next uncompleted chronological saga sequel with a distinct violet *Saga* badge, allowing instant movie quick-marking with undo.
 - **Multi-Selection Mode**: Long-press (~500ms) on any card to enter multi-selection mode with haptic feedback. Tap additional cards or `Shift+Click` a range to select them, then use the bottom action bar for bulk status changes or deletion.
@@ -121,7 +121,7 @@ The **Calendar** page (`/calendar`) provides a complete schedule of upcoming epi
 The **Stats** section offers rich analytics and automated annual retrospectives:
 
 <div align="center">
-  <img src="screenshots/06-stats.png" alt="Stats & Analytics Dashboard" width="300" />
+  <img src="../assets/screenshots/mobile/06-stats.webp" alt="Stats & Analytics Dashboard" width="300" />
 </div>
 
 ### Global Analytics & Filterable Insights (`/stats`)
@@ -152,9 +152,9 @@ The **Stats** section offers rich analytics and automated annual retrospectives:
 ## 2. Managing Titles & Episodes
 
 <div align="center">
-  <img src="screenshots/03-title-detail.png" alt="Title Details View" width="300" />
+  <img src="../assets/screenshots/mobile/03-title-detail.webp" alt="Title Details View" width="300" />
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="screenshots/02-continue-watching.png" alt="Continue Watching Queue" width="300" />
+  <img src="../assets/screenshots/mobile/02-continue-watching.webp" alt="Continue Watching Queue" width="300" />
 </div>
 
 Opening a title displays its rich details:
@@ -166,11 +166,11 @@ Opening a title displays its rich details:
   - **Unrated Title**: A responsive 1-tap touch strip of buttons (`1` to `10`) is displayed directly on the rating card for instant scoring without opening a drawer, automatically syncing with AniList in the background. When *Auto-open IMDb when rating* (`auto_open_imdb_on_rate`) is enabled in *Admin ➔ System Settings*, rating a title with an IMDb ID also opens its IMDb page in a new tab automatically.
   - **Rated Title**: Displays a clean, prominent rating (`MY RATING: 8/10`) alongside community ratings (TMDB, AniList) and an *« Edit »* button to open the rating bottom sheet for modifications or IMDb sync (`Save & rate` remains available regardless of the auto-open setting).
   - **Jellyfin Rating Ingestion**: When rating a movie or series in Jellyfin, a `UserDataSaved` webhook notification automatically syncs your rating to Trackarr (normalized to the 1–10 scale) and triggers downstream AniList sync.
-  - **Initial Jellyfin Rating Sync**: Run `make jellyfin-sync-ratings` (or CLI `trackarr sync-jellyfin-ratings`) to cross-reference and push all existing Trackarr ratings to your Jellyfin user profile.
+  - **Initial Jellyfin Rating Sync**: Run the **Sync All Ratings to Jellyfin** button in `/admin/jellyfin` (or `docker exec -t trackarr trackarr sync-jellyfin-ratings`) (or CLI `trackarr sync-jellyfin-ratings`) to cross-reference and push all existing Trackarr ratings to your Jellyfin user profile.
 - **Cast & Crew**: Separated display of key crew (localized **Director**, **Writer**, including TV show creators, and **Composer** roles) and top-20 **Actors** with a progressive *Show more / Show less* toggle above 10 actors. Tapping any person opens their **Person** filmography view (`/person/:name?role=...`) pre-filtered to that role.
 - **Media Management & History**: Status badge, add and last watched dates, cumulative watch time, original title, a `×N` watch count badge on the **Watch History** hub row when a title has been watched multiple times, a `▶ Trailer` button in the **Overview** header (when a trailer is available), a **Check Prowlarr** shortcut on the **Radarr / Sonarr** row for undownloaded watchlist items, and grouped watch history sessions (e.g. `S1 E1–4 · Apr 12`).
 - **Manual Rewatches (`+ Rewatch` / `+ Revisionnage`)**: Completed titles expose a **+ Rewatch** button in the header of the **Watch History** drawer (accessible on both mobile and desktop). Tapping it opens a slide-up sheet to log a rewatch date for movies, or choose a scope (**Full series**, **Specific season**, or **Single episode**) and date for series and anime. This updates watch count, total watch time, and last watched date while leaving Trackarr Wrapped's automatic rewatch stats unaffected.
-- **Studio Bento Seasons & Episodes (`UX-2`)**: On widescreen monitors (≥ 1024px), seasons and episodes are structured as a 2-column Studio Bento Box: the left column provides a dedicated season rail with completion gauges, total counts, and the batch toggle, while the right column hosts an internally scrollable episode list (max-height 520px). Regular seasons (`S1`, `S2`, …) appear first and **Specials** (`S0`, labeled **Spéciaux** in French) appear last, selectable by clicking the tab (or shown by default when a series has only Specials) and excluded from the `1..9` and `0` keyboard shortcuts. On touch screens, horizontal thumb swipe on episode rows (`UX-3`) toggles watch state with haptic feedback.
+- **Studio Bento Seasons & Episodes**: On widescreen monitors (≥ 1024px), seasons and episodes are structured as a 2-column Studio Bento Box: the left column provides a dedicated season rail with completion gauges, total counts, and the batch toggle, while the right column hosts an internally scrollable episode list (max-height 520px). Regular seasons (`S1`, `S2`, …) appear first and **Specials** (`S0`, labeled **Spéciaux** in French) appear last, selectable by clicking the tab (or shown by default when a series has only Specials) and excluded from the `1..9` and `0` keyboard shortcuts. On touch screens, horizontal thumb swipe on episode rows toggles watch state with haptic feedback.
   - **Mark up to here (N)**: Click an episode row (or focus it and press `Enter` or `Space`) to expand it, then tap **Mark up to here (N)** to mark every unwatched episode up to and including that row in the active season (already-watched episodes are skipped, and the row expands even without a synopsis or runtime). When the **Spoiler shield** is enabled on an unwatched episode, the first activation reveals the episode title and the second expands the panel with the button. The update runs optimistically and offers a 5-second Undo toast to revert the exact episodes marked.
   - **Season Batch Watched Toggle**: A dedicated batch checkbox header aligned with the episode checkbox column (`18px`) allows toggling an entire season as watched or unwatched in a single tap, supported by optimistic UI updates and universal undo notification.
   - **Immediate Metadata Refresh**: Tapping **Actions ➔ More ➔ Refresh Metadata** performs a synchronous update (`?sync=true`), immediately refreshing the cover art, season trees, and air dates in place without needing a manual page reload.
@@ -197,7 +197,7 @@ Opening a title displays its rich details:
 Adding media to Trackarr is fast and versatile:
 
 <div align="center">
-  <img src="screenshots/04-search.png" alt="Instant Live Search & Discovery" width="300" />
+  <img src="../assets/screenshots/mobile/04-search.webp" alt="Instant Live Search & Discovery" width="300" />
 </div>
 
 1. **Unified Search & Live Discovery (`/search`, "Explore" Tab)**:
@@ -269,7 +269,7 @@ Duplicate entries can appear across imports or unconfirmed matches (duplicate mo
 ## 6. Arr Stack (Radarr, Sonarr, Prowlarr)
 
 <div align="center">
-  <img src="screenshots/07-admin.png" alt="Admin and Integrations Dashboard" width="300" />
+  <img src="../assets/screenshots/mobile/07-admin.webp" alt="Admin and Integrations Dashboard" width="300" />
 </div>
 
 Trackarr bridges media tracking with your download managers:
@@ -330,7 +330,7 @@ When AniList OAuth is connected:
 > **Answer**: No. Trackarr computes an event fingerprint (media ID + title + timestamp window) and discards duplicate scrobble events received within a short threshold.
 
 ### How do Jellyfin ratings sync with Trackarr?
-> **Answer**: Inbound ratings from Jellyfin are captured via the Jellyfin Webhook plugin configured with the `UserDataSaved` notification type and `"rating": "{{Rating}}"` in its JSON payload. Scores are clamped and normalized to Trackarr's 1–10 scale. To populate your Jellyfin library with ratings already saved in Trackarr, run `make jellyfin-sync-ratings` (supports dry-run mode via `DRY_RUN=1`) or use **Sync All Ratings to Jellyfin** in **Admin ➔ Media Servers (`/admin/jellyfin`)**.
+> **Answer**: Inbound ratings from Jellyfin are captured via the Jellyfin Webhook plugin configured with the `UserDataSaved` notification type and `"rating": "{{Rating}}"` in its JSON payload. Scores are clamped and normalized to Trackarr's 1–10 scale. To populate your Jellyfin library with ratings already saved in Trackarr, run the **Sync All Ratings to Jellyfin** button in `/admin/jellyfin` (or `docker exec -t trackarr trackarr sync-jellyfin-ratings`) (supports dry-run mode via `DRY_RUN=1`) or use **Sync All Ratings to Jellyfin** in **Admin ➔ Media Servers (`/admin/jellyfin`)**.
 
 ### How do unwatched and already-watched Jellyfin media appear in Trackarr?
 > **Answer**: Trackarr supports real-time webhook additions, scheduled unwatched sync, and manual watched catchup:

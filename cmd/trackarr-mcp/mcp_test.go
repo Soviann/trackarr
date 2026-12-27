@@ -1457,8 +1457,8 @@ func TestTools_V3WriteShareRefreshParity(t *testing.T) {
 		require.NotNil(t, lastBody.Watched)
 		assert.False(t, *lastBody.Watched)
 
-		// Boundary: >4096-byte payload rejected client-side before HTTP request
-		tooManyIDs := make([]any, 600)
+		// Boundary: >32768-byte payload rejected client-side before HTTP request
+		tooManyIDs := make([]any, 5000)
 		for i := range tooManyIDs {
 			tooManyIDs[i] = 100000 + i
 		}
@@ -1471,7 +1471,7 @@ func TestTools_V3WriteShareRefreshParity(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.True(t, res.IsError)
-		assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "4096")
+		assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "32768")
 		assert.Contains(t, res.Content[0].(mcp.TextContent).Text, "split")
 		assert.Equal(t, before, hitCount)
 

@@ -5,7 +5,7 @@ Welcome to **Trackarr** (`github.com/Soviann/trackarr`). This document provides 
 ---
 
 ## 🏗️ Project Overview
-- **Backend**: Go 1.24, `chi` router, SQLite with WAL mode & FTS5 full-text search.
+- **Backend**: Go 1.26.0, `chi` router, SQLite with WAL mode & FTS5 full-text search.
 - **Frontend**: Preact 11, TypeScript (strict mode), Vite, CSS Modules, PWA Service Worker.
 - **Runtime**: Docker Compose containerized environment.
 
@@ -14,13 +14,14 @@ Welcome to **Trackarr** (`github.com/Soviann/trackarr`). This document provides 
 ## 🎯 Approach & Core Rules
 - **Key Context Sources**: Always check `docs/patterns.md` and topic guides in `docs/` (`docs/INDEX.md`) to understand domain logic, routes, and data flows before proposing changes.
 - **Keep Documentation Synchronized**: Use domain reasoning to identify and update all impacted documentation:
-  - `docs/patterns.md` when routes, services, repositories, models, or UI components change.
-  - `docs/llm.md` when database schemas, models, or API endpoints change.
-  - The relevant topic guide in `docs/` (or `docs/dev/` via `docs/INDEX.md`) when adding or modifying domain features.
-- **Systematic Documentation Sweep**: Never limit doc updates to only the single primary guide or patterns.md. Before wrapping any feature, fix, or plan, proactively run a sweep across all topic guides cataloged in `docs/INDEX.md` (`docs/overview.md`, `docs/user-guide.md`, `docs/api-setup.md`, `docs/integrations.md`, `docs/deployment.md`, `docs/maintenance.md`, `docs/llm.md`) and perform a keyword search (`grep`) across `docs/` for any modified domain terms or components (e.g. `matching`, `gemini`, `scrobble`, `search`) to guarantee collateral references are kept up to date without waiting for the user to ask.
-- **Documentation Verification Pass**: Once documentation is edited, systematically perform a review pass to ensure zero broken references, no missing links, and full consistency between the documentation and the actual implementation.
+  - `docs/patterns.md` when routes, services, repositories, models, or UI components change (keep entries concise: 1-line File Map + pointers).
+  - `docs/dev/api-reference.md` when API endpoints change.
+  - `docs/ai/llm.md` when cross-cutting invariants or core architecture change.
+  - The relevant topic guide under `docs/user/`, `docs/ops/`, or `docs/dev/` (see `docs/INDEX.md`) when adding or modifying domain features.
+- **Systematic Documentation Sweep**: Never limit doc updates to only the single primary guide or `patterns.md`. Before wrapping any feature, fix, or plan, sweep impacted guides cataloged in `docs/INDEX.md` and `grep` across `docs/` for modified domain terms or components to keep collateral references accurate.
+- **Documentation Verification Pass**: Once documentation is edited, verify zero broken links, no stale paths, and full consistency between docs and code.
 - **Bundle Documentation with Code**: Never commit documentation updates in a separate trailing commit; always stage and commit documentation changes atomically with the implementation code in the same working commit.
-- **Maintain Changelog**: Keep `CHANGELOG.md` updated with notable user-facing changes, improvements, and fixes under `## [Unreleased]` following the [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) standard.
+- **Maintain Changelog**: Keep `CHANGELOG.md` updated in **English** with notable user-facing changes under `## [Unreleased]` following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Never Release or Tag Autonomously**: Never create git tags, bump release versions, push tags, or trigger deployments on your own initiative. Releases and deployments must strictly be initiated only when explicitly instructed by the user.
 - **Robustness Over Ease**: Prefer correct, resilient solutions over quick workarounds.
 - **No Exploratory Waste**: When working on specific files or symbols, navigate and read targeted files directly.
@@ -37,7 +38,7 @@ All build, test, and lint commands run inside the Docker container via `Makefile
 - `make test` : Run all backend Go unit tests with in-memory SQLite and FTS5 tags.
 - `make test-front` : Run frontend unit tests (Vitest) and compile the production Vite build into `frontend/dist`.
 - `make lint` : Run Go linter (`golangci-lint`).
-- `make lint-front` : Run TypeScript compiler type check (`tsc`).
+- `make lint-front` : Run TypeScript compiler type check (`tsc`) and i18n parity check (`npm run lint:i18n`).
 - `make fmt` : Format Go source code with `gofmt`.
 - `make build` : Build the standalone Go production binary.
 - `make build-mcp` : Build the standalone MCP server binary (`./tmp/trackarr-mcp`).
@@ -71,7 +72,7 @@ All build, test, and lint commands run inside the Docker container via `Makefile
 - **Strict Typing**: No `any` types. Shared data interfaces live in `frontend/src/types.ts`.
 - **Internationalization (i18n)**: English is the default source language for all frontend code, components, tests, and comments. Never hardcode French (or other non-English) strings directly in TSX/JSX components. All user-facing UI labels, placeholders, buttons, badges, and error messages must be defined in `frontend/src/i18n/locales/en.ts` (English) and translated in `frontend/src/i18n/locales/fr.ts` (French), accessed via `useTranslation()`.
 - **Centralized Routing**: Use `routeTo.*` builders and `ROUTE_PATHS` defined in `frontend/src/routes.ts` for all navigation and link URLs.
-- **Styling**: Component-scoped CSS modules (`ComponentName.module.css`). Use theme variables defined in `frontend/src/theme.ts` / `index.css`.
+- **Styling**: Component-scoped CSS modules (`ComponentName.module.css`). Use design tokens defined in `frontend/src/tokens.css`.
 - **PWA & Cache Invalidation**: The Service Worker aggressively caches static assets. When verifying frontend changes in the browser, append a timestamp query parameter (e.g. `?t=$(date +%s)`) to bust the cache.
 - **Live Rebuild**: After running `make test-front`, touch `main.go` to trigger `air` re-embedding `frontend/dist`.
 

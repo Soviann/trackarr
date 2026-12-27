@@ -1,12 +1,12 @@
 # API Setup & Credentials Guide
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 ---
 
 This guide walks you through obtaining and configuring every external API key and integration supported by **Trackarr**.
 
-All API keys can be set either via environment variables (`.env` / `.env.local` / Docker environment) or configured directly inside Trackarr via the **Admin Dashboard** (`/admin/settings` and `/admin/anilist`).
+All API keys can be set either via environment variables (`.env` / `.env.local` / Docker environment) or configured directly inside Trackarr via the **Admin Dashboard** (`/admin/settings`, `/admin/anilist`, `/admin/arr`, `/admin/notifications`, and `/admin/auth`).
 
 ---
 
@@ -17,6 +17,7 @@ All API keys can be set either via environment variables (`.env` / `.env.local` 
 4. [TheTVDB API](#4-thetvdb-api) *(Optional fallback for TV metadata)*
 5. [Radarr / Sonarr / Prowlarr (*arr Stack)](#5-radarr--sonarr--prowlarr-arr-stack) *(Optional media management)*
 6. [Web Push (VAPID Keys)](#6-web-push-vapid-keys) *(Optional for Push Notifications)*
+7. [Trackarr API Keys & MCP Server (`trackarr-mcp`)](#7-trackarr-api-keys--mcp-server-trackarr-mcp) *(Optional for Automation & AI Assistants)*
 
 ---
 
@@ -162,4 +163,4 @@ To connect AI assistants or external scripts to Trackarr, generate a scoped API 
 - **Library scopes**: `library:read`, `library:write`, `library:delete`
 - **Arr scopes**: `arr:read`, `arr:write`
 
-See the [Native Go MCP Server Guide](./dev/mcp-server.md) for `stdio` and Streamable HTTP (`-transport http`, `-auth-token`) setup instructions.
+See the [Native Go MCP Server Guide](../dev/mcp-server.md) for `stdio` and Streamable HTTP (`-transport http`, `-auth-token`) setup instructions.

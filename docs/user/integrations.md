@@ -1,10 +1,30 @@
 # Integrations & Webhooks
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 This guide covers real-time webhooks, media server scrobbling (Jellyfin / Plex), AniList bidirectional sync, the Radarr / Sonarr (*arr) stack, and streaming watch providers.
 
 ---
+
+## 📑 Table of Contents
+1. [Jellyfin & Plex Webhook Scrobbling](#1-jellyfin--plex-webhook-scrobbling)
+2. [AniList Synchronization](#2-anilist-synchronization)
+3. [Radarr & Sonarr (*arr Stack)](#3-radarr--sonarr-arr-stack)
+4. [Streaming Watch Providers](#4-streaming-watch-providers)
+5. [Multi-Channel Notification Router](#5-multi-channel-notification-router)
+
+### Scrobble & Sync Flow
+
+```mermaid
+flowchart LR
+    Media["Jellyfin / Plex / *arr"] -->|Webhook| Hook["Trackarr Webhook Handler"]
+    Hook --> Match["Match & Deduplicate"]
+    Match --> Tx["SQLite Write Tx"]
+    Tx --> Post["Post-Commit Side Effects"]
+    Post --> Ani["AniList Push"]
+    Post --> SSE["Live UI (SSE)"]
+    Post --> Notif["Notifications / Quiet Hours"]
+```
 
 ## 1. Jellyfin & Plex Webhook Scrobbling
 

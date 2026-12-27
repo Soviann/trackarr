@@ -7,7 +7,7 @@
 
   [![CI](https://github.com/Soviann/trackarr/actions/workflows/ci.yml/badge.svg)](https://github.com/Soviann/trackarr/actions/workflows/ci.yml)
   [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-  [![Go Version](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go)](go.mod)
+  [![Go Version](https://img.shields.io/badge/Go-1.26.0-00ADD8?logo=go)](go.mod)
   [![Docker](https://img.shields.io/badge/Docker-Multi--Arch-2496ED?logo=docker)](https://ghcr.io/soviann/trackarr)
 </div>
 
@@ -16,48 +16,48 @@
 ## 📸 Showcase
 
 <div align="center">
-  <video src="docs/assets/trackarr-preview.mp4" poster="docs/assets/trackarr-preview.jpg" controls width="100%">
-    <a href="docs/assets/trackarr-preview.mp4">▶ Watch the Trackarr Overview Video</a>
+  <video src="docs/assets/preview/trackarr-preview.mp4" poster="docs/assets/preview/trackarr-preview.jpg" controls width="100%">
+    <a href="docs/assets/preview/trackarr-preview.mp4">▶ Watch the Trackarr Overview Video</a>
   </video>
   <br /><br />
   <table>
     <tr>
       <td align="center" width="33%">
-        <img src="docs/screenshots/01-library.png" alt="Library Grid & Stats" width="100%" />
+        <img src="docs/assets/screenshots/mobile/01-library.webp" alt="Library Grid & Stats" width="100%" />
         <br />
         <sub><b>Library & Quick Stats</b></sub>
       </td>
       <td align="center" width="33%">
-        <img src="docs/screenshots/02-continue-watching.png" alt="Continue Watching Queue" width="100%" />
+        <img src="docs/assets/screenshots/mobile/02-continue-watching.webp" alt="Continue Watching Queue" width="100%" />
         <br />
         <sub><b>Continue Watching Queue</b></sub>
       </td>
       <td align="center" width="33%">
-        <img src="docs/screenshots/03-title-detail.png" alt="Title Detail & Ratings" width="100%" />
+        <img src="docs/assets/screenshots/mobile/03-title-detail.webp" alt="Title Detail & Ratings" width="100%" />
         <br />
         <sub><b>Title Details & Hero Backdrop</b></sub>
       </td>
     </tr>
     <tr>
       <td align="center" width="33%">
-        <img src="docs/screenshots/04-search.png" alt="Instant Live Search" width="100%" />
+        <img src="docs/assets/screenshots/mobile/04-search.webp" alt="Instant Live Search" width="100%" />
         <br />
         <sub><b>Live Instant Search</b></sub>
       </td>
       <td align="center" width="33%">
-        <img src="docs/screenshots/05-filters-drawer.png" alt="Advanced Filters Drawer" width="100%" />
+        <img src="docs/assets/screenshots/mobile/05-filters-drawer.webp" alt="Advanced Filters Drawer" width="100%" />
         <br />
         <sub><b>Filters & Multi-Criteria Sorting</b></sub>
       </td>
       <td align="center" width="33%">
-        <img src="docs/screenshots/06-stats.png" alt="Stats & Analytics" width="100%" />
+        <img src="docs/assets/screenshots/mobile/06-stats.webp" alt="Stats & Analytics" width="100%" />
         <br />
         <sub><b>Stats & Analytics Dashboard</b></sub>
       </td>
     </tr>
   </table>
   <br />
-  <img src="docs/screenshots/08-desktop-library.png" alt="Desktop Fluid Grid & Lateral Navigation" width="100%" />
+  <img src="docs/assets/screenshots/desktop/01-library.webp" alt="Desktop Fluid Grid & Lateral Navigation" width="100%" />
   <br />
   <sub><b>Desktop Fluid Grid & Collapsible Sidebar (≥ 1024px)</b></sub>
 </div>
@@ -109,7 +109,7 @@ services:
       # Optional: Pre-configure OAuth / TMDB keys (can also be configured via /admin UI)
       # - TMDB_API_KEY=your_tmdb_api_key
       # - GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
-      # - GOOGLE_ALLOWED_EMAIL=you@gmail.com
+      # - GOOGLE_ALLOWED_EMAIL=user@example.com
     volumes:
       - ./data:/data
       # Optional: Mount custom init scripts (runs on container startup)
@@ -123,6 +123,8 @@ docker compose up -d
 ```
 
 Open `https://<your-trackarr-url>` (or `http://<server-ip>:8080`) in your browser to access the initial setup wizard.
+
+> **Note:** HTTPS is required for PWA installation, Web Push notifications, and `Share to Trackarr` (except on `http://localhost`).
 
 ### 🔌 Custom Startup & Init Scripts
 
@@ -160,13 +162,19 @@ make lint-front  # TypeScript type-checking
 
 Detailed guides and specifications are available in the [`docs/`](docs/INDEX.md) folder:
 
-- [**Overview & Project Scope**](docs/overview.md): Core capabilities, non-goals, and mobile PWA installation.
-- [**User Guide & Troubleshooting**](docs/user-guide.md): Gestures, library organization, rating system, and troubleshooting.
-- [**Integrations & Webhooks**](docs/integrations.md): Jellyfin & Plex webhook setup, AniList OAuth configuration, and Radarr/Sonarr setup.
+### For Users & Self-Hosters
+- [**Overview & Project Scope**](docs/user/overview.md): Core capabilities, non-goals, and mobile PWA installation.
+- [**User Guide & Troubleshooting**](docs/user/user-guide.md): Gestures, library organization, rating system, and troubleshooting.
+- [**Integrations & Webhooks**](docs/user/integrations.md): Jellyfin & Plex webhook setup, AniList OAuth, notifications, and Radarr/Sonarr setup.
+- [**API Setup & Credentials**](docs/ops/api-setup.md): How to obtain TMDB, TVDB, Gemini AI, AniList, *arr, and MCP API keys.
+- [**Deployment & Updates**](docs/ops/deployment.md): Production deployment on NAS/VPS, reverse proxy, topology diagram, and troubleshooting.
+- [**Maintenance & Backups**](docs/ops/maintenance.md): Exports/imports, SQLite backups, daily cron, and CLI commands.
+
+### For Developers & AI Assistants
+- [**Codebase Map & Patterns**](docs/patterns.md): Architecture map, conventions, and topic routing.
+- [**API Reference**](docs/dev/api-reference.md): Single authoritative list of all HTTP endpoints.
 - [**Matching Pipeline & AI**](docs/dev/matching-pipeline.md): How titles are matched and reconciled via Gemini AI.
 - [**AniList Synchronization**](docs/dev/anilist-sync.md): Multi-part anime mapping and synchronization lifecycle.
-- [**Deployment & Backups**](docs/deployment.md): Production deployment on NAS/VPS and SQLite backup guidelines.
-- [**Architecture & Patterns**](docs/patterns.md): System architecture, database conventions, and design patterns.
 
 ---
 
