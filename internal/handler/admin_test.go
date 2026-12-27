@@ -747,7 +747,7 @@ func TestAdminHandler_RunSchedulerJob(t *testing.T) {
 		sched := service.NewScheduler(db, nil, nil, nil, nil)
 		sched.SetShutdownWG(&wg)
 
-		h := handler.NewAdminHandler(nil, db, repository.NewTaskRepository(db), repository.NewTitleRepository(db), repository.NewSettingRepository(db), nil, nil)
+		h := handler.NewAdminHandler(nil, db, repository.NewTaskRepository(db), repository.NewTitleRepository(db), repository.NewSettingRepository(db), nil, nil) //nolint:staticcheck // intentionally exercises nil serverCtx fallback
 		h.SetShutdownWG(&wg)
 		h.SetDiagnosticsDeps("", nil, sched, nil)
 
