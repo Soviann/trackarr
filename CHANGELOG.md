@@ -6,6 +6,20 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 
 ## [Unreleased]
 
+## [v1.46.1] — 2026-12-27
+
+### Fixed
+- **MCP batch-watch payload cap alignment (`cmd/trackarr-mcp`)**: raised the client-side JSON payload cap and tool description from `4,096` to `32,768` bytes to match the backend limit in `POST /api/titles/{titleID}/episodes/batch-watch`.
+
+### Changed
+- **Documentation reorganization & token efficiency**:
+  - Split `docs/` by audience (`docs/user/`, `docs/ops/`, `docs/dev/`, `docs/ai/`, `docs/archive/`, `docs/assets/`) and updated `docs/INDEX.md` and `README.md`.
+  - Consolidated all 152 HTTP routes into a single authoritative `docs/dev/api-reference.md`, slimmed `docs/patterns.md`, and turned `docs/ai/llm.md` into a compact invariants card (−65% startup LLM context tokens; −96% for `llm.md`).
+  - Archived pre-`v1.40.0` changelog entries into `docs/archive/changelog-2026-08-to-12.md` (−85% `CHANGELOG.md` size), removed completed 2026 roadmaps, and adopted an **English-only** policy for all active docs and future changelog entries.
+  - Added Tables of Contents to the Integrations and Maintenance guides, deployment troubleshooting and SSE Nginx config, `PUBLIC_URL` in `.env.example`, `factory/jobs/` in `.gitignore`, and 3 Mermaid diagrams (deployment topology, scrobble/sync flow, and database ER diagram).
+  - Updated stale references (`Go 1.26.0`, `tokens.css`, `AdminBackups.tsx`, passkey routes, `make lint-front` i18n check, and `api-setup.md` TOC).
+- **Compressed WebP screenshots**: converted all 8 English UI screenshots from PNG to WebP (`8.64 MB` → `1.18 MB`, −86%) and added `scripts/capture-screenshots.mjs` for repeatable mobile and desktop captures.
+
 ## [v1.46.0] — 2026-12-27
 
 ### Ajouté
