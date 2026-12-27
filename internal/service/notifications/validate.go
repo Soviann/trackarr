@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var blockedMetadataHosts = map[string]bool{
@@ -87,6 +88,25 @@ func ResolveDeepLink(publicBaseURL, rawPath string) string {
 		rawPath = "/" + rawPath
 	}
 	return baseStr + rawPath
+}
+
+// SanitizeNotificationURL permits only empty strings or safe relative in-app
+// paths starting with "/" (and not "//" or "/\"), rejecting control characters,
+// unsafe schemes, protocol-relative URLs, and external origins.
+func SanitizeNotificationURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, `/\`) {
+		return ""
+	}
+	return trimmed
 }
 
 // NewSafeHTTPClient builds an http.Client capped at timeout whose CheckRedirect

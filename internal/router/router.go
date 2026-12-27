@@ -70,9 +70,21 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 		}
 	}
 
+	if eventBroker == nil {
+		eventBroker = service.NewEventBroker()
+	}
+	if bgSvc != nil {
+		bgSvc.SetEventBroker(eventBroker)
+	}
+
 	notifDispatcher := sharedDispatcher
 	if notifDispatcher == nil {
-		notifDispatcher = notifications.NewDispatcher(settingReadRepo, webPushBackend)
+		notifDispatcher = notifications.NewDispatcher(
+			settingReadRepo,
+			webPushBackend,
+			notifications.WithLogDB(writeDB),
+			notifications.WithEventPublisher(eventBroker.Publish),
+		)
 		if bgSvc != nil {
 			bgSvc.SetPushNotifier(notifDispatcher)
 		}
@@ -85,13 +97,6 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 		tmdbClient = pipeline.TMDB()
 	}
 	backfillSvc := service.NewBackfillService(writeDB, tmdbClient)
-
-	if eventBroker == nil {
-		eventBroker = service.NewEventBroker()
-	}
-	if bgSvc != nil {
-		bgSvc.SetEventBroker(eventBroker)
-	}
 
 	titleSvc := service.NewTitleService(writeDB, titleRepo, taskRepo, pipeline)
 	libSvc := service.NewLibraryService(writeDB, titleRepo, seasonRepo, episodeRepo, eventRepo, settingRepo, pushSvc, backfillSvc, pipeline)
@@ -147,6 +152,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 	arrWebhookSvc.SetEventBroker(eventBroker)
 	webhooks := handler.NewWebhookHandler(jellyfinSvc, plexSvc, arrWebhookSvc, cfg.JellyfinWebhookSecret, cfg.PlexWebhookSecret, cfg.ArrWebhookSecret, cfg.WebhookSecret)
 	push := handler.NewPushHandler(pushSvc)
+	notificationsHandler := handler.NewNotificationHandler(writeDB, readDB, eventBroker)
 	anilistAuth := handler.NewAniListAuthHandler(writeDB, settingRepo, cfg.AniListClientID)
 	anilistSyncSvc := service.NewAniListSyncService(writeDB, readDB, anilistClient, notifDispatcher, nil)
 	adminAniList := handler.NewAdminAniListHandler(anilistSyncSvc)
@@ -283,6 +289,11 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 
 			r.Post("/push/subscribe", httputil.WrapHandler(push.Subscribe))
 			r.Delete("/push/subscribe", httputil.WrapHandler(push.Unsubscribe))
+
+			// Register static /read-all before /{id}/read so chi routes it correctly.
+			r.Get("/notifications", httputil.WrapHandler(notificationsHandler.List))
+			r.Post("/notifications/read-all", httputil.WrapHandler(notificationsHandler.MarkAllRead))
+			r.Post("/notifications/{id}/read", httputil.WrapHandler(notificationsHandler.MarkRead))
 
 			r.Get("/anilist/auth", httputil.WrapHandler(anilistAuth.Authorize))
 			r.Post("/anilist/token", httputil.WrapHandler(anilistAuth.SaveToken))

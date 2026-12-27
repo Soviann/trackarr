@@ -11,7 +11,9 @@ import { colors } from '../theme'
 import { useTitleStore, hasActiveFilters } from '../store'
 import { routeTo } from '../routes'
 import { useTranslation } from '../i18n'
+import { useNotificationBell } from '../context/NotificationContext'
 import { browserNav, useProxyAuthConfig } from '../utils/proxyAuth'
+import { NotificationBell } from '../components/NotificationBell'
 import { TitleCard } from '../components/TitleCard'
 import { PosterCard } from '../components/PosterCard'
 import { ErrorBanner } from '../components/ErrorBanner'
@@ -144,6 +146,7 @@ function LoadMoreButton({ onClick, loading }: { onClick: () => void; loading: bo
 export function Library({ path: _path, filterOpen = false }: { path?: string; filterOpen?: boolean }) {
   const { t } = useTranslation()
   const proxyAuth = useProxyAuthConfig()
+  const notifications = useNotificationBell()
   const titles = useTitleStore(s => s.titles)
   const total = useTitleStore(s => s.total)
   const hasMore = useTitleStore(s => s.hasMore)
@@ -407,28 +410,35 @@ export function Library({ path: _path, filterOpen = false }: { path?: string; fi
           <span className={s.brandDivider}>/</span>
           <span className={s.headerTitle}>{t('library.title')}</span>
         </div>
-        {(!proxyAuth.enabled || Boolean(proxyAuth.logoutUrl)) && (
-          <button
-            onClick={async () => {
-              if (proxyAuth.enabled) {
-                if (proxyAuth.logoutUrl) {
-                  browserNav.assign(proxyAuth.logoutUrl)
+        <div className={s.headerActions}>
+          <NotificationBell
+            variant="header"
+            unreadCount={notifications.unreadCount}
+            onClick={notifications.open}
+          />
+          {(!proxyAuth.enabled || Boolean(proxyAuth.logoutUrl)) && (
+            <button
+              onClick={async () => {
+                if (proxyAuth.enabled) {
+                  if (proxyAuth.logoutUrl) {
+                    browserNav.assign(proxyAuth.logoutUrl)
+                  }
+                  return
                 }
-                return
-              }
-              await apiFetch('/auth/logout', { method: 'POST' })
-              route(routeTo.login())
-            }}
-            className={s.logoutBtn}
-            aria-label={t('auth.logout')}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={colors.inkDim} stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-          </button>
-        )}
+                await apiFetch('/auth/logout', { method: 'POST' })
+                route(routeTo.login())
+              }}
+              className={s.logoutBtn}
+              aria-label={t('auth.logout')}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={colors.inkDim} stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} onRetry={invalidate} />}

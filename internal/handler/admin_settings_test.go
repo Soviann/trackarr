@@ -914,3 +914,104 @@ func TestCatchupJellyfinWatched(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, rrNil.Code)
 	})
 }
+
+func TestSystemSettings_QuietHours(t *testing.T) {
+	t.Run("defaults when unset", func(t *testing.T) {
+		_, _, _, h := setupAdminSettingsTestEnv(t)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/system-settings", nil)
+		rr := httptest.NewRecorder()
+		httputil.WrapHandler(h.GetSystemSettings)(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+
+		var resp handler.SystemSettingsResponse
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+		assert.False(t, resp.NotifQuietEnabled)
+		assert.Equal(t, "23:00", resp.NotifQuietStart)
+		assert.Equal(t, "08:00", resp.NotifQuietEnd)
+		assert.True(t, resp.NotifMorningDigest)
+	})
+
+	t.Run("save and read roundtrip including boundaries", func(t *testing.T) {
+		db, settings, _, h := setupAdminSettingsTestEnv(t)
+
+		putBody := `{
+			"notif_quiet_enabled": " true ",
+			"notif_quiet_start": " 00:00 ",
+			"notif_quiet_end": "23:59",
+			"notif_morning_digest": "false"
+		}`
+		putReq := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(putBody))
+		putRR := httptest.NewRecorder()
+		httputil.WrapHandler(h.UpdateSystemSettings)(putRR, putReq)
+		require.Equal(t, http.StatusNoContent, putRR.Code)
+
+		getReq := httptest.NewRequest(http.MethodGet, "/api/admin/system-settings", nil)
+		getRR := httptest.NewRecorder()
+		httputil.WrapHandler(h.GetSystemSettings)(getRR, getReq)
+		require.Equal(t, http.StatusOK, getRR.Code)
+
+		var resp handler.SystemSettingsResponse
+		require.NoError(t, json.NewDecoder(getRR.Body).Decode(&resp))
+		assert.True(t, resp.NotifQuietEnabled)
+		assert.Equal(t, "00:00", resp.NotifQuietStart)
+		assert.Equal(t, "23:59", resp.NotifQuietEnd)
+		assert.False(t, resp.NotifMorningDigest)
+
+		// Also verify nil reloader fallback reads trimmed defaults for blank values.
+		testutil.SetSetting(t, db, repository.SettingKeyNotifQuietStart, "   ")
+		testutil.SetSetting(t, db, repository.SettingKeyNotifQuietEnd, "")
+		noReloader := handler.NewAdminSettingsHandler(db, settings, nil)
+		req2 := httptest.NewRequest(http.MethodGet, "/api/admin/system-settings", nil)
+		rr2 := httptest.NewRecorder()
+		httputil.WrapHandler(noReloader.GetSystemSettings)(rr2, req2)
+		require.Equal(t, http.StatusOK, rr2.Code)
+
+		var resp2 handler.SystemSettingsResponse
+		require.NoError(t, json.NewDecoder(rr2.Body).Decode(&resp2))
+		assert.Equal(t, "23:00", resp2.NotifQuietStart)
+		assert.Equal(t, "08:00", resp2.NotifQuietEnd)
+	})
+
+	t.Run("rejects invalid times and booleans atomically with 400", func(t *testing.T) {
+		badCases := []struct {
+			name string
+			body string
+		}{
+			{name: "start hour 25", body: `{"notif_quiet_enabled":"true","notif_quiet_start":"25:00"}`},
+			{name: "start hour 24", body: `{"notif_quiet_start":"24:00"}`},
+			{name: "single digit hour", body: `{"notif_quiet_start":"8:00"}`},
+			{name: "end minute 60", body: `{"notif_quiet_end":"12:60"}`},
+			{name: "seconds included", body: `{"notif_quiet_end":"23:00:00"}`},
+			{name: "non-time string", body: `{"notif_quiet_start":"bad"}`},
+			{name: "empty start string", body: `{"notif_quiet_start":""}`},
+			{name: "masked start rejected", body: `{"notif_quiet_start":"••••"}`},
+			{name: "quiet enabled yes", body: `{"notif_quiet_enabled":"yes"}`},
+			{name: "quiet enabled uppercase", body: `{"notif_quiet_enabled":"TRUE"}`},
+			{name: "quiet enabled numeric", body: `{"notif_quiet_enabled":"1"}`},
+			{name: "quiet enabled empty", body: `{"notif_quiet_enabled":""}`},
+			{name: "quiet enabled masked", body: `{"notif_quiet_enabled":"••••"}`},
+			{name: "morning digest invalid", body: `{"notif_morning_digest":"maybe"}`},
+		}
+
+		for _, tc := range badCases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, settings, _, h := setupAdminSettingsTestEnv(t)
+				req := httptest.NewRequest(http.MethodPut, "/api/admin/system-settings", strings.NewReader(tc.body))
+				rr := httptest.NewRecorder()
+				httputil.WrapHandler(h.UpdateSystemSettings)(rr, req)
+				assert.Equal(t, http.StatusBadRequest, rr.Code)
+
+				// Validation must abort before writing any field in the request.
+				_, err := settings.Get(repository.SettingKeyNotifQuietEnabled)
+				assert.ErrorIs(t, err, sql.ErrNoRows)
+				_, err = settings.Get(repository.SettingKeyNotifQuietStart)
+				assert.ErrorIs(t, err, sql.ErrNoRows)
+				_, err = settings.Get(repository.SettingKeyNotifQuietEnd)
+				assert.ErrorIs(t, err, sql.ErrNoRows)
+				_, err = settings.Get(repository.SettingKeyNotifMorningDigest)
+				assert.ErrorIs(t, err, sql.ErrNoRows)
+			})
+		}
+	})
+}

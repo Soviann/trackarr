@@ -5,7 +5,14 @@ export interface TrackarrSSEDetail {
   data: unknown
 }
 
-const SSE_EVENT_TYPES = ['playback.changed', 'title.mutated', 'refresh.progress', 'counts.changed'] as const
+const SSE_EVENT_TYPES = [
+  'playback.changed',
+  'title.mutated',
+  'refresh.progress',
+  'counts.changed',
+  'notification.created',
+  'notification.read',
+] as const
 const MAX_CONSECUTIVE_ERRORS = 3
 
 function dispatchSSE(type: string, data: unknown) {

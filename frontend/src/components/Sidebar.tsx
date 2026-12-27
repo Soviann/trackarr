@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { useTranslation } from '../i18n'
 import { navTabs, getActiveTab } from './navItems'
+import { NotificationBell } from './NotificationBell'
 import s from './Sidebar.module.css'
 
 interface SidebarProps {
@@ -8,9 +9,18 @@ interface SidebarProps {
   onNavigate: (path: string) => void
   collapsed: boolean
   onToggleCollapse: () => void
+  unreadNotifications?: number
+  onOpenNotifications?: () => void
 }
 
-export function Sidebar({ currentPath, onNavigate, collapsed, onToggleCollapse }: SidebarProps) {
+export function Sidebar({
+  currentPath,
+  onNavigate,
+  collapsed,
+  onToggleCollapse,
+  unreadNotifications = 0,
+  onOpenNotifications,
+}: SidebarProps) {
   const { t } = useTranslation()
   const activePath = getActiveTab(currentPath)
 
@@ -64,6 +74,17 @@ export function Sidebar({ currentPath, onNavigate, collapsed, onToggleCollapse }
           )
         })}
       </nav>
+
+      {onOpenNotifications && (
+        <div className={s.utilitySection}>
+          <NotificationBell
+            variant="sidebar"
+            unreadCount={unreadNotifications}
+            collapsed={collapsed}
+            onClick={onOpenNotifications}
+          />
+        </div>
+      )}
 
       <div className={s.footer}>
         <button

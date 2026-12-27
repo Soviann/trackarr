@@ -106,6 +106,10 @@ type SystemSettingsResponse struct {
 	NotifTelegramBotToken   string `json:"notif_telegram_bot_token"`
 	NotifTelegramChatID     string `json:"notif_telegram_chat_id"`
 	NotifTelegramConfigured bool   `json:"notif_telegram_configured"`
+	NotifQuietEnabled       bool   `json:"notif_quiet_enabled"`
+	NotifQuietStart         string `json:"notif_quiet_start"`
+	NotifQuietEnd           string `json:"notif_quiet_end"`
+	NotifMorningDigest      bool   `json:"notif_morning_digest"`
 }
 
 func maskSecret(s string) string {
@@ -181,6 +185,15 @@ func (h *AdminSettingsHandler) GetSystemSettings(w http.ResponseWriter, r *http.
 		aiConfigured = get("ai_model") != ""
 	}
 
+	quietStart := strings.TrimSpace(get(repository.SettingKeyNotifQuietStart))
+	if quietStart == "" {
+		quietStart = notifications.DefaultQuietStart
+	}
+	quietEnd := strings.TrimSpace(get(repository.SettingKeyNotifQuietEnd))
+	if quietEnd == "" {
+		quietEnd = notifications.DefaultQuietEnd
+	}
+
 	resp := SystemSettingsResponse{
 		AppVersion:              version.Version,
 		TMDBAPIKey:              maskSecret(get("tmdb_api_key")),
@@ -247,6 +260,10 @@ func (h *AdminSettingsHandler) GetSystemSettings(w http.ResponseWriter, r *http.
 		NotifTelegramBotToken:   maskSecret(get(repository.SettingKeyNotifTelegramBotToken)),
 		NotifTelegramChatID:     get(repository.SettingKeyNotifTelegramChatID),
 		NotifTelegramConfigured: get(repository.SettingKeyNotifTelegramEnabled) == "true" && get(repository.SettingKeyNotifTelegramBotToken) != "" && get(repository.SettingKeyNotifTelegramChatID) != "",
+		NotifQuietEnabled:       strings.TrimSpace(get(repository.SettingKeyNotifQuietEnabled)) == "true",
+		NotifQuietStart:         quietStart,
+		NotifQuietEnd:           quietEnd,
+		NotifMorningDigest:      strings.TrimSpace(get(repository.SettingKeyNotifMorningDigest)) != "false",
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
@@ -314,6 +331,10 @@ func (h *AdminSettingsHandler) UpdateSystemSettings(w http.ResponseWriter, r *ht
 		repository.SettingKeyNotifTelegramEnabled:   true,
 		repository.SettingKeyNotifTelegramBotToken:  true,
 		repository.SettingKeyNotifTelegramChatID:    true,
+		repository.SettingKeyNotifQuietEnabled:      true,
+		repository.SettingKeyNotifQuietStart:        true,
+		repository.SettingKeyNotifQuietEnd:          true,
+		repository.SettingKeyNotifMorningDigest:     true,
 	}
 
 	urlValidatedKeys := map[string]bool{
@@ -323,13 +344,30 @@ func (h *AdminSettingsHandler) UpdateSystemSettings(w http.ResponseWriter, r *ht
 		repository.SettingKeyNotifDiscordWebhookURL: true,
 		repository.SettingKeyNotifGotifyURL:         true,
 	}
+	timeValidatedKeys := map[string]bool{
+		repository.SettingKeyNotifQuietStart: true,
+		repository.SettingKeyNotifQuietEnd:   true,
+	}
+	boolValidatedKeys := map[string]bool{
+		repository.SettingKeyNotifQuietEnabled:  true,
+		repository.SettingKeyNotifMorningDigest: true,
+	}
 
 	for k, v := range req {
-		if !urlValidatedKeys[k] || strings.HasPrefix(v, "••••") {
+		trimmed := strings.TrimSpace(v)
+		if timeValidatedKeys[k] {
+			if _, _, err := notifications.ParseClockTime(trimmed); err != nil {
+				return httputil.BadRequest(fmt.Sprintf("Invalid time for %s: %v", k, err))
+			}
 			continue
 		}
-		trimmed := strings.TrimSpace(v)
-		if trimmed == "" {
+		if boolValidatedKeys[k] {
+			if trimmed != "true" && trimmed != "false" {
+				return httputil.BadRequest(fmt.Sprintf("Invalid boolean for %s: expected \"true\" or \"false\"", k))
+			}
+			continue
+		}
+		if !urlValidatedKeys[k] || strings.HasPrefix(v, "••••") || trimmed == "" {
 			continue
 		}
 		if _, err := notifications.ValidateChannelURL(trimmed); err != nil {

@@ -426,3 +426,27 @@
   font-weight: 500;
   color: var(--status-crit);
 }
+
+.quietTimesGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-md);
+}
+
+@media (max-width: 600px) {
+  .quietTimesGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quietNote {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-dim);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-button);
+}

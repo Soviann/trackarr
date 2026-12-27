@@ -160,7 +160,7 @@ Manage your media library and track availability:
 - **Available Badge**: When a media file finishes downloading/importing, Trackarr updates `downloaded_at` on movies and individual episodes. The **Next Episode Hero** and **Episode Rows** display an emerald **Disponible** / **Available** badge.
 - **Deletion Events**: `MovieFileDelete`, `MovieDelete`, `EpisodeFileDelete`, and `SeriesDelete` webhooks clear `downloaded_at` (and `radarr_id` / `sonarr_id` on full item deletion) to keep availability indicators accurate.
 - **Manual Reconciliation**: Trigger `POST /api/admin/arr/reconcile` (`TaskTypeArrReconcile`) from `/admin/arr` to synchronize Radarr/Sonarr availability state on demand.
-- **Push Alerts**: If enabled in **Admin ➔ Notifications**, an alert is dispatched immediately across Web Push and any enabled external channels when media is ready to watch.
+- **Push Alerts**: When enabled in **Admin ➔ Notifications**, Trackarr sends localized alerts across Web Push and enabled external channels. Download events carry a `media_downloaded:<titleID>` tag and title metadata so burst imports are grouped by the 15-second coalescer described below.
 
 ### Deletion & Import List Exclusions (Dropped Series):
 - **Sonarr Deletion on Drop**: When marking a series as *Dropped* in the edit sheet, an optional checkbox allows deleting the series from Sonarr.
@@ -199,4 +199,21 @@ Trackarr sends localized alerts (French or English, following `metadata_language
 - **Gotify**: Posts messages (`priority: 5`) to `<url>/message?token=...`.
 - **Telegram**: Posts alerts via `https://api.telegram.org/bot<token>/sendMessage` to the configured `chat_id`.
 
-Each channel has a 5-second timeout, isolates delivery failures from other channels, and rejects non-HTTP(S) schemes and cloud metadata hosts (`169.254.169.254`). Use **Send Test** on any channel card to verify delivery before or after saving.
+Each channel has a 5-second timeout, isolates delivery failures from other channels, and rejects non-HTTP(S) schemes and cloud metadata hosts (`169.254.169.254`). Use **Send Test** on any channel card to verify delivery before or after saving. Channel tests run immediately (even during Quiet Hours) and are excluded from the in-app notification log.
+
+### Download Coalescing (15-Second Sliding Window)
+Radarr and Sonarr often fire several webhooks in a row for a season pack or a movie upgrade. `notifications.Coalescer` buffers `EventMediaDownloaded` alerts per title (`media_downloaded:<titleID>`) for 15 seconds, resetting that title's timer on each new event while keeping separate titles independent:
+- A single event sends its original message unchanged.
+- Multiple series events sum the episode count into one alert (for example, `« Name » (6 épisodes) sont disponibles` or `"Name" (6 episodes) are now available`).
+- Multiple movie events for the same title collapse into one movie-available message.
+- On shutdown, `cmd/serve.go` flushes pending alerts (with a 5-second timeout) after HTTP and background workers stop, before closing the SSE broker and SQLite databases.
+
+### Quiet Hours & Morning Digest
+Configure Quiet Hours in **Admin ➔ Notifications (`/admin/notifications`)**. Settings live in SQLite and are read/validated via `GET`/`PUT /api/admin/system-settings` (`notif_quiet_enabled`, default `false`; `notif_quiet_start`, default `"23:00"`; `notif_quiet_end`, default `"08:00"`; `notif_morning_digest`, default `true`):
+- Times use strict 24-hour `HH:MM` format evaluated in the container's local timezone (`time.Local`).
+- Windows wrapping midnight (such as `23:00` to `08:00`) are supported, with start inclusive and end exclusive. Setting start equal to end disables suppression so alerts are never muted permanently.
+- During Quiet Hours, external channels and Web Push are paused for normal events (test notifications with `EventTest` bypass suppression). Each suppressed alert is saved in `notification_log` with `status: "deferred"` and `deferred: true`, and still appears immediately in the in-app bell via SSE (`notification.created`).
+- Every minute, the scheduler checks whether Quiet Hours have ended. When deferred rows exist: if **Morning digest** is enabled, Trackarr dispatches one localized summary (`morning_digest`) containing up to 3 preview lines (and `+ N more` / `+ N autres` when needed) and marks those rows resolved (`sent`, `failed`, or `skipped`); if disabled, it clears the deferred flag as `skipped` without sending external alerts.
+
+### In-App Notification Log & Bell
+Trackarr logs delivered, skipped, failed, and deferred alerts in SQLite (`notification_log`), automatically capped to the 100 newest rows. Relative in-app links are sanitized (`/` prefix only, rejecting `//`, `/\`, control characters, and schemes) before storage and again before client navigation. The bell button (`NotificationBell`) stays synced in real time over SSE (`notification.created`, `notification.read`) through the authenticated endpoints `GET /api/notifications`, `POST /api/notifications/{id}/read`, and `POST /api/notifications/read-all` (cookie `JWTAuth` required).
