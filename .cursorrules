@@ -1,6 +1,7 @@
 # Cursor Rules for Trackarr
 
 Follow the universal AI and contributor standards defined in AGENTS.md:
-- Architecture & Patterns: AGENTS.md and docs/patterns.md
-- Full LLM Specification & Endpoints: docs/llm.md
+- Codebase File Map & Patterns: AGENTS.md and docs/patterns.md
+- Cross-Cutting LLM Invariants: docs/ai/llm.md
+- API Reference (single source of truth): docs/dev/api-reference.md
 - Development Commands: Docker-first via Makefile (never run go/node on host)

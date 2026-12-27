@@ -79,3 +79,8 @@ make lint-front    # Run TypeScript strict type-check
 ## 📜 Code of Conduct
 
 Please note that this project is released with a [Contributor Code of Conduct](CODE_OF_CONDUCT.md). By participating in this project you agree to abide by its terms.
+
+## Language & i18n
+- All code, comments, documentation, and `CHANGELOG.md` entries must be written in **English**.
+- User-facing UI strings must exist in both `frontend/src/i18n/locales/en.ts` and `frontend/src/i18n/locales/fr.ts` (verified by `make lint-front` / `npm run lint:i18n`).
+- Run `make fmt` before committing Go changes.

@@ -61,3 +61,6 @@ __pycache__/
 
 # Brag output
 brag-output/
+
+# Local factory job artifacts
+factory/jobs/

@@ -1,6 +1,6 @@
 # Deployment & Updates Guide
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 This guide details how to deploy and automatically maintain **Trackarr** on any Docker-capable platform: Linux servers, Synology NAS, Unraid, TrueNAS, Raspberry Pi, or bare-metal environments.
 
@@ -18,6 +18,19 @@ This guide details how to deploy and automatically maintain **Trackarr** on any 
 6. [Historical Import from Simkl (Optional)](#6-historical-import-from-simkl-optional)
 
 ---
+
+## Architecture & Deployment Topology
+
+```mermaid
+flowchart LR
+    User["Browser / Mobile PWA"] -->|HTTPS| Proxy["Reverse Proxy (Nginx / Caddy / Traefik)"]
+    Proxy --> App["Trackarr (Go + Preact + SQLite WAL)"]
+    App --> DB[("/data/trackarr.db & covers")]
+    Plex["Plex / Jellyfin"] -->|Webhooks / API| App
+    App <-->|Push / Queue / Webhooks| Arr["Radarr / Sonarr / Prowlarr"]
+    App <-->|Metadata & Sync| Ext["TMDB / TVDB / AniList / Gemini"]
+    App -->|Alerts & Digest| Notif["Web Push / ntfy / Discord / Telegram / Gotify"]
+```
 
 ## 1. Quick Start (Docker Compose)
 
@@ -105,7 +118,7 @@ When launching Trackarr for the first time with a fresh database:
 
 > ℹ️ *Tip: All API keys and integration URLs (TMDB, AniList, Radarr, Sonarr, Prowlarr) can also be configured dynamically at runtime from the **Admin Dashboard** (`/admin`).*
 >
-> **CLI-only environment variables**: `TRACKARR_ADMIN_PASSWORD` (for non-interactive `reset-password` without passing `--password` on the command line) and `JELLYFIN_URL` / `JELLYFIN_API_KEY` / `JELLYFIN_USER_ID` (used by `sync-jellyfin-ratings`, see [Integrations](integrations.md)).
+> **CLI-only environment variables**: `TRACKARR_ADMIN_PASSWORD` (for non-interactive `reset-password` without passing `--password` on the command line) and `JELLYFIN_URL` / `JELLYFIN_API_KEY` / `JELLYFIN_USER_ID` (used by `sync-jellyfin-ratings`, see [Integrations](../user/integrations.md)).
 
 ---
 
@@ -182,9 +195,9 @@ if [ -f "$APP_DIR/data/trackarr.db" ]; then
     fi
 fi
 
-# 3. Restart container with wait/healthcheck
+# 3. Recreate container (use --wait if you configure a Docker healthcheck)
 echo "Recreating container..."
-if docker compose up -d --remove-orphans trackarr; then
+if docker compose up -d --remove-orphans trackarr && curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
     echo "Container updated successfully."
     rm -f "$APP_DIR/data/trackarr.db.pre-update.bak"
     docker image prune -f
@@ -247,7 +260,7 @@ docker image prune -f
 To run Trackarr natively as a Linux systemd service:
 
 ### Prerequisites:
-- Go 1.24+
+- Go 1.26.0+
 - SQLite3 with FTS5 headers (`libsqlite3-dev` on Debian/Ubuntu)
 - Node.js 20+ (for building frontend)
 
@@ -312,10 +325,13 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # WebSocket support (for live notifications / sync)
+        # WebSocket / SSE support (disable buffering for live events)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
     }
 }
 ```
@@ -335,7 +351,15 @@ If you already run an edge authentication proxy such as `oauth2-proxy` with Cadd
 2. Bind Trackarr's host port to loopback (`TRACKARR_HOST=127.0.0.1`) or remove direct LAN exposure so clients cannot reach Trackarr without passing through the proxy.
 3. Configure your reverse proxy to **strip** the identity header on every incoming client request before applying `forward_auth` or any bypass rule, and pass `X-Api-Key` / `Authorization: Bearer trck_live_...` requests through if you use external automation or MCP clients.
 4. Keep `/api/health`, `/api/calendar.ics`, `/api/webhook/*`, `/api/covers/*`, and static PWA assets (`/manifest.json`, `/sw.js`, icons) exempt from browser redirects on your proxy so webhooks, iCal subscriptions, and PWA installs keep working.
-5. Even with trusted proxy authentication enabled, setting `COOKIE_SECURE=true` still requires at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`) at startup.
+5. Even with trusted proxy authentication enabled, setting `COOKIE_SECURE=true` still requires at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, `ARR_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`) at startup.
+6. Set `PUBLIC_URL` (e.g. `https://trackarr.example.com`) if you enable WebAuthn Passkeys behind a reverse proxy so origin verification matches your public hostname.
+
+### Troubleshooting
+- **Startup fails with `COOKIE_SECURE=true`**: Provide at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, `ARR_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`).
+- **Live updates or notification bell stop refreshing behind Nginx**: Confirm `proxy_buffering off;` and `proxy_read_timeout 3600s;` are set for `/api/events`.
+- **Container cannot reach Radarr/Sonarr/Jellyfin**: Inside Docker, `localhost` refers to the Trackarr container itself — use the Docker service name (e.g. `http://radarr:7878`) or the host LAN IP.
+- **Permission errors on `/data`**: Verify `PUID`/`PGID` match the owner of your bind-mounted `./data` folder.
+- **PWA install / Web Push unavailable**: Browsers require HTTPS (except `http://localhost`) for Service Workers, Web Push, and Share Target.
 
 ---
 

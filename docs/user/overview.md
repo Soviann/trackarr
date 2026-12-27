@@ -1,6 +1,6 @@
 # Overview & Project Scope
 
-[← Back to Index](INDEX.md)
+[← Back to Index](../INDEX.md)
 
 ---
 
@@ -37,7 +37,7 @@ Trackarr is built as a **Progressive Web App (PWA)**:
 
 ### First Access & Setup
 1. Open your Trackarr URL (e.g. `https://<your-trackarr-url>` or `http://<server-ip>:8080`) in your browser.
-2. Log in using your local password or Google OAuth.
+2. Log in using your local password, Google OAuth, or Trusted Reverse Proxy SSO (if configured).
 3. **Install the App**:
    - **Android / Chrome**: Tap the "Install Trackarr" banner, or open the Chrome menu (⋮) ➔ *Install app* / *Add to Home screen*.
    - **iOS / Safari**: Tap the Share button ➔ *Add to Home Screen*.
