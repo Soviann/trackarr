@@ -218,11 +218,15 @@ func TestCoalescer_FormatsAndSanitization(t *testing.T) {
 		require.NoError(t, c.Enqueue(movieCtx, "Trackarr", "d1", "/title/5"))
 		require.NoError(t, c.Enqueue(movieCtx, "Trackarr", "d2", "/title/5"))
 
-		// Title fallback key when tag and url are absent.
+		// Title fallback key when tag and url are absent (plural).
 		noMetaCtx := notifications.WithEvent(context.Background(), notifications.EventMediaDownloaded)
 		require.NoError(t, c.Enqueue(noMetaCtx, "Custom Title", "b1", ""))
 		require.NoError(t, c.Enqueue(noMetaCtx, "Custom Title", "b2", ""))
 		require.NoError(t, c.Enqueue(noMetaCtx, "Custom Title", "b3", ""))
+
+		// Singular fallback (+1 autre).
+		require.NoError(t, c.Enqueue(noMetaCtx, "Singular Title", "s1", ""))
+		require.NoError(t, c.Enqueue(noMetaCtx, "Singular Title", "s2", ""))
 
 		c.Flush(context.Background())
 
@@ -232,6 +236,7 @@ func TestCoalescer_FormatsAndSanitization(t *testing.T) {
 		}
 		assert.Equal(t, "« Inception » est disponible au visionnage", byTag["m:5"].body)
 		assert.Equal(t, "b3 (+2 autres)", byTag["Custom Title"].body)
+		assert.Equal(t, "s2 (+1 autre)", byTag["Singular Title"].body)
 	})
 }
 

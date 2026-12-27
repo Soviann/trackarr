@@ -392,7 +392,8 @@ export function App() {
 
   const openNotifications = useCallback(() => {
     setNotificationSheetOpen(true)
-  }, [])
+    void notifications.refresh()
+  }, [notifications.refresh])
 
   const handleToggleFilterDrawer = useCallback(() => {
     setFilterDrawerOpen((prev) => !prev)

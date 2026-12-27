@@ -254,5 +254,8 @@ func formatBurst(lang string, b coalesceBucket) (title, body, url string) {
 	if isEN {
 		return title, fmt.Sprintf("%s (+%d more)", baseBody, extra), b.url
 	}
+	if extra == 1 {
+		return title, fmt.Sprintf("%s (+1 autre)", baseBody), b.url
+	}
 	return title, fmt.Sprintf("%s (+%d autres)", baseBody, extra), b.url
 }
