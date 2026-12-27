@@ -44,5 +44,3 @@ Trackarr's documentation is organized by audience so humans and AI assistants ca
 
 Historical snapshots kept for reference (not active guides):
 - [Changelog Archive (v0.44.0 – v1.39.x)](archive/changelog-2026-08-to-12.md)
-- [Q4 2026 Evolution Roadmap](archive/roadmap-2026-q4.md)
-- [2026 Design Revamp Roadmap](archive/roadmap-design-revamp.md)
