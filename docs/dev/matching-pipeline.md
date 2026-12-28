@@ -22,7 +22,8 @@ graph TD
 ## Source Files
 - Pipeline Coordinator: `internal/service/matching/pipeline.go`
 - Strategy Implementations: `internal/service/matching/strategy_*.go`
-- External Clients: `internal/service/matching/tmdb*.go`, `tvdb*.go`, `anilist*.go`, `gemini.go`, `crossref.go`
+- External Clients: `internal/service/matching/tmdb*.go`, `tvdb*.go`, `anilist*.go`, `ai_provider.go`, `gemini.go`, `openai_compat.go`, `crossref.go`
+  - AI calls go through the `AIProvider` interface (`ai_provider.go`), backed by **Google Gemini** (`gemini.go`) or any **OpenAI-compatible / Ollama** `/chat/completions` endpoint (`openai_compat.go`).
 - Task Handler: `internal/service/task_enrichment.go`
 - URL Parsing: `internal/service/matching/urls.go`
 

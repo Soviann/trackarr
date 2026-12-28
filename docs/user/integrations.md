@@ -215,6 +215,18 @@ Trackarr sends localized alerts (French or English, following `metadata_language
 - **Web Push (VAPID)**: Browser and PWA push notifications with automatic key generation. Payloads accept an optional `tag` via `notifications.WithTag` / `TagFromContext`, falling back to the semantic event name when it differs from the default `notification` event and omitting `tag` when empty. The service worker (`frontend/public/sw.js`) passes `data.tag || 'trackarr'` to group related notifications instead of collapsing every alert under one tag.
 - **ntfy** (primary): Sends `POST <server>/<topic>` with `Title`, `Click` (when `notif_public_url` is set), `Tags`, and optional Bearer token or Basic (`user:password`) authentication. Self-hosted LAN and localhost servers are supported.
 - **Generic JSON Webhook**: Sends `{event, title, body, url, timestamp}` JSON payloads (compatible with WhatsApp bridges, n8n, or custom receivers) with optional `X-Trackarr-Signature` (`sha256=...` HMAC-SHA256).
+
+  | `event` value | Trigger |
+  |---|---|
+  | `media_downloaded` | Radarr/Sonarr download or upgrade imported (coalesced over 15s per title) |
+  | `series_ended` | Tracked series status transitions to ended |
+  | `series_cancelled` | Tracked series status transitions to cancelled |
+  | `rating_prompt` | Prompt to rate a completed movie or series |
+  | `dead_task` | Background task moved to `dead` after max retries |
+  | `wrapped_ready` | Annual Trackarr Wrapped snapshot generated |
+  | `anilist_token_expired` | AniList OAuth token rejected with HTTP `401` |
+  | `morning_digest` | Post-Quiet-Hours summary of deferred notifications |
+  | `test` | Manual test triggered from `/admin/notifications` (bypasses Quiet Hours) |
 - **Discord**: Posts formatted embeds with deep links when `notif_public_url` is configured.
 - **Gotify**: Posts messages (`priority: 5`) to `<url>/message?token=...`.
 - **Telegram**: Posts alerts via `https://api.telegram.org/bot<token>/sendMessage` to the configured `chat_id`.

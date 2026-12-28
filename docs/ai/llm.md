@@ -36,7 +36,7 @@ Compact technical card for AI agents. Load focused specs only when your task tou
    - Proxy auth mode (`TRUSTED_PROXY_HEADER` + `TRUSTED_PROXY_CIDRS` + `TRUSTED_PROXY_ALLOWED_EMAILS`) returns `403` on local auth & passkey mutations.
    - `PUBLIC_URL` configures WebAuthn/Passkey origins (`internal/router/router.go:236`).
 4. **Batch & API Limits**
-   - `POST /api/titles/batch-watch` accepts `32768`-byte JSON body, `2000`-ID cap, chunked `500`-ID SQL `IN (...)` queries (`cmd/trackarr-mcp` enforces the same `32768`-byte limit).
+   - `POST /api/titles/{titleID}/episodes/batch-watch` accepts `32768`-byte JSON body, `2000`-ID cap, chunked `500`-ID SQL `IN (...)` queries (`cmd/trackarr-mcp` enforces the same `32768`-byte limit).
    - `POST /api/titles/batch` caps at 100 items / 2 MB.
    - `POST /api/admin/tasks/batch-retry` caps at 1000 IDs.
 5. **Integrations & Background Work**

@@ -47,19 +47,19 @@ Before opening a pull request, ensure all validation checks pass:
 make test          # Run all Go backend unit tests
 make test-front    # Run Vitest frontend tests + production build check
 make lint          # Run Go linter (golangci-lint)
-make lint-front    # Run TypeScript strict type-check
+make lint-front    # Run TypeScript strict type-check + i18n parity check (npm run lint:i18n)
 ```
 
 ---
 
 ## 📐 Architecture & Standards
 
-- **Backend (Go 1.24)**:
+- **Backend (Go 1.26.0)**:
   - Clean architecture with dependency injection in handlers (`internal/handler`).
   - Database queries belong strictly in `internal/repository`.
   - Errors must be wrapped with contextual information: `fmt.Errorf("context: %w", err)`.
   - No magic strings: use domain constants or enums.
-- **Frontend (Preact 10 + TypeScript)**:
+- **Frontend (Preact 11 + TypeScript)**:
   - Functional components with hooks.
   - Strict TypeScript mode.
   - HSL/hex CSS tokens defined in `frontend/src/tokens.css`.

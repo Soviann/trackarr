@@ -1,10 +1,27 @@
-# Journal des modifications (Changelog)
+# Changelog
 
-Toutes les modifications notables apportées à ce projet sont consignées dans ce fichier.
+All notable changes to this project are documented in this file.
 
-Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhère à la gestion sémantique de version ([Semantic Versioning](https://semver.org/lang/fr/)).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/lang/en/).
 
 ## [Unreleased]
+
+## [v1.46.2] — 2026-12-28
+
+### Fixed
+- **Localized Passkey/WebAuthn & notification errors**: translated the 6 hardcoded English WebAuthn error fallbacks into EN/FR and wired the unused `notificationsCenter.loadError` key in `useNotifications`.
+- **Localized duration formatting**: replaced hardcoded minute/hour suffixes in `FranchiseRelationsSection` and `SeasonSideStories` with i18n keys.
+- **Documentation accuracy**:
+  - Updated 15 stale pre-reorganization doc paths in `docs/patterns.md` and fixed the `POST /api/titles/{titleID}/episodes/batch-watch` route in `docs/ai/llm.md`.
+  - Aligned the `COOKIE_SECURE` webhook-secret rule in `docs/ops/deployment.md` (removed `ARR_WEBHOOK_SECRET`, added `PUBLIC_URL` to the main env vars table).
+  - Fixed duplicate text, the *Caught Up* badge color (*green*), and residual French inline labels in `docs/user/user-guide.md`.
+
+### Changed
+- **Documentation & i18n maintenance**:
+  - Documented `webauthn_credentials` (migration 057), `trailer_key` / episode `overview` & `runtime` (migration 058), and `ai_*` settings in `docs/dev/database-model.md`, plus WebAuthn Passkeys and global session revocation in `docs/patterns.md`.
+  - Documented Ollama and OpenAI-compatible AI providers in `docs/ops/api-setup.md` and `docs/dev/matching-pipeline.md`.
+  - Updated stack versions (`Go 1.26.0`, `Preact 11`) and `make lint-front` description in `CONTRIBUTING.md` and `README.md`, added the webhook event table in `docs/user/integrations.md`, and translated the `CHANGELOG.md` header to English.
+  - Removed 8 unused i18n keys from `en.ts` and `fr.ts`.
 
 ## [v1.46.1] — 2026-12-27
 

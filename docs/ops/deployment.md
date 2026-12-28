@@ -86,6 +86,7 @@ When launching Trackarr for the first time with a fresh database:
 | `PUID` / `PGID` | User and Group IDs for filesystem permissions | `1000` / `1000` | No |
 | `TZ` | Server timezone for next episode air dates | `UTC` | Recommended |
 | `LISTEN_ADDR` | Web server listening address inside the container | `:8080` | No |
+| `PUBLIC_URL` | Public base URL (e.g. `https://trackarr.example.com`) used for WebAuthn/Passkey origin verification | — | Optional |
 | `TRACKARR_HOST` | Host bind IP in `docker-compose.yml` (set `127.0.0.1` behind a local reverse proxy) | `0.0.0.0` | No |
 | `TRACKARR_PORT` | Host port mapped to container port `8080` in `docker-compose.yml` | `8080` | No |
 | `JWT_SECRET` | Secret key for session cookies | Auto-generated if omitted | No |
@@ -351,11 +352,11 @@ If you already run an edge authentication proxy such as `oauth2-proxy` with Cadd
 2. Bind Trackarr's host port to loopback (`TRACKARR_HOST=127.0.0.1`) or remove direct LAN exposure so clients cannot reach Trackarr without passing through the proxy.
 3. Configure your reverse proxy to **strip** the identity header on every incoming client request before applying `forward_auth` or any bypass rule, and pass `X-Api-Key` / `Authorization: Bearer trck_live_...` requests through if you use external automation or MCP clients.
 4. Keep `/api/health`, `/api/calendar.ics`, `/api/webhook/*`, `/api/covers/*`, and static PWA assets (`/manifest.json`, `/sw.js`, icons) exempt from browser redirects on your proxy so webhooks, iCal subscriptions, and PWA installs keep working.
-5. Even with trusted proxy authentication enabled, setting `COOKIE_SECURE=true` still requires at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, `ARR_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`) at startup.
+5. Even with trusted proxy authentication enabled, setting `COOKIE_SECURE=true` still requires at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`) at startup.
 6. Set `PUBLIC_URL` (e.g. `https://trackarr.example.com`) if you enable WebAuthn Passkeys behind a reverse proxy so origin verification matches your public hostname.
 
 ### Troubleshooting
-- **Startup fails with `COOKIE_SECURE=true`**: Provide at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, `ARR_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`).
+- **Startup fails with `COOKIE_SECURE=true`**: Provide at least one webhook secret (`JELLYFIN_WEBHOOK_SECRET`, `PLEX_WEBHOOK_SECRET`, or `WEBHOOK_SECRET`).
 - **Live updates or notification bell stop refreshing behind Nginx**: Confirm `proxy_buffering off;` and `proxy_read_timeout 3600s;` are set for `/api/events`.
 - **Container cannot reach Radarr/Sonarr/Jellyfin**: Inside Docker, `localhost` refers to the Trackarr container itself — use the Docker service name (e.g. `http://radarr:7878`) or the host LAN IP.
 - **Permission errors on `/data`**: Verify `PUID`/`PGID` match the owner of your bind-mounted `./data` folder.

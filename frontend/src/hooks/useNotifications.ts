@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'preact/hooks'
 import { apiFetch } from '../api'
+import { getLocale, translate } from '../i18n'
 import type { NotificationLogItem, NotificationsResponse } from '../types'
 import type { TrackarrSSEDetail } from './useEventStream'
 
@@ -78,7 +79,7 @@ export function useNotifications(enabled = true): UseNotificationsResult {
       loadedRef.current = true
     } catch (err: unknown) {
       if (!mountedRef.current || gen !== reqGenRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
+      setError(err instanceof Error && err.message ? err.message : translate(getLocale(), 'notificationsCenter.loadError'))
     } finally {
       if (mountedRef.current && gen === reqGenRef.current) {
         setLoading(false)
@@ -143,7 +144,7 @@ export function useNotifications(enabled = true): UseNotificationsResult {
       setError(null)
     } catch (err: unknown) {
       if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
+      setError(err instanceof Error && err.message ? err.message : translate(getLocale(), 'notificationsCenter.loadError'))
     } finally {
       markingIdsRef.current.delete(id)
     }
@@ -165,7 +166,7 @@ export function useNotifications(enabled = true): UseNotificationsResult {
       setError(null)
     } catch (err: unknown) {
       if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
+      setError(err instanceof Error && err.message ? err.message : translate(getLocale(), 'notificationsCenter.loadError'))
     } finally {
       markingAllRef.current = false
       if (mountedRef.current) {

@@ -12,7 +12,7 @@ All API keys can be set either via environment variables (`.env` / `.env.local` 
 
 ## 📑 Table of Contents
 1. [The Movie Database (TMDB) API](#1-the-movie-database-tmdb-api) *(Recommended for Movies & TV)*
-2. [Google Gemini AI API](#2-google-gemini-ai-api) *(Recommended for Fuzzy Matching & Verification)*
+2. [AI Provider — Gemini, Ollama & OpenAI-Compatible](#2-ai-provider--gemini-ollama--openai-compatible) *(Recommended for Fuzzy Matching & Verification)*
 3. [AniList API (OAuth Client)](#3-anilist-api-oauth-client) *(Required for Anime Sync)*
 4. [TheTVDB API](#4-thetvdb-api) *(Optional fallback for TV metadata)*
 5. [Radarr / Sonarr / Prowlarr (*arr Stack)](#5-radarr--sonarr--prowlarr-arr-stack) *(Optional media management)*
@@ -42,11 +42,13 @@ TMDB_API_KEY=your_32_character_tmdb_api_key_here
 
 ---
 
-## 2. Google Gemini AI API
+## 2. AI Provider — Gemini, Ollama & OpenAI-Compatible
 
-Trackarr uses Google Gemini AI for smart fuzzy matching, multi-candidate disambiguation using episode clues, auto-validating ambiguous titles, and resolving multi-season anime prequels without manual review. Free tier keys are sufficient for personal usage.
+Trackarr uses an LLM provider for smart fuzzy matching, multi-candidate disambiguation using episode clues, auto-validating ambiguous titles, resolving multi-season anime prequels without manual review, and generating annual Wrapped personas. Three providers are supported and can be switched anytime in **Admin Dashboard ➔ System Settings (`/admin/settings`)** with a built-in connection test (`POST /api/admin/system-settings/test/ai`).
 
-### Steps to get your API Key:
+### Option A: Google Gemini (Default)
+Free tier keys are sufficient for personal usage.
+
 1. Go to [Google AI Studio (aistudio.google.com)](https://aistudio.google.com/app/apikey).
 2. Sign in with your Google account.
 3. Click **Create API Key**.
@@ -59,6 +61,20 @@ GEMINI_API_KEY=AIzaSy...your_gemini_key_here
 ```
 
 > **Tip**: You can provide multiple comma-separated keys (`GEMINI_API_KEY=key1,key2`) for automatic load balancing and fallback on rate limits.
+
+### Option B: Ollama (Local / Self-Hosted)
+1. Open **Admin Dashboard ➔ System Settings (`/admin/settings`)**.
+2. Set **AI Provider** to **Ollama**.
+3. Set **Base URL** (defaults to `http://localhost:11434/v1`; inside Docker, use your host or Ollama container URL such as `http://ollama:11434/v1`).
+4. Enter your installed **Model** name (e.g. `llama3.1`, `qwen2.5`, `mistral`). The API key is optional.
+5. Save and click the **Test AI** button to verify connectivity.
+
+### Option C: OpenAI-Compatible API
+Works with any `/chat/completions` endpoint (OpenAI, LM Studio, OpenRouter, Mistral, Groq, etc.).
+1. Open **Admin Dashboard ➔ System Settings (`/admin/settings`)**.
+2. Set **AI Provider** to **OpenAI-Compatible**.
+3. Enter the **Base URL** (e.g. `https://api.openai.com/v1` or `http://localhost:1234/v1`), optional **API Key**, and **Model** name.
+4. Save and click **Test AI** to verify connectivity.
 
 ---
 

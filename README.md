@@ -153,7 +153,7 @@ make dev-frontend
 make test        # Go backend unit tests
 make test-front  # Vitest frontend tests + build verification
 make lint        # golangci-lint
-make lint-front  # TypeScript type-checking
+make lint-front  # TypeScript type-checking + i18n parity check
 ```
 
 ---

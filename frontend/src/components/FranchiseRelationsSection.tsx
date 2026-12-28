@@ -662,7 +662,7 @@ export function FranchiseRelationsSection({
 
                         <div className={s.itemMeta}>
                           {rel.year && <span>{rel.year}</span>}
-                          {rel.duration && <span>· {rel.duration} min</span>}
+                          {rel.duration && <span>· {t('details.episodeDurationMin', { min: rel.duration })}</span>}
                           {rel.score != null && <span style={{ color: '#22d3ee' }}>★ {rel.score}%</span>}
                           {!isMatched && (
                             <a

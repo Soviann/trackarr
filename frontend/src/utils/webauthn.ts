@@ -1,3 +1,5 @@
+import { getLocale, translate } from '../i18n'
+
 function base64UrlToBuffer(value: string): ArrayBuffer {
   const padded = value.replace(/-/g, '+').replace(/_/g, '/')
   const padLen = (4 - (padded.length % 4)) % 4
@@ -54,7 +56,7 @@ async function postWebAuthn<T>(url: string, fallbackErr: string, body?: unknown)
 export async function registerPasskey(label: string): Promise<void> {
   const { challenge_id, options } = await postWebAuthn<{ challenge_id: string; options: { publicKey: PublicKeyCredentialCreationOptions & { challenge: unknown; user: { id: unknown }; excludeCredentials?: unknown } } }>(
     '/api/auth/passkey/register/begin',
-    'Failed to start passkey registration',
+    translate(getLocale(), 'adminAuth.passkeyRegisterStartError'),
   )
   const pubKey = options.publicKey
 
@@ -66,7 +68,7 @@ export async function registerPasskey(label: string): Promise<void> {
 
   const credential = (await navigator.credentials.create({ publicKey: pubKey })) as PublicKeyCredential | null
   if (!credential) {
-    throw new Error('Passkey registration was cancelled')
+    throw new Error(translate(getLocale(), 'adminAuth.passkeyRegisterCancelled'))
   }
   const resp = credential.response as AuthenticatorAttestationResponse
   const payload = {
@@ -82,7 +84,7 @@ export async function registerPasskey(label: string): Promise<void> {
 
   await postWebAuthn<void>(
     `/api/auth/passkey/register/finish?challenge_id=${encodeURIComponent(challenge_id)}&label=${encodeURIComponent(label)}`,
-    'Failed to complete passkey registration',
+    translate(getLocale(), 'adminAuth.passkeyRegisterFinishError'),
     payload,
   )
 }
@@ -90,7 +92,7 @@ export async function registerPasskey(label: string): Promise<void> {
 export async function loginWithPasskey(): Promise<void> {
   const { challenge_id, options } = await postWebAuthn<{ challenge_id: string; options: { publicKey: PublicKeyCredentialRequestOptions & { challenge: unknown; allowCredentials?: unknown } } }>(
     '/api/auth/passkey/login/begin',
-    'Failed to start passkey login',
+    translate(getLocale(), 'auth.passkeyLoginStartError'),
   )
   const pubKey = options.publicKey
 
@@ -101,7 +103,7 @@ export async function loginWithPasskey(): Promise<void> {
 
   const assertion = (await navigator.credentials.get({ publicKey: pubKey })) as PublicKeyCredential | null
   if (!assertion) {
-    throw new Error('Passkey login was cancelled')
+    throw new Error(translate(getLocale(), 'auth.passkeyLoginCancelled'))
   }
   const resp = assertion.response as AuthenticatorAssertionResponse
   const payload = {
@@ -118,7 +120,7 @@ export async function loginWithPasskey(): Promise<void> {
 
   await postWebAuthn<void>(
     `/api/auth/passkey/login/finish?challenge_id=${encodeURIComponent(challenge_id)}`,
-    'Passkey login failed',
+    translate(getLocale(), 'auth.passkeyLoginFailed'),
     payload,
   )
 }
