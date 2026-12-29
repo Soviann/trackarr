@@ -618,4 +618,16 @@ describe('FranchiseRelationsSection', () => {
     expect(mockInvalidate).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: /Confirm permanent deletion/i })).toBeTruthy()
   })
+
+  it('filters out self-referential relations merged into the same title', () => {
+    const rels = [
+      makeRelation({ id: 1, title_id: 10, external_id: 2002, title: 'Secret Saint Season 2', matched_title_id: 10 }),
+      makeRelation({ id: 2, title_id: 10, external_id: 3003, title: 'Secret Saint Movie', matched_title_id: null }),
+    ]
+    render(<FranchiseRelationsSection relations={rels} initialOpenDrawer={true} />)
+
+    expect(screen.queryByText('Secret Saint Season 2')).toBeNull()
+    expect(screen.getAllByText('Secret Saint Movie').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('0 / 1 Titles seen').length).toBeGreaterThanOrEqual(1)
+  })
 })

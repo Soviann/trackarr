@@ -43,13 +43,15 @@ export function FranchiseRelationsSection({
   const { t } = useTranslation()
   const { showUndo } = useUndo()
   const invalidate = useTitleStore((st) => st.invalidate)
-  const [relations, setRelations] = useState<TitleRelation[]>(initialRelations)
+  const [relations, setRelations] = useState<TitleRelation[]>(() =>
+    initialRelations.filter((r) => r.matched_title_id !== r.title_id)
+  )
   const [addingId, setAddingId] = useState<number | null>(null)
   const [arrPushTitle, setArrPushTitle] = useState<Title | null>(null)
   const [showArrPush, setShowArrPush] = useState(false)
 
   useEffect(() => {
-    setRelations(initialRelations)
+    setRelations(initialRelations.filter((r) => r.matched_title_id !== r.title_id))
   }, [initialRelations])
 
   const [filter, setFilter] = useState<FilterCategory>('all')
