@@ -10,6 +10,7 @@ import (
 
 	"github.com/Soviann/trackarr/internal/database"
 	"github.com/Soviann/trackarr/internal/handler/httputil"
+	"github.com/Soviann/trackarr/internal/model"
 	"github.com/Soviann/trackarr/internal/repository"
 	"github.com/Soviann/trackarr/internal/service"
 	"github.com/Soviann/trackarr/internal/service/matching"
@@ -325,6 +326,122 @@ func (h *SeasonExternalHandler) AddAniListID(w http.ResponseWriter, r *http.Requ
 		return httputil.InternalError("Internal error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+const maxAttachSeasonNumber = 100
+
+// AttachAniListToSeasonNumber safely attaches an AniList media ID to a specific
+// season number on a series title (creating the season row if it does not yet
+// exist). Refuses non-series targets and refuses IDs already belonging to a
+// different title.
+// POST /api/titles/{titleID}/seasons/attach-anilist
+func (h *SeasonExternalHandler) AttachAniListToSeasonNumber(w http.ResponseWriter, r *http.Request) error {
+	titleID, err := httputil.ParseIDParam(r, "titleID")
+	if err != nil || titleID <= 0 {
+		return httputil.BadRequest("Invalid title ID")
+	}
+	var body struct {
+		AniListID    string `json:"anilist_id"`
+		SeasonNumber int    `json:"season_number"`
+	}
+	if err := httputil.ReadJSON(r, &body, 4096); err != nil {
+		return httputil.BadRequest("Invalid request")
+	}
+	aniListID := cleanAniListID(body.AniListID)
+	if aniListID == "" {
+		return httputil.BadRequest("anilist_id required")
+	}
+	parsedAniListID, err := strconv.ParseInt(aniListID, 10, 64)
+	if err != nil || parsedAniListID <= 0 {
+		return httputil.BadRequest("invalid anilist_id format")
+	}
+	aniListID = strconv.FormatInt(parsedAniListID, 10)
+	if body.SeasonNumber < 1 || body.SeasonNumber > maxAttachSeasonNumber {
+		return httputil.BadRequest("season_number must be between 1 and 100")
+	}
+
+	var resp struct {
+		TitleID       int64 `json:"title_id"`
+		SeasonID      int64 `json:"season_id"`
+		SeasonNumber  int   `json:"season_number"`
+		CreatedSeason bool  `json:"created_season"`
+		AlreadyLinked bool  `json:"already_linked"`
+	}
+	resp.TitleID = titleID
+	resp.SeasonNumber = body.SeasonNumber
+
+	if err := database.WithTxContext(r.Context(), h.writeDB, func(tx *sql.Tx) error {
+		titleRepo := repository.NewTitleRepository(tx)
+		target, err := titleRepo.GetByID(titleID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return httputil.NotFound("Title not found")
+		}
+		if err != nil {
+			return err
+		}
+		if target.Type != model.TitleTypeSeries {
+			return httputil.BadRequest("Target title must be a series")
+		}
+
+		// Refuse if this AniList ID is already the main ID of a different title
+		// or the main ID of this title itself.
+		existingTitle, err := titleRepo.FindByExternalID(nil, nil, nil, &parsedAniListID, nil, nil)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if existingTitle != nil {
+			return httputil.NewAPIError(http.StatusConflict, "AniList ID is already linked to a title")
+		}
+
+		// Check season-level links: reject conflicts with another title, and
+		// return idempotently if already linked on this same title.
+		existingSeason, err := repository.NewAniListCoverageRepository(tx).FindSeasonByAniListID(r.Context(), parsedAniListID)
+		if err != nil {
+			return err
+		}
+		if existingSeason != nil {
+			if existingSeason.TitleID != titleID {
+				return httputil.NewAPIError(http.StatusConflict, "AniList ID is already linked to another series")
+			}
+			resp.SeasonID = existingSeason.SeasonID
+			resp.SeasonNumber = existingSeason.SeasonNumber
+			resp.AlreadyLinked = true
+			return nil
+		}
+
+		seasonExists := false
+		for _, s := range target.Seasons {
+			if s.SeasonNumber == body.SeasonNumber {
+				seasonExists = true
+				break
+			}
+		}
+
+		season, err := repository.NewSeasonWriter(tx).GetOrCreate(r.Context(), titleID, body.SeasonNumber)
+		if err != nil {
+			return err
+		}
+		if err := repository.NewSeasonExternalIDWriter(tx).Add(r.Context(), season.ID, repository.ProviderAniList, aniListID); err != nil {
+			return err
+		}
+		if err := repository.NewTitleWriter(tx).EnsureAnimeAndAniListIDBySeason(r.Context(), season.ID, aniListID); err != nil {
+			return err
+		}
+		service.EnqueueAniListSeasonPush(r.Context(), tx, season.ID)
+
+		resp.SeasonID = season.ID
+		resp.CreatedSeason = !seasonExists
+		return nil
+	}); err != nil {
+		var apiErr *httputil.APIError
+		if errors.As(err, &apiErr) {
+			return apiErr
+		}
+		return httputil.InternalError("Internal error", err)
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, resp)
 	return nil
 }
 

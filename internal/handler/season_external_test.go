@@ -971,3 +971,144 @@ func TestReorderAniList_SetsSortOrder(t *testing.T) {
 	assert.Equal(t, "200", parts[0].ExternalID)
 	assert.Equal(t, "100", parts[1].ExternalID)
 }
+
+// --- AttachAniListToSeasonNumber ---
+
+func withTitleParam(r *http.Request, titleID int64) *http.Request {
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("titleID", strconv.FormatInt(titleID, 10))
+	return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+}
+
+func TestAttachAniListToSeasonNumber_CreatesAndLinksSeason(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	h := handler.NewSeasonExternalHandler(db)
+
+	titleID := testutil.InsertTitle(t, db, "Secret Saint", true)
+	_, err := db.Exec(`UPDATE titles SET type = 'series', anilist_id = 1001 WHERE id = ?`, titleID)
+	require.NoError(t, err)
+	testutil.InsertSeason(t, db, titleID, 1)
+
+	body, _ := json.Marshal(map[string]any{"anilist_id": "2002", "season_number": 2})
+	req := withTitleParam(httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), titleID)
+	rr := httptest.NewRecorder()
+
+	err = h.AttachAniListToSeasonNumber(rr, req)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, rr.Code)
+
+	var resp struct {
+		TitleID       int64 `json:"title_id"`
+		SeasonID      int64 `json:"season_id"`
+		SeasonNumber  int   `json:"season_number"`
+		CreatedSeason bool  `json:"created_season"`
+		AlreadyLinked bool  `json:"already_linked"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	assert.Equal(t, titleID, resp.TitleID)
+	assert.Equal(t, 2, resp.SeasonNumber)
+	assert.True(t, resp.CreatedSeason)
+	assert.False(t, resp.AlreadyLinked)
+
+	parts, err := repository.NewSeasonExternalIDRepository(db).ListParts(context.Background(), resp.SeasonID, repository.ProviderAniList)
+	require.NoError(t, err)
+	require.Len(t, parts, 1)
+	assert.Equal(t, "2002", parts[0].ExternalID)
+
+	// Repeat call on the same title is idempotent.
+	req2 := withTitleParam(httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), titleID)
+	rr2 := httptest.NewRecorder()
+	require.NoError(t, h.AttachAniListToSeasonNumber(rr2, req2))
+	var resp2 struct {
+		SeasonID      int64 `json:"season_id"`
+		AlreadyLinked bool  `json:"already_linked"`
+	}
+	require.NoError(t, json.Unmarshal(rr2.Body.Bytes(), &resp2))
+	assert.Equal(t, resp.SeasonID, resp2.SeasonID)
+	assert.True(t, resp2.AlreadyLinked)
+}
+
+func TestAttachAniListToSeasonNumber_ExistingSeasonNoDuplicate(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	h := handler.NewSeasonExternalHandler(db)
+
+	titleID := testutil.InsertTitle(t, db, "Secret Saint", true)
+	_, err := db.Exec(`UPDATE titles SET type = 'series', anilist_id = 1001 WHERE id = ?`, titleID)
+	require.NoError(t, err)
+	s2ID := testutil.InsertSeason(t, db, titleID, 2)
+
+	body, _ := json.Marshal(map[string]any{"anilist_id": "2002", "season_number": 2})
+	req := withTitleParam(httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), titleID)
+	rr := httptest.NewRecorder()
+
+	require.NoError(t, h.AttachAniListToSeasonNumber(rr, req))
+	var resp struct {
+		SeasonID      int64 `json:"season_id"`
+		CreatedSeason bool  `json:"created_season"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	assert.Equal(t, s2ID, resp.SeasonID)
+	assert.False(t, resp.CreatedSeason)
+}
+
+func TestAttachAniListToSeasonNumber_RejectsUnsafeTargets(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	h := handler.NewSeasonExternalHandler(db)
+
+	movieID := testutil.InsertTitle(t, db, "Some Movie", true)
+	_, err := db.Exec(`UPDATE titles SET type = 'movie' WHERE id = ?`, movieID)
+	require.NoError(t, err)
+
+	seriesID := testutil.InsertTitle(t, db, "Series A", true)
+	_, err = db.Exec(`UPDATE titles SET type = 'series', anilist_id = 1001 WHERE id = ?`, seriesID)
+	require.NoError(t, err)
+	otherSeriesID := testutil.InsertTitle(t, db, "Series B", true)
+	_, err = db.Exec(`UPDATE titles SET type = 'series', anilist_id = 3003 WHERE id = ?`, otherSeriesID)
+	require.NoError(t, err)
+	otherS2 := testutil.InsertSeason(t, db, otherSeriesID, 2)
+	testutil.InsertSeasonExternalID(t, db, otherS2, repository.ProviderAniList, "4004")
+
+	cases := []struct {
+		name    string
+		titleID int64
+		body    map[string]any
+		wantErr int
+	}{
+		{
+			name:    "movie target rejected",
+			titleID: movieID,
+			body:    map[string]any{"anilist_id": "2002", "season_number": 2},
+			wantErr: http.StatusBadRequest,
+		},
+		{
+			name:    "invalid season_number 0",
+			titleID: seriesID,
+			body:    map[string]any{"anilist_id": "2002", "season_number": 0},
+			wantErr: http.StatusBadRequest,
+		},
+		{
+			name:    "conflicts with another title main anilist_id",
+			titleID: seriesID,
+			body:    map[string]any{"anilist_id": "3003", "season_number": 2},
+			wantErr: http.StatusConflict,
+		},
+		{
+			name:    "conflicts with another title season_external_ids",
+			titleID: seriesID,
+			body:    map[string]any{"anilist_id": "4004", "season_number": 2},
+			wantErr: http.StatusConflict,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(tc.body)
+			req := withTitleParam(httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw)), tc.titleID)
+			rr := httptest.NewRecorder()
+			err := h.AttachAniListToSeasonNumber(rr, req)
+			var apiErr *httputil.APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, tc.wantErr, apiErr.Status)
+		})
+	}
+}

@@ -300,6 +300,16 @@ export interface Season {
   episodes: Episode[]
 }
 
+export interface SuggestedParent {
+  title_id: number
+  title_name: string
+  season_number: number
+  season_exists: boolean
+  season_id?: number
+  match_reason: 'shared_ids' | 'anilist_sequel'
+  root_anilist_id: number
+}
+
 export interface MatchResult {
   imdb_id: string | null
   tmdb_id: number | null
@@ -318,6 +328,7 @@ export interface MatchResult {
   credits: string | null
   anilist_rating: number | null
   release_date: string | null
+  suggested_parent?: SuggestedParent
 }
 
 export interface PaginatedResponse {

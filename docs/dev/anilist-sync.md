@@ -23,6 +23,7 @@ Database table: `title_relations` (Migration 042, PK: `id`, Unique: `title_id, p
 - Relations attached to a specific season part are stored with `season_id` (rendering in-line at the end of the parent season).
 - Non-series relations (e.g. standalone movies or franchise spin-offs) are surfaced in the dedicated "Univers & Franchise" section.
 - Resolves local library matches dynamically (`matched_title_id`) via `titles.anilist_id` / `tmdb_id` / `tvdb_id`, with a duplicate-free fallback to `season_external_ids` (`provider = 'anilist'`, preferring the current title on shared IDs) so merged seasons are recognized; self-referential relations (`matched_title_id == title_id`) are hidden in `TitleDetailBento` and `FranchiseRelationsSection`.
+- **Safe Sequel Attach Flow (`GET /api/titles/resolve`, `POST /api/titles/{titleID}/seasons/attach-anilist`)**: `EvaluateSuggestedParent` (`internal/service/title_parent.go`) inspects AniList `PREQUEL` chains only for `series` entries not yet linked in `season_external_ids`. It rejects any conflicting TMDB/TVDB/IMDb ID or any unshared own external ID, returning `suggested_parent` (`shared_ids` or `anilist_sequel` when no external IDs exist yet). `Validate.tsx` presents an explicit two-choice confirmation card (attach to Season N vs add as a separate title), and the attach endpoint re-validates target series type and cross-title ID conflicts inside a transaction.
 
 ## AniList Season Chain Traversal
 `AniListClient.ResolveSeasonChain(ctx, id)` resolves the root franchise series by traversing `PREQUEL` edges:
