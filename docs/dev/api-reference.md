@@ -63,6 +63,7 @@ Upstream Radarr/Sonarr `/api/v3/*` calls are documented separately in [arr-integ
 | Method | Path | Handler | Notes |
 |---|---|---|---|
 | GET | `/api/titles/{titleID}/seasons/{seasonID}/anilist/span-preview` | `seasonExternal.SpanPreview` | Preview 1→N AniList span candidates (`library:read`, `30/min` limit, `readDB`) |
+| POST | `/api/titles/{titleID}/seasons/attach-anilist` | `seasonExternal.AttachAniListToSeasonNumber` | Attach AniList sequel ID to a specific `season_number` (`1..100`, creates season if absent, rejects movies & cross-title conflicts) |
 | POST | `/api/titles/{titleID}/seasons/{seasonID}/anilist` | `seasonExternal.AddAniListID` | Attach AniList ID (or batch `season_ids[]`, max 100, `4096`-byte body; provisions S1 if `seasonID <= 0`) |
 | DELETE | `/api/titles/{titleID}/seasons/{seasonID}/anilist/{externalID}` | `seasonExternal.RemoveAniListID` | Detach AniList part |
 | PUT | `/api/titles/{titleID}/seasons/{seasonID}/anilist/order` | `seasonExternal.ReorderAniList` | Reorder multi-part AniList mappings |

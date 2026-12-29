@@ -33,9 +33,17 @@ const selectTitleRelationsQuery = `
 	FROM title_relations tr
 	LEFT JOIN seasons s ON s.id = tr.season_id
 	LEFT JOIN titles mt_ani ON tr.provider = 'anilist' AND mt_ani.anilist_id = tr.external_id
+	LEFT JOIN titles mt_ani_season ON mt_ani.id IS NULL AND tr.provider = 'anilist' AND mt_ani_season.id = (
+		SELECT s_ext.title_id
+		FROM season_external_ids sei
+		JOIN seasons s_ext ON s_ext.id = sei.season_id
+		WHERE sei.provider = 'anilist' AND sei.external_id = CAST(tr.external_id AS TEXT)
+		ORDER BY (s_ext.title_id = tr.title_id) DESC, s_ext.season_number ASC
+		LIMIT 1
+	)
 	LEFT JOIN titles mt_tmdb ON tr.provider = 'tmdb' AND mt_tmdb.tmdb_id = tr.external_id
 	LEFT JOIN titles mt_tvdb ON tr.provider = 'tvdb' AND mt_tvdb.tvdb_id = tr.external_id
-	LEFT JOIN titles mt ON mt.id = COALESCE(mt_ani.id, mt_tmdb.id, mt_tvdb.id)
+	LEFT JOIN titles mt ON mt.id = COALESCE(mt_ani.id, mt_ani_season.id, mt_tmdb.id, mt_tvdb.id)
 `
 
 func scanTitleRelation(rows *sql.Rows) (model.TitleRelation, error) {

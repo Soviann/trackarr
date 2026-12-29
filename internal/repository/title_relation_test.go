@@ -222,3 +222,77 @@ func TestTitleRelations_TMDB_And_TVDB_Matching(t *testing.T) {
 	assert.Equal(t, int64(999999), got[2].ExternalID)
 	assert.Nil(t, got[2].MatchedTitleID)
 }
+
+func TestTitleRelations_AniListMatchesSeasonExternalIDs(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+
+	// Main series with S1 (root anilist_id = 1001) and S2+S3 sharing merged anilist_id = 2002 (1→N span).
+	mainID := testutil.InsertTitle(t, db, "Secret Saint", true)
+	_, err := db.ExecContext(ctx, `UPDATE titles SET anilist_id = 1001, type = 'series', status = 'watching' WHERE id = ?`, mainID)
+	require.NoError(t, err)
+	s1ID := testutil.InsertSeason(t, db, mainID, 1)
+	s2ID := testutil.InsertSeason(t, db, mainID, 2)
+	s3ID := testutil.InsertSeason(t, db, mainID, 3)
+
+	// Another series with a merged season carrying anilist_id = 3003.
+	otherID := testutil.InsertTitle(t, db, "Other Series", true)
+	_, err = db.ExecContext(ctx, `UPDATE titles SET anilist_id = 3000, type = 'series', status = 'completed' WHERE id = ?`, otherID)
+	require.NoError(t, err)
+	otherS2ID := testutil.InsertSeason(t, db, otherID, 2)
+
+	err = database.WithTxContext(ctx, db, func(tx *sql.Tx) error {
+		sew := repository.NewSeasonExternalIDWriter(tx)
+		if err := sew.Add(ctx, s2ID, repository.ProviderAniList, "2002"); err != nil {
+			return err
+		}
+		// Second season with same external_id (1→N span) must not duplicate relation rows.
+		if err := sew.Add(ctx, s3ID, repository.ProviderAniList, "2002"); err != nil {
+			return err
+		}
+		if err := sew.Add(ctx, otherS2ID, repository.ProviderAniList, "3003"); err != nil {
+			return err
+		}
+		relations := []model.TitleRelation{
+			{
+				TitleID:      mainID,
+				SeasonID:     &s1ID,
+				Provider:     repository.ProviderAniList,
+				ExternalID:   2002,
+				RelationType: model.RelationSideStory,
+				Format:       "TV",
+				Title:        "Secret Saint Season 2",
+				SortOrder:    1,
+			},
+			{
+				TitleID:      mainID,
+				SeasonID:     &s1ID,
+				Provider:     repository.ProviderAniList,
+				ExternalID:   3003,
+				RelationType: model.RelationSpinOff,
+				Format:       "TV",
+				Title:        "Other Series Season 2",
+				SortOrder:    2,
+			},
+		}
+		return repository.NewTitleRelationWriter(tx).UpsertBatch(ctx, mainID, relations)
+	})
+	require.NoError(t, err)
+
+	repo := repository.NewTitleRelationRepository(db)
+	got, err := repo.GetByTitleID(ctx, mainID)
+	require.NoError(t, err)
+	require.Len(t, got, 2, "1->N season_external_ids span must not duplicate relation rows")
+
+	// Merged into same title resolves to mainID.
+	assert.Equal(t, int64(2002), got[0].ExternalID)
+	require.NotNil(t, got[0].MatchedTitleID)
+	assert.Equal(t, mainID, *got[0].MatchedTitleID)
+
+	// Merged into another title resolves to otherID.
+	assert.Equal(t, int64(3003), got[1].ExternalID)
+	require.NotNil(t, got[1].MatchedTitleID)
+	assert.Equal(t, otherID, *got[1].MatchedTitleID)
+	require.NotNil(t, got[1].MatchedStatus)
+	assert.Equal(t, model.TitleStatusCompleted, *got[1].MatchedStatus)
+}

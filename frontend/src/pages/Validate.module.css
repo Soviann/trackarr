@@ -395,3 +395,75 @@
   margin-top: var(--space-md);
   line-height: 1.4;
 }
+
+.attachCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-lg);
+  padding: var(--space-md);
+  border-radius: var(--radius-button);
+  background: var(--accent-wash);
+  border: 1px solid var(--accent);
+}
+
+.attachCardTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.attachReason {
+  font-size: var(--font-size-xs);
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.attachNote {
+  font-size: 11px;
+  color: var(--ink-dim);
+  line-height: 1.4;
+}
+
+.attachError {
+  font-size: var(--font-size-xs);
+  color: var(--status-danger, #f87171);
+  line-height: 1.4;
+}
+
+.attachBtn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-button);
+  border: none;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.attachBtn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.secondaryAddBtn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev2);
+  cursor: pointer;
+}
+
+.secondaryAddBtn .addBtnText {
+  color: var(--ink);
+}
+
+.secondaryAddBtn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

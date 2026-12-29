@@ -423,6 +423,7 @@ func NewWithDeps(ctx context.Context, cfg *config.Config, writeDB, readDB *sql.D
 				r.Patch("/titles/{titleID}/episodes/{episodeID}", httputil.WrapHandler(episodes.ToggleWatched))
 				r.Post("/titles/{titleID}/episodes/batch-watch", httputil.WrapHandler(episodes.BatchMarkWatched))
 
+				r.Post("/titles/{titleID}/seasons/attach-anilist", httputil.WrapHandler(seasonExternal.AttachAniListToSeasonNumber))
 				r.Post("/titles/{titleID}/seasons/{seasonID}/anilist", httputil.WrapHandler(seasonExternal.AddAniListID))
 				r.Delete("/titles/{titleID}/seasons/{seasonID}/anilist/{externalID}", httputil.WrapHandler(seasonExternal.RemoveAniListID))
 				r.Put("/titles/{titleID}/seasons/{seasonID}/anilist/order", httputil.WrapHandler(seasonExternal.ReorderAniList))

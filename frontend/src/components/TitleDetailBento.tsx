@@ -64,10 +64,11 @@ export function TitleDetailBento({
     if (!current || !title.relations) return []
     return title.relations.filter(
       (r) =>
-        (r.season_id != null && r.season_id === current.id) ||
-        (r.season_number != null && r.season_number === current.season_number)
+        r.matched_title_id !== title.id &&
+        ((r.season_id != null && r.season_id === current.id) ||
+          (r.season_number != null && r.season_number === current.season_number))
     )
-  }, [current?.id, current?.season_number, title.relations])
+  }, [current?.id, current?.season_number, title.id, title.relations])
 
   const isAllSeasonWatched = useMemo(() => {
     if (!current || !current.episodes || current.episodes.length === 0) return false

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Fixed
+- **Merged anime seasons in side stories & franchise relations**: AniList relation lookups now fall back to season-level `season_external_ids` (without duplicating rows on multi-season spans), and self-referential relations matching the current title are hidden from Season Side Stories and Franchise Relations so merged seasons are no longer recommended again or accidentally marked complete as a whole series.
+
+### Added
+- **Safe AniList sequel attachment confirmation**: Adding an AniList sequel URL on the Validate screen now checks the prequel chain and external IDs (blocking any conflicting or unshared TMDB/TVDB/IMDb IDs so distinct series are never merged as seasons) and offers an explicit two-choice prompt to either attach it to the matching series as Season N or add it as a separate title, backed by a conflict-checked `POST /api/titles/{titleID}/seasons/attach-anilist` endpoint.
+
 ## [v1.46.2] — 2026-12-28
 
 ### Fixed

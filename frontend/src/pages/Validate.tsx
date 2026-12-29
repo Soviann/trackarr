@@ -65,6 +65,8 @@ export function Validate({ path }: { path?: string }) {
 
   // Merge state
   const [mergeTarget, setMergeTarget] = useState<Title | null>(null)
+  const [attaching, setAttaching] = useState(false)
+  const [attachError, setAttachError] = useState<string | null>(null)
 
   useEffect(() => {
     setSelectedStatus(currentTitle?.status ?? 'plan_to_watch')
@@ -241,6 +243,27 @@ export function Validate({ path }: { path?: string }) {
       }
     } finally {
       setAdding(false)
+    }
+  }
+
+  const handleAttachToParent = async () => {
+    const sp = resolved?.suggested_parent
+    if (!sp || !resolved?.anilist_id || attaching || adding) return
+    setAttaching(true)
+    setAttachError(null)
+    try {
+      await apiFetch(`/titles/${sp.title_id}/seasons/attach-anilist`, {
+        method: 'POST',
+        body: JSON.stringify({
+          anilist_id: String(resolved.anilist_id),
+          season_number: sp.season_number,
+        }),
+      })
+      route(`/title/${sp.title_id}`)
+    } catch (e) {
+      setAttachError(e instanceof Error ? e.message : t('validate.attachFailed'))
+    } finally {
+      setAttaching(false)
     }
   }
 
@@ -454,6 +477,53 @@ export function Validate({ path }: { path?: string }) {
             </div>
           )}
 
+          {/* Safe season attach confirmation card when a sequel matches an existing series */}
+          {!id && resolved?.suggested_parent && resolved.anilist_id && (
+            <div className={s.attachCard} role="region" aria-label={t('validate.attachParentTitle')}>
+              <div className={s.attachCardTitle}>{t('validate.attachParentTitle')}</div>
+              <div className={s.attachReason}>
+                {resolved.suggested_parent.match_reason === 'shared_ids'
+                  ? t('validate.attachReasonSharedIds', {
+                      title: resolved.suggested_parent.title_name,
+                      season: resolved.suggested_parent.season_number,
+                    })
+                  : t('validate.attachReasonAniListSequel', {
+                      title: resolved.suggested_parent.title_name,
+                      season: resolved.suggested_parent.season_number,
+                    })}
+              </div>
+              <div className={s.attachNote}>
+                {resolved.suggested_parent.season_exists
+                  ? t('validate.attachSeasonExistsNote', {
+                      title: resolved.suggested_parent.title_name,
+                      season: resolved.suggested_parent.season_number,
+                    })
+                  : t('validate.attachSeasonCreateNote', {
+                      title: resolved.suggested_parent.title_name,
+                      season: resolved.suggested_parent.season_number,
+                    })}
+              </div>
+              {attachError && (
+                <div className={s.attachError} role="alert">
+                  {attachError}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleAttachToParent}
+                disabled={attaching || adding}
+                className={s.attachBtn}
+              >
+                {attaching
+                  ? t('validate.attaching')
+                  : t('validate.attachToParentBtn', {
+                      title: resolved.suggested_parent.title_name,
+                      season: resolved.suggested_parent.season_number,
+                    })}
+              </button>
+            </div>
+          )}
+
           {/* Status picker (only for new titles) */}
           {!id && (
             <div className={s.statusPicker}>
@@ -475,11 +545,17 @@ export function Validate({ path }: { path?: string }) {
               guard catches the rare pasted-URL case. */}
           <button
             onClick={handleAction}
-            disabled={adding || (!resolved && isUrl(query)) || (!!id && !resolved && !isUrl(query))}
-            className={s.addBtn}
+            disabled={adding || attaching || (!resolved && isUrl(query)) || (!!id && !resolved && !isUrl(query))}
+            className={!id && resolved?.suggested_parent ? s.secondaryAddBtn : s.addBtn}
           >
             <span className={s.addBtnText}>
-              {adding ? (id ? t('validate.updating') : t('validate.adding')) : (id ? t('validate.updateMatch') : t('validate.addToLibrary'))}
+              {adding
+                ? (id ? t('validate.updating') : t('validate.adding'))
+                : (id
+                    ? t('validate.updateMatch')
+                    : resolved?.suggested_parent
+                      ? t('validate.addAsSeparateBtn')
+                      : t('validate.addToLibrary'))}
             </span>
           </button>
           

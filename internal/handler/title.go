@@ -296,7 +296,20 @@ func (h *TitleHandler) Resolve(w http.ResponseWriter, r *http.Request) error {
 		return httputil.BadRequest(fmt.Sprintf("Failed to resolve URL: %v", err))
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, result)
+	var suggestedParent *service.SuggestedParent
+	if sp, spErr := h.service.SuggestParentSeries(r.Context(), result); spErr != nil {
+		log.Printf("resolve: suggest parent series failed for %q: %v", q, spErr)
+	} else {
+		suggestedParent = sp
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, struct {
+		*matching.MatchResult
+		SuggestedParent *service.SuggestedParent `json:"suggested_parent,omitempty"`
+	}{
+		MatchResult:     result,
+		SuggestedParent: suggestedParent,
+	})
 	return nil
 }
 
